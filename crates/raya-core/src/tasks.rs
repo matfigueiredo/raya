@@ -258,6 +258,20 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool) -> Result<Launc
             Some(format!("claude {cont}--settings {}{prompt}", quote(loc, &settings)))
         }
         Agent::Codex => Some(if resume { "codex resume --last".to_string() } else { format!("codex{prompt}") }),
+        Agent::Gemini => Some(if resume {
+            "gemini --resume latest".to_string()
+        } else if prompt.is_empty() {
+            "gemini".to_string()
+        } else {
+            format!("gemini --prompt-interactive{prompt}")
+        }),
+        Agent::Opencode => Some(if resume {
+            "opencode --continue".to_string()
+        } else if prompt.is_empty() {
+            "opencode".to_string()
+        } else {
+            format!("opencode --prompt{prompt}")
+        }),
         Agent::Shell => None,
     };
     let install = if task.install_deps && !resume { install_command(loc, &task.worktree) } else { None };
@@ -309,6 +323,44 @@ pub fn shell_launch(loc: &Location, folder: &str) -> Launch {
             cwd: Some(folder.to_string()),
             env: vec![],
         },
+    }
+}
+
+/// Which agent CLIs are installed on the project's side.
+pub fn available_agents(loc: &Location) -> Vec<Agent> {
+    let all = [Agent::Claude, Agent::Codex, Agent::Gemini, Agent::Opencode];
+    match loc {
+        Location::Windows { .. } => {
+            all.into_iter().filter(|a| a.command().and_then(which_windows).is_some()).collect()
+        }
+        Location::Wsl { distro, .. } => {
+            // A login, interactive shell sees the same PATH the agent's terminal will (nvm, ~/.local/bin…).
+            let script = "for c in claude codex gemini opencode; do command -v $c >/dev/null 2>&1 && echo $c; done; true";
+            let Ok(out) = std::process::Command::new("wsl.exe")
+                .args(["-d", distro, "--exec", "bash", "-lic", script])
+                .creation_flags_hidden()
+                .output()
+            else {
+                return vec![];
+            };
+            let text = String::from_utf8_lossy(&out.stdout).to_string();
+            all.into_iter().filter(|a| text.lines().any(|l| Some(l.trim()) == a.command())).collect()
+        }
+    }
+}
+
+trait HiddenWindow {
+    fn creation_flags_hidden(&mut self) -> &mut Self;
+}
+
+impl HiddenWindow for std::process::Command {
+    fn creation_flags_hidden(&mut self) -> &mut Self {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            self.creation_flags(0x0800_0000);
+        }
+        self
     }
 }
 

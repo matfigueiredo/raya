@@ -44,6 +44,10 @@ fn wsl_task_roundtrip() {
     assert!(changes.iter().any(|c| c.path == "a.txt" && c.added == Some(1)));
     assert!(changes.iter().any(|c| c.path == "b.txt" && c.kind == "new"));
 
+    let agents = tasks::available_agents(&loc);
+    println!("installed agents: {agents:?}");
+    assert!(agents.contains(&Agent::Claude));
+
     let launch = tasks::task_launch(&project, &task, false).unwrap();
     println!("launch: {} {:?}", launch.program, launch.args);
     let status = tasks::status_file(&loc, &task.id).unwrap();

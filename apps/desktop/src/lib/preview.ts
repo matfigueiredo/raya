@@ -56,6 +56,8 @@ if (isPreview) {
         ];
       case "memory_mb":
         return 74;
+      case "available_agents":
+        return ["claude", "codex"];
       default:
         return null;
     }

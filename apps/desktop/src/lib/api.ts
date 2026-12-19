@@ -4,7 +4,7 @@ export type Location =
   | { kind: "windows"; path: string }
   | { kind: "wsl"; distro: string; path: string };
 
-export type Agent = "claude" | "codex" | "shell";
+export type Agent = "claude" | "codex" | "gemini" | "opencode" | "shell";
 export type Status = "working" | "waiting" | "done" | "idle";
 
 export interface Project {
@@ -75,6 +75,7 @@ export const api = {
   taskPr: (taskId: string) => invoke<string>("task_pr", { taskId }),
   openVscode: (taskId: string) => invoke<void>("open_vscode", { taskId }),
   memoryMb: () => invoke<number>("memory_mb"),
+  availableAgents: (projectId: string) => invoke<Agent[]>("available_agents", { projectId }),
 };
 
 export function locationLabel(loc: Location): string {
@@ -84,6 +85,8 @@ export function locationLabel(loc: Location): string {
 export const agentLabel: Record<Agent, string> = {
   claude: "Claude Code",
   codex: "Codex",
+  gemini: "Gemini CLI",
+  opencode: "OpenCode",
   shell: "Terminal",
 };
 

@@ -33,10 +33,13 @@ All WSL commands use `wsl.exe --exec` so arguments reach Linux as-is, without be
 1. **Create** (New task dialog): `git worktree add -b <branch> <dir> <base>` on the right side, copy `.env*` from
    the main checkout, reserve a free port (3100–3999), write the per-task Claude settings file.
 2. **Start the agent** in a ConPTY with `PORT` and `RAYA_TASK_ID` set (`WSLENV` forwards them into Linux):
-   optional dependency install → `claude --settings <file> '<task description>'` → a normal login shell when the
-   agent exits. Reopening a task later runs `claude --continue` (or `codex resume --last`).
+   optional dependency install → the agent with the task description as its first message (`claude --settings <file> '…'`,
+   `codex '…'`, `gemini --prompt-interactive '…'`, `opencode --prompt '…'`) → a normal login shell when the agent exits.
+   Reopening a task resumes it (`claude --continue`, `codex resume --last`, `gemini --resume latest`, `opencode --continue`).
 3. **State**: `UserPromptSubmit`/`PostToolUse` → working, `Notification` → waiting for you, `Stop` → done.
-   Codex has no equivalent hook for "waiting for approval" yet; its tasks only show running/stopped for now.
+   Agents without such hooks (Codex, Gemini CLI, OpenCode) are read from terminal activity instead: output in the
+   last 2.5 s means working; silence after that, or a terminal bell (BEL), means waiting for you. Less exact than
+   hooks (typing also counts as output), but it works for any CLI agent.
 4. **Review**: changes are `git diff --numstat <merge-base>` plus untracked files; "Open in VS Code" runs `code .`
    in the worktree (inside WSL this opens VS Code connected to WSL).
 5. **Deliver**: merge into the base branch in the main checkout (refuses if either side has uncommitted work), or
@@ -78,5 +81,5 @@ Logic lives in the crates, outside the Tauri shell, so it can be tested without 
 
 ## Not in v0
 
-Canvas view, full Codex support, split view, signed installer and auto-update, native Linux, per-task databases,
+Canvas view, hook-level status for Codex / Gemini / OpenCode, split view, signed installer and auto-update, native Linux, per-task databases,
 SSH/remote machines, mobile companion. All tracked as P1/P2 on the board.

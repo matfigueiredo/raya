@@ -10,10 +10,11 @@ Built in Rust with Tauri. Pre-release (v0): built for daily use by its author fi
 ## What v0 does
 
 - **Projects** from a Windows folder or from inside WSL (`~/code/app` or `\\wsl.localhost\Ubuntu\...`).
-- **Tasks**: describe the work, pick the agent (Claude Code, Codex or a plain terminal) and Raya
+- **Tasks**: describe the work, pick the agent (Claude Code, Codex, Gemini CLI, OpenCode or a plain terminal; Raya shows which ones are installed) and Raya
   creates a worktree + branch (on the Linux disk for WSL projects), copies `.env*`, reserves a port (`$PORT`),
   optionally installs dependencies, then starts the agent with your description as the first message.
-- **Status without reading the terminal**: Claude Code hooks report *working / waiting for you / done*;
+- **Status without reading the terminal**: Claude Code hooks report *working / waiting for you / done*; other
+  agents are read from terminal activity (output flowing = working, quiet or a terminal bell = waiting for you).
   Windows notifications when the app is in the background.
 - **Real terminals** (ConPTY, xterm.js), as tabs. Reopening a task resumes the agent (`claude --continue`).
 - **Changes panel**: files changed since the task started, full diff, open in VS Code, merge into the base branch,

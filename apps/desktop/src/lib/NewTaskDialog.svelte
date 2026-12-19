@@ -37,11 +37,30 @@
   let suggested = $derived(`raya/${slugify(prompt)}`);
   let shownBranch = $derived(branchTouched ? branch : suggested);
 
-  const agents: { id: Agent; label: string; hint: string }[] = [
-    { id: "claude", label: "Claude Code", hint: "recomendado" },
-    { id: "codex", label: "Codex", hint: "precisa do codex instalado" },
-    { id: "shell", label: "Só terminal", hint: "sem agente" },
+  const agents: { id: Agent; label: string }[] = [
+    { id: "claude", label: "Claude Code" },
+    { id: "codex", label: "Codex" },
+    { id: "gemini", label: "Gemini CLI" },
+    { id: "opencode", label: "OpenCode" },
+    { id: "shell", label: "Só terminal" },
   ];
+  // null while checking; then the agents installed on the project's side.
+  let installed = $state<Agent[] | null>(null);
+  $effect(() => {
+    api
+      .availableAgents(project.id)
+      .then((list) => {
+        installed = list;
+        if (agent !== "shell" && !list.includes(agent) && list.length) agent = list[0];
+      })
+      .catch(() => (installed = ["claude", "codex", "gemini", "opencode"]));
+  });
+  function hint(id: Agent): string {
+    if (id === "shell") return "sem agente";
+    if (installed === null) return "conferindo…";
+    if (!installed.includes(id)) return project.location.kind === "wsl" ? "não instalado no WSL" : "não instalado";
+    return id === "claude" ? "estado exato" : "instalado";
+  }
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
@@ -102,10 +121,11 @@
             aria-checked={agent === a.id}
             class="agent"
             class:on={agent === a.id}
+            disabled={a.id !== "shell" && installed !== null && !installed.includes(a.id)}
             onclick={() => (agent = a.id)}
           >
             <span>{a.label}</span>
-            <small>{a.hint}</small>
+            <small>{hint(a.id)}</small>
           </button>
         {/each}
       </div>
@@ -166,7 +186,7 @@
   }
   .agents {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 8px;
   }
   .agent {

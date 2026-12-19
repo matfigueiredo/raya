@@ -4,12 +4,12 @@ use raya_core::exec;
 use raya_core::git::{self, FileChange};
 use raya_core::store::Store;
 use raya_core::tasks::{self, Launch, NewTask};
-use raya_core::{AppState, Location, Project, Task};
+use raya_core::{Agent, AppState, Location, Project, Task};
 use raya_pty::{PtyManager, SpawnSpec};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_notification::NotificationExt;
@@ -28,7 +28,17 @@ struct App {
     watched: Mutex<HashMap<String, String>>,
     /// task id -> last status seen.
     statuses: Mutex<HashMap<String, String>>,
+    /// Agents without hooks: task id -> terminal activity, read to guess working / waiting.
+    activity: Mutex<HashMap<String, Activity>>,
 }
+
+struct Activity {
+    last_output: Instant,
+    bell: bool,
+}
+
+/// After this long with no output, an agent without hooks is taken to be waiting for you.
+const QUIET_AFTER: Duration = Duration::from_millis(2500);
 
 impl App {
     fn save(&self, state: &AppState) -> CmdResult<()> {
@@ -145,15 +155,27 @@ fn spawn_terminal(
     rows: u16,
     on_data: Channel<InvokeResponseBody>,
     task_id: Option<String>,
+    track_activity: bool,
 ) -> CmdResult<()> {
     let spec = SpawnSpec { program: launch.program, args: launch.args, cwd: launch.cwd, env: launch.env, cols, rows };
     let h = handle.clone();
+    let hd = handle.clone();
     let id = term_id.to_string();
+    let activity_id = if track_activity { task_id.clone() } else { None };
     app.pty
         .spawn(
             term_id,
             spec,
             move |bytes| {
+                if let Some(tid) = &activity_id {
+                    let app = hd.state::<App>();
+                    let mut map = app.activity.lock().unwrap();
+                    let a = map.entry(tid.clone()).or_insert(Activity { last_output: Instant::now(), bell: false });
+                    a.last_output = Instant::now();
+                    if bytes.contains(&0x07) {
+                        a.bell = true;
+                    }
+                }
                 let _ = on_data.send(InvokeResponseBody::Raw(bytes));
             },
             move |code| {
@@ -161,6 +183,7 @@ fn spawn_terminal(
                 if let Some(task_id) = task_id {
                     let state = h.state::<App>();
                     state.watched.lock().unwrap().remove(&task_id);
+                    state.activity.lock().unwrap().remove(&task_id);
                     state.statuses.lock().unwrap().insert(task_id.clone(), "idle".into());
                     let _ = h.emit("task-status", StatusEvent { task_id, status: "idle".into() });
                 }
@@ -181,9 +204,12 @@ async fn open_task_terminal(
 ) -> CmdResult<()> {
     let (project, task) = app.project_and_task(&task_id)?;
     let launch = tasks::task_launch(&project, &task, task.started).map_err(err)?;
-    spawn_terminal(&handle, &app, &term_id, launch, cols, rows, on_data, Some(task_id.clone()))?;
-    if let Ok(file) = tasks::status_file(&project.location, &task.id) {
-        app.watched.lock().unwrap().insert(task_id.clone(), file);
+    let by_activity = task.agent != Agent::Shell && !task.agent.has_hooks();
+    spawn_terminal(&handle, &app, &term_id, launch, cols, rows, on_data, Some(task_id.clone()), by_activity)?;
+    if task.agent.has_hooks() {
+        if let Ok(file) = tasks::status_file(&project.location, &task.id) {
+            app.watched.lock().unwrap().insert(task_id.clone(), file);
+        }
     }
     let mut st = app.state.lock().unwrap();
     if let Some(t) = st.tasks.iter_mut().find(|t| t.id == task_id) {
@@ -214,7 +240,16 @@ async fn open_shell(
         (p.location.clone(), folder)
     };
     let launch = tasks::shell_launch(&location, &folder);
-    spawn_terminal(&handle, &app, &term_id, launch, cols, rows, on_data, None)
+    spawn_terminal(&handle, &app, &term_id, launch, cols, rows, on_data, None, false)
+}
+
+#[tauri::command]
+async fn available_agents(app: State<'_, App>, project_id: String) -> CmdResult<Vec<Agent>> {
+    let loc = {
+        let st = app.state.lock().unwrap();
+        st.projects.iter().find(|p| p.id == project_id).map(|p| p.location.clone()).ok_or("projeto não encontrado")?
+    };
+    Ok(tasks::available_agents(&loc))
 }
 
 #[tauri::command]
@@ -277,14 +312,40 @@ fn start_status_watcher(handle: AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(700));
         let app = handle.state::<App>();
+        let mut updates: Vec<(String, String)> = Vec::new();
+
+        // Agents with hooks write their state to a file.
         let watched: Vec<(String, String)> =
             app.watched.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         for (task_id, file) in watched {
-            let Ok(raw) = std::fs::read_to_string(&file) else { continue };
-            let status = raw.trim().to_string();
-            if status.is_empty() {
-                continue;
+            if let Ok(raw) = std::fs::read_to_string(&file) {
+                let status = raw.trim().to_string();
+                if !status.is_empty() {
+                    updates.push((task_id, status));
+                }
             }
+        }
+
+        // The others: output flowing means working; quiet, or the terminal bell, means waiting for you.
+        {
+            let mut activity = app.activity.lock().unwrap();
+            let statuses = app.statuses.lock().unwrap();
+            for (task_id, a) in activity.iter_mut() {
+                let status = if a.bell {
+                    a.bell = false;
+                    "waiting"
+                } else if a.last_output.elapsed() < QUIET_AFTER {
+                    "working"
+                } else if statuses.get(task_id).map(String::as_str) == Some("working") {
+                    "waiting"
+                } else {
+                    continue;
+                };
+                updates.push((task_id.clone(), status.to_string()));
+            }
+        }
+
+        for (task_id, status) in updates {
             let changed = {
                 let mut map = app.statuses.lock().unwrap();
                 let prev = map.insert(task_id.clone(), status.clone());
@@ -332,6 +393,7 @@ pub fn run() {
                 pty: PtyManager::new(),
                 watched: Mutex::new(HashMap::new()),
                 statuses: Mutex::new(HashMap::new()),
+                activity: Mutex::new(HashMap::new()),
             });
             start_status_watcher(app.handle().clone());
             Ok(())
@@ -352,6 +414,7 @@ pub fn run() {
             task_merge,
             task_pr,
             open_vscode,
+            available_agents,
             memory_mb
         ])
         .build(tauri::generate_context!())

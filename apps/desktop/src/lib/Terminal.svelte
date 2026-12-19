@@ -108,7 +108,9 @@
         e.preventDefault();
         navigator.clipboard
           .readText()
-          .then((t) => t && api.ptyWrite(termId, t))
+          .then((t) => {
+            if (t) api.ptyWrite(termId, t);
+          })
           .catch(() => {});
         return false;
       }

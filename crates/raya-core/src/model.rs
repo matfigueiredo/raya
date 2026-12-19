@@ -44,7 +44,27 @@ pub struct Project {
 pub enum Agent {
     Claude,
     Codex,
+    Gemini,
+    Opencode,
     Shell,
+}
+
+impl Agent {
+    /// The command that starts this agent, if it is one.
+    pub fn command(self) -> Option<&'static str> {
+        match self {
+            Agent::Claude => Some("claude"),
+            Agent::Codex => Some("codex"),
+            Agent::Gemini => Some("gemini"),
+            Agent::Opencode => Some("opencode"),
+            Agent::Shell => None,
+        }
+    }
+
+    /// Claude Code reports its state through hooks; the others are read from terminal activity.
+    pub fn has_hooks(self) -> bool {
+        matches!(self, Agent::Claude)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
