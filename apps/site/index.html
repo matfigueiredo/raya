@@ -245,11 +245,10 @@
 <!-- Problem -->
 <section class="sec problem">
   <div class="wrap split">
-    <h2 data-i18n="problem.title">There are good tools for this on a Mac. On Windows, you make do.</h2>
+    <h2 data-i18n="problem.title">The Mac got there first. Now it’s Windows’ turn.</h2>
     <div class="prose">
-      <p data-i18n="problem.p1">Orca, Conductor and Maestri made it normal to run several agents side by side on macOS. On Windows and WSL, what exists is slow or arrives later as an afterthought.</p>
-      <p data-i18n="problem.p2">In practice that means four terminal windows, worktrees made by hand, two dev servers fighting over port 3000 and a repo under <code>/mnt/c</code> that takes forever to install.</p>
-      <p data-i18n="problem.p3">Raya is built for that side first.</p>
+      <p data-i18n="problem.p1">Orca, Conductor and Maestri made running several agents side by side feel normal on macOS.</p>
+      <p data-i18n="problem.p2">Raya brings that to Windows and WSL, made for them from day one.</p>
     </div>
   </div>
 </section>
@@ -373,20 +372,20 @@
 <section class="sec wsl" id="wsl">
   <div class="wrap split split--wsl">
     <div>
-      <h2 data-i18n="wsl.title">On WSL, Raya works inside Linux</h2>
+      <h2 data-i18n="wsl.title">WSL feels native</h2>
       <div class="prose">
-        <p data-i18n="wsl.p1">When a project lives in WSL, Raya runs the agent inside Linux and keeps its worktrees on the Linux disk. Installs, builds and tests stay on the fast side.</p>
-        <p data-i18n="wsl.p2">Going through <code>/mnt/c</code> means every file read crosses from Linux to Windows, which is why big installs there crawl. Raya keeps the work off that path. Native Windows projects work too.</p>
+        <p data-i18n="wsl.p1">Open a project that lives in WSL and Raya takes care of the rest. Your agents work at full speed, with nothing to set up.</p>
+        <p data-i18n="wsl.p2">Native Windows projects work too, side by side in the same window.</p>
       </div>
     </div>
-    <div class="paths" aria-label="Where worktrees live" data-i18n-aria="wsl.aria">
+    <div class="paths" aria-label="Projects in Raya" data-i18n-aria="wsl.aria">
       <div class="path path--good">
-        <span class="path__label" data-i18n="wsl.linux">Linux disk · where Raya puts worktrees</span>
-        <code>~/raya/shop-web/checkout-webhook</code>
+        <span class="path__label" data-i18n="wsl.linux">Project in WSL</span>
+        <code>shop-web · Ubuntu-24.04</code>
       </div>
-      <div class="path path--slow">
-        <span class="path__label" data-i18n="wsl.mnt">Windows disk seen from WSL · slow for this</span>
-        <code>/mnt/c/Users/you/shop-web</code>
+      <div class="path path--good">
+        <span class="path__label" data-i18n="wsl.mnt">Project on Windows</span>
+        <code>docs-site · C:\code</code>
       </div>
       <div class="path__foot mono"><span class="ok">●</span> <span data-i18n="app.s1">WSL Ubuntu-24.04 connected</span></div>
     </div>
@@ -399,12 +398,11 @@
     <h2 data-i18n="light.title">Light enough to leave open all day</h2>
     <div>
       <div class="prose">
-        <p data-i18n="light.p1">Raya is written in Rust with Tauri. It draws its interface with the WebView that already ships with Windows, instead of carrying its own copy of Chromium the way Electron apps do.</p>
+        <p data-i18n="light.p1">Raya is written in Rust. It opens fast and stays out of your way while the agents do the heavy lifting.</p>
         <p data-i18n="light.p2">Our target is under 100 MB of RAM while idle.</p>
       </div>
       <dl class="spec">
         <div><dt data-i18n="light.core">Core</dt><dd>Rust</dd></div>
-        <div><dt data-i18n="light.ui">Interface</dt><dd data-i18n="light.uiv">Tauri + system WebView</dd></div>
         <div><dt data-i18n="light.mem">Memory target</dt><dd data-i18n="light.memv">under 100 MB idle (goal)</dd></div>
         <div><dt data-i18n="light.plat">Platforms</dt><dd data-i18n="light.platv">Windows and WSL first · Linux next · Mac later</dd></div>
       </dl>
