@@ -1,12 +1,14 @@
 name: Build Linux packages
 
 # Builds the Linux packages (AppImage, .deb, .rpm) from the public source code and runs the
-# tests on Linux. Runs on every version tag (v0.3.0, ...) and on demand.
+# tests on Linux. Runs on every version tag (v0.3.0, ...), on pushes to the linux branch
+# (while the Linux version is being built) and on demand.
 # Ubuntu 22.04 is the oldest runner GitHub offers, so the packages work on older distros too.
 
 on:
   push:
     tags: ["v*"]
+    branches: ["linux"]
   workflow_dispatch:
 
 permissions:
