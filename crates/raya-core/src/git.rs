@@ -43,6 +43,15 @@ pub fn worktree_remove(repo: &Location, worktree: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn worktree_prune(repo: &Location) {
+    let _ = run(repo, "git", &["worktree", "prune"]);
+}
+
+/// False for a repository that has no commit yet (`git init` and nothing else).
+pub fn has_commits(loc: &Location) -> bool {
+    run(loc, "git", &["rev-parse", "--verify", "-q", "HEAD"]).is_ok()
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct FileChange {
     pub path: String,
@@ -131,7 +140,11 @@ pub fn merge_into_base(repo: &Location, wt: &Location, base: &str, branch: &str)
     if is_dirty(repo)? {
         return Err(anyhow!("a pasta principal tem mudanças sem commit; resolva antes de juntar"));
     }
-    run(repo, "git", &["merge", "--no-edit", branch])
+    run(repo, "git", &["merge", "--no-edit", branch]).map_err(|e| {
+        // Never leave the main folder in the middle of a merge, with conflict markers in the files.
+        let _ = run(repo, "git", &["merge", "--abort"]);
+        anyhow!("não deu para juntar (provável conflito) e a pasta principal ficou como estava. Traga a {base} para a branch da tarefa, resolva lá e tente de novo. ({e})")
+    })
 }
 
 /// Pushes the branch and opens a pull request with the GitHub CLI.

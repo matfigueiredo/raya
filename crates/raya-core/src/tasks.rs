@@ -200,7 +200,26 @@ pub fn remove_task(project: &Project, task: &Task) -> Result<()> {
     if !project.git {
         return Ok(());
     }
-    git::worktree_remove(&project.location, &task.worktree)
+    let mut result = git::worktree_remove(&project.location, &task.worktree);
+    if result.is_err() {
+        // On Windows the agent's process may still be letting go of the folder: try once more.
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        result = git::worktree_remove(&project.location, &task.worktree);
+    }
+    match result {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            // Already gone (removed by hand, pruned, or half-removed by an earlier try):
+            // nothing is left for git to delete, so the task can leave the list.
+            let gone = !crate::exec::folder_exists(&project.location.with_path(task.worktree.clone()));
+            if gone || e.to_string().contains("is not a working tree") {
+                git::worktree_prune(&project.location);
+                Ok(())
+            } else {
+                Err(e)
+            }
+        }
+    }
 }
 
 /// Writes the Claude Code settings file whose hooks report this task's status.
@@ -265,39 +284,57 @@ fn windows_shell() -> String {
 /// How to start a task's terminal: optional install, then the agent, then a normal shell.
 pub fn task_launch(project: &Project, task: &Task, resume: bool) -> Result<Launch> {
     let loc = &project.location;
-    // The first run gets the task description as its opening message.
-    let prompt = if resume || task.prompt.is_empty() {
-        String::new()
-    } else {
-        format!(" {}", quote(loc, &task.prompt))
+    // The first run gets the task description as its opening message. It travels in an
+    // environment variable and is never pasted into the command text, so quotes, `$`,
+    // typographic apostrophes or a leading dash in it cannot change the command.
+    let has_prompt = !resume && !task.prompt.is_empty() && task.agent != Agent::Shell;
+    let (grab, as_arg, as_flag): (&str, &str, fn(&str) -> String) = match loc {
+        Location::Wsl { .. } => ("p=$RAYA_PROMPT; unset RAYA_PROMPT", "-- \"$p\"", |flag| format!("{flag}=\"$p\"")),
+        // Older PowerShell does not escape quotes inside an argument for native programs.
+        Location::Windows { .. } => (
+            "$p = $env:RAYA_PROMPT; Remove-Item Env:RAYA_PROMPT; if ($PSVersionTable.PSVersion -lt [version]'7.3' -or $PSNativeCommandArgumentPassing -eq 'Legacy') { $p = $p -replace '(\\\\*)\"', '$1$1\\\"' }",
+            "-- $p",
+            |flag| format!("\"{flag}=$p\""),
+        ),
     };
     let agent_cmd = match task.agent {
         Agent::Claude => {
             let settings = claude_settings(loc, &task.id)?;
             let cont = if resume { "--continue " } else { "" };
-            Some(format!("claude {cont}--settings {}{prompt}", quote(loc, &settings)))
+            let tail = if has_prompt { format!(" {as_arg}") } else { String::new() };
+            Some(format!("claude {cont}--settings {}{tail}", quote(loc, &settings)))
         }
-        Agent::Codex => Some(if resume { "codex resume --last".to_string() } else { format!("codex{prompt}") }),
+        Agent::Codex => Some(if resume {
+            "codex resume --last".to_string()
+        } else if has_prompt {
+            format!("codex {as_arg}")
+        } else {
+            "codex".to_string()
+        }),
         Agent::Gemini => Some(if resume {
             "gemini --resume latest".to_string()
-        } else if prompt.is_empty() {
-            "gemini".to_string()
+        } else if has_prompt {
+            format!("gemini {}", as_flag("--prompt-interactive"))
         } else {
-            format!("gemini --prompt-interactive{prompt}")
+            "gemini".to_string()
         }),
         Agent::Opencode => Some(if resume {
             "opencode --continue".to_string()
-        } else if prompt.is_empty() {
-            "opencode".to_string()
+        } else if has_prompt {
+            format!("opencode {}", as_flag("--prompt"))
         } else {
-            format!("opencode --prompt{prompt}")
+            "opencode".to_string()
         }),
         Agent::Shell => None,
     };
     let install = if task.install_deps && !resume { install_command(loc, &task.worktree) } else { None };
-    let steps: Vec<String> = install.map(String::from).into_iter().chain(agent_cmd).collect();
+    let grab = if has_prompt { Some(grab.to_string()) } else { None };
+    let steps: Vec<String> = grab.into_iter().chain(install.map(String::from)).chain(agent_cmd).collect();
 
-    let env = vec![("PORT".to_string(), task.port.to_string()), ("RAYA_TASK_ID".to_string(), task.id.clone())];
+    let mut env = task_env(task);
+    if has_prompt {
+        env.push(("RAYA_PROMPT".to_string(), task.prompt.clone()));
+    }
 
     Ok(match loc {
         Location::Wsl { distro, .. } => {
@@ -306,10 +343,7 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool) -> Result<Launc
                 script.push_str("; ");
             }
             script.push_str(r#"exec "${SHELL:-bash}" -l"#);
-            let mut env = env;
-            let wslenv = std::env::var("WSLENV").unwrap_or_default();
-            let extra = "PORT/u:RAYA_TASK_ID/u";
-            env.push(("WSLENV".into(), if wslenv.is_empty() { extra.into() } else { format!("{wslenv}:{extra}") }));
+            env.push(wslenv());
             Launch {
                 program: "wsl.exe".into(),
                 args: vec!["-d".into(), distro.clone(), "--cd".into(), task.worktree.clone(), "--exec".into(), "bash".into(), "-lic".into(), script],
@@ -328,21 +362,37 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool) -> Result<Launc
     })
 }
 
-/// A plain shell in a folder, on the project's side.
-pub fn shell_launch(loc: &Location, folder: &str) -> Launch {
+/// What every terminal of a task gets: its dev-server port and its id.
+fn task_env(task: &Task) -> Vec<(String, String)> {
+    vec![("PORT".to_string(), task.port.to_string()), ("RAYA_TASK_ID".to_string(), task.id.clone())]
+}
+
+/// Lets those variables cross from Windows into WSL.
+fn wslenv() -> (String, String) {
+    let current = std::env::var("WSLENV").unwrap_or_default();
+    let extra = "PORT/u:RAYA_TASK_ID/u:RAYA_PROMPT/u";
+    ("WSLENV".into(), if current.is_empty() { extra.into() } else { format!("{current}:{extra}") })
+}
+
+/// A plain shell in a folder, on the project's side. Opened for a task, it gets the task's
+/// port and id like the agent's terminal does.
+pub fn shell_launch(loc: &Location, folder: &str, task: Option<&Task>) -> Launch {
+    let mut env = task.map(task_env).unwrap_or_default();
     match loc {
-        Location::Wsl { distro, .. } => Launch {
-            program: "wsl.exe".into(),
-            args: vec!["-d".into(), distro.clone(), "--cd".into(), folder.to_string()],
-            cwd: None,
-            env: vec![],
-        },
-        Location::Windows { .. } => Launch {
-            program: windows_shell(),
-            args: vec!["-NoLogo".into()],
-            cwd: Some(folder.to_string()),
-            env: vec![],
-        },
+        Location::Wsl { distro, .. } => {
+            if !env.is_empty() {
+                env.push(wslenv());
+            }
+            Launch {
+                program: "wsl.exe".into(),
+                args: vec!["-d".into(), distro.clone(), "--cd".into(), folder.to_string()],
+                cwd: None,
+                env,
+            }
+        }
+        Location::Windows { .. } => {
+            Launch { program: windows_shell(), args: vec!["-NoLogo".into()], cwd: Some(folder.to_string()), env }
+        }
     }
 }
 
@@ -401,6 +451,46 @@ pub fn open_in_vscode(loc: &Location, folder: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sample(agent: Agent, location: Location, prompt: &str) -> (Project, Task) {
+        let project = Project { id: "p".into(), name: "shop".into(), location, base_branch: "main".into(), git: true };
+        let task = Task {
+            id: "t1".into(),
+            project_id: "p".into(),
+            title: "x".into(),
+            prompt: prompt.into(),
+            branch: "raya/x".into(),
+            worktree: "/home/dev/raya/shop/x".into(),
+            agent,
+            port: 3100,
+            install_deps: false,
+            created_at: 0,
+            started: false,
+        };
+        (project, task)
+    }
+
+    #[test]
+    fn the_prompt_never_enters_the_command_text() {
+        let nasty = "-don\u{2019}t; say \"hi\" $(reboot) `x` 'y'";
+        for location in [
+            Location::Wsl { distro: "Ubuntu".into(), path: "/home/dev/shop".into() },
+            Location::Windows { path: r"C:\shop".into() },
+        ] {
+            for agent in [Agent::Codex, Agent::Gemini, Agent::Opencode] {
+                let (project, task) = sample(agent, location.clone(), nasty);
+                let launch = task_launch(&project, &task, false).unwrap();
+                assert!(launch.args.iter().all(|a| !a.contains("reboot")), "{:?}", launch.args);
+                assert!(launch.env.iter().any(|(k, v)| k == "RAYA_PROMPT" && v == nasty));
+                // Reopening never sends the prompt again.
+                let again = task_launch(&project, &task, true).unwrap();
+                assert!(again.env.iter().all(|(k, _)| k != "RAYA_PROMPT"));
+                if std::env::var("RAYA_PRINT").is_ok() {
+                    println!("{}", launch.args.last().unwrap());
+                }
+            }
+        }
+    }
 
     #[test]
     fn slugs() {

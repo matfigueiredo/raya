@@ -13,10 +13,19 @@ impl Store {
     }
 
     pub fn load(&self) -> AppState {
-        std::fs::read_to_string(&self.file)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+        let Ok(text) = std::fs::read_to_string(&self.file) else {
+            return AppState::default();
+        };
+        match serde_json::from_str(&text) {
+            Ok(state) => state,
+            Err(_) => {
+                // Unreadable (cut short by a crash, edited by hand): keep a copy before the
+                // next save writes an empty list over it.
+                let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                let _ = std::fs::copy(&self.file, self.file.with_extension(format!("json.corrupt-{stamp}")));
+                AppState::default()
+            }
+        }
     }
 
     pub fn save(&self, state: &AppState) -> Result<()> {

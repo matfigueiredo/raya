@@ -159,7 +159,8 @@
         navigator.clipboard
           .readText()
           .then((text) => {
-            if (text) api.ptyWrite(termId, text);
+            // term.paste: bracketed paste and line-break handling, so several lines arrive as one paste.
+            if (text) term?.paste(text);
           })
           .catch(() => {});
         return false;

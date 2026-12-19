@@ -113,9 +113,11 @@ async fn add_project(app: State<'_, App>, path: String, distro: Option<String>, 
         }
     }
 
-    let (location, branch, git) = match git::repo_info(&picked) {
-        Ok(info) => (picked.with_path(info.toplevel.clone()), info.branch, true),
-        Err(_) => match mode.as_deref() {
+    // A repository without any commit cannot have worktrees yet: treat it like a plain folder
+    // and offer the same choice (make the first commit, or use it without git).
+    let (location, branch, git) = match git::repo_info(&picked).ok().filter(|_| git::has_commits(&picked)) {
+        Some(info) => (picked.with_path(info.toplevel.clone()), info.branch, true),
+        None => match mode.as_deref() {
             Some("init") => {
                 git::init_repo(&picked).map_err(err)?;
                 let info = git::repo_info(&picked).map_err(err)?;
@@ -260,17 +262,14 @@ async fn open_shell(
     rows: u16,
     on_data: Channel<InvokeResponseBody>,
 ) -> CmdResult<()> {
-    let (location, folder) = {
+    let (location, folder, task) = {
         let st = app.state.lock().unwrap();
         let p = st.projects.iter().find(|p| p.id == project_id).ok_or("projeto não encontrado")?;
-        let folder = task_id
-            .as_ref()
-            .and_then(|id| st.tasks.iter().find(|t| &t.id == id))
-            .map(|t| t.worktree.clone())
-            .unwrap_or_else(|| p.location.path().to_string());
-        (p.location.clone(), folder)
+        let task = task_id.as_ref().and_then(|id| st.tasks.iter().find(|t| &t.id == id)).cloned();
+        let folder = task.as_ref().map(|t| t.worktree.clone()).unwrap_or_else(|| p.location.path().to_string());
+        (p.location.clone(), folder, task)
     };
-    let launch = tasks::shell_launch(&location, &folder);
+    let launch = tasks::shell_launch(&location, &folder, task.as_ref());
     spawn_terminal(&handle, &app, &term_id, launch, cols, rows, on_data, None, false)
 }
 
@@ -366,7 +365,8 @@ async fn update_install(
     pending: State<'_, PendingUpdate>,
     on_event: Channel<serde_json::Value>,
 ) -> CmdResult<()> {
-    let update = pending.0.lock().unwrap().take().ok_or("nenhuma atualização para instalar")?;
+    // Cloned, not taken: if the download fails, the Update button must still work.
+    let update = pending.0.lock().unwrap().clone().ok_or("nenhuma atualização para instalar")?;
     let mut got: u64 = 0;
     let progress = on_event.clone();
     update
