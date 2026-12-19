@@ -11,7 +11,9 @@ export const updater = $state<{
   progress: number; // 0..1
   error: string;
   dismissed: boolean;
-}>({ current: "", available: null, phase: "idle", progress: 0, error: "", dismissed: false });
+  /** Installed from the Microsoft Store: the Store updates it, the app never checks. */
+  store: boolean;
+}>({ current: "", available: null, phase: "idle", progress: 0, error: "", dismissed: false, store: false });
 
 
 export async function initUpdater() {
@@ -32,6 +34,7 @@ export async function checkForUpdate(quiet = false) {
   if (isPreview || updater.phase === "downloading" || updater.phase === "installing") return;
   // Background checks respect the setting; "Check now" always runs.
   if (quiet && !settings.auto_update) return;
+  if (updater.store) return;
   updater.phase = "checking";
   updater.error = "";
   try {

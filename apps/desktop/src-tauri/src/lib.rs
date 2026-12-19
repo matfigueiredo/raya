@@ -76,6 +76,8 @@ struct StateView {
     /// Task id -> short name agents use for it (@name).
     handles: HashMap<String, String>,
     links_paused: bool,
+    /// Installed from the Microsoft Store: updates come from the Store, not from the app.
+    packaged: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -101,6 +103,7 @@ async fn get_state(app: State<'_, App>) -> CmdResult<StateView> {
         links: bus::views(&app, &st.links),
         handles: raya_core::links::handles(&st.tasks),
         links_paused: st.links_paused,
+        packaged: memory::packaged(),
         settings: st.settings,
     })
 }
@@ -498,6 +501,10 @@ struct UpdateInfo {
 
 #[tauri::command]
 async fn update_check(handle: AppHandle, pending: State<'_, PendingUpdate>) -> CmdResult<Option<UpdateInfo>> {
+    if memory::packaged() {
+        // The Microsoft Store updates this copy; the app's own updater must not touch it.
+        return Ok(None);
+    }
     // Always the address built into the app (https://useraya.io/updates/latest.json).
     let update = handle.updater_builder().build().map_err(err)?.check().await.map_err(err)?;
     let info = update.as_ref().map(|u| UpdateInfo { version: u.version.clone(), notes: u.body.clone().unwrap_or_default() });

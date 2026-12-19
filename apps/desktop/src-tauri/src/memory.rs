@@ -5,6 +5,24 @@
 
 use sysinfo::{Pid, ProcessesToUpdate, System};
 
+/// True when Raya runs from an MSIX package (the Microsoft Store build). The Store then
+/// handles updates, and the package's install folder is read-only.
+pub fn packaged() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+        const APPMODEL_ERROR_NO_PACKAGE: u32 = 15700;
+        let mut len: u32 = 0;
+        // SAFETY: asking for the length only (null buffer) is the documented way to probe.
+        let rc = unsafe { GetCurrentPackageFullName(&mut len, std::ptr::null_mut()) };
+        rc != APPMODEL_ERROR_NO_PACKAGE
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 pub fn app_memory_bytes() -> u64 {
     let Ok(me) = sysinfo::get_current_pid() else { return 0 };
     let Ok(mut sys) = System::new() else { return 0 };

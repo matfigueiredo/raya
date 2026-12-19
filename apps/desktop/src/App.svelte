@@ -158,6 +158,7 @@
     handles = s.handles ?? {};
     linksPaused = !!s.links_paused;
     loadSettings(s.settings);
+    updater.store = !!s.packaged;
   }
 
   function statusOf(taskId: string): Status {

@@ -98,7 +98,7 @@
       <span id="t-notif">{t("set.notifications")}<small>{t("set.notificationsHint")}</small></span>
       <button type="button" class="switch" role="switch" aria-checked={draft.notifications} aria-labelledby="t-notif" onclick={() => (draft.notifications = !draft.notifications)}></button>
     </div>
-    <div class="toggle">
+    <div class="toggle" class:hidden={updater.store}>
       <span id="t-auto">{t("set.autoUpdate")}<small>{t("set.autoUpdateHint")}</small></span>
       <button type="button" class="switch" role="switch" aria-checked={draft.auto_update} aria-labelledby="t-auto" onclick={() => (draft.auto_update = !draft.auto_update)}></button>
     </div>
@@ -113,7 +113,9 @@
         {#if updater.phase === "error"} · <span class="err">{t("set.updateError")}</span>{/if}
       </span>
     </div>
-    {#if updater.available}
+    {#if updater.store}
+      <span class="store-note">{t("set.storeUpdates")}</span>
+    {:else if updater.available}
       <button type="button" class="btn primary" onclick={installUpdate}>{t("upd.update")} {updater.available.version}</button>
     {:else}
       <button type="button" class="btn" disabled={updater.phase === "checking"} onclick={checkNow}>
@@ -188,6 +190,14 @@
     display: block;
     color: var(--muted);
     font-size: 11.5px;
+  }
+  .toggle.hidden {
+    display: none;
+  }
+  .store-note {
+    color: var(--muted);
+    font-size: 12.5px;
+    text-align: right;
   }
   .updates {
     display: flex;

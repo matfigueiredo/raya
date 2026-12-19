@@ -60,6 +60,8 @@ export interface StateView {
   links: LinkView[];
   handles: Record<string, string>;
   links_paused: boolean;
+  /** Installed from the Microsoft Store (updates come from the Store). */
+  packaged: boolean;
 }
 
 export interface FileChange {
