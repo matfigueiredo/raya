@@ -43,6 +43,25 @@ pub fn worktree_remove(repo: &Location, worktree: &str) -> Result<()> {
     Ok(())
 }
 
+/// A worktree on a branch that already exists. Git refuses when that branch is checked out
+/// somewhere else (often the main folder).
+pub fn worktree_checkout(repo: &Location, branch: &str, worktree: &str) -> Result<()> {
+    run(repo, "git", &["worktree", "add", worktree, branch]).map_err(|e| {
+        if e.to_string().contains("already") {
+            anyhow!("a branch {branch} já está aberta em outra pasta (talvez a principal). Troque a pasta principal de branch ou crie uma branch nova")
+        } else {
+            e
+        }
+    })?;
+    Ok(())
+}
+
+/// Local branches, most recently used first.
+pub fn branches(repo: &Location) -> Result<Vec<String>> {
+    let out = run(repo, "git", &["branch", "--sort=-committerdate", "--format=%(refname:short)"])?;
+    Ok(out.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect())
+}
+
 pub fn branch_exists(repo: &Location, branch: &str) -> bool {
     run(repo, "git", &["rev-parse", "--verify", "-q", &format!("refs/heads/{branch}")]).is_ok()
 }

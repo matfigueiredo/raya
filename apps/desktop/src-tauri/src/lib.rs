@@ -179,6 +179,15 @@ async fn remove_project(app: State<'_, App>, project_id: String) -> CmdResult<()
 }
 
 #[tauri::command]
+async fn list_branches(app: State<'_, App>, project_id: String) -> CmdResult<Vec<String>> {
+    let loc = {
+        let st = app.state.lock().unwrap();
+        st.projects.iter().find(|p| p.id == project_id).map(|p| p.location.clone()).ok_or("projeto não encontrado")?
+    };
+    git::branches(&loc).map_err(err)
+}
+
+#[tauri::command]
 async fn create_task(app: State<'_, App>, input: NewTask) -> CmdResult<Task> {
     let (snapshot, project) = {
         let st = app.state.lock().unwrap();
@@ -714,6 +723,7 @@ pub fn run() {
             update_check,
             update_install,
             memory_mb,
+            list_branches,
             link_create,
             link_remove,
             links_pause,

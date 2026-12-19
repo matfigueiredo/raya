@@ -25,6 +25,9 @@ pub struct NewTask {
     pub agent: Agent,
     #[serde(default)]
     pub branch: Option<String>,
+    /// True: `branch` already exists and the task works on it. False: a new branch is made.
+    #[serde(default)]
+    pub existing_branch: bool,
     #[serde(default)]
     pub install_deps: bool,
 }
@@ -165,13 +168,28 @@ pub fn create_task(state: &AppState, project: &Project, input: &NewTask) -> Resu
         }
     }
     let (worktree, branch) = found.ok_or_else(|| anyhow!("já existem tarefas demais com esse nome neste projeto"))?;
+    if custom_branch.is_some() {
+        let exists = git::branch_exists(&project.location, &branch);
+        if input.existing_branch && !exists {
+            return Err(anyhow!("a branch {branch} não existe neste projeto"));
+        }
+        if !input.existing_branch && exists {
+            return Err(anyhow!(
+                "já existe uma branch chamada {branch}. Escolha outro nome, ou use a opção de trabalhar numa branch que já existe"
+            ));
+        }
+    }
 
     // Make sure the parent folder exists, then let git create the worktree.
     let win_view = windows_view(&project.location, &worktree);
     if let Some(parent) = Path::new(&win_view).parent() {
         std::fs::create_dir_all(parent)?;
     }
-    git::worktree_add(&project.location, &branch, &worktree, &project.base_branch)?;
+    if input.existing_branch && custom_branch.is_some() {
+        git::worktree_checkout(&project.location, &branch, &worktree)?;
+    } else {
+        git::worktree_add(&project.location, &branch, &worktree, &project.base_branch)?;
+    }
     copy_env_files(&project.location, &worktree);
 
     Ok(Task {

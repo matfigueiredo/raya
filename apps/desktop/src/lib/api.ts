@@ -76,6 +76,8 @@ export interface NewTaskInput {
   prompt: string;
   agent: Agent;
   branch: string | null;
+  /** True: work on `branch`, which already exists. False: create `branch` as a new branch. */
+  existing_branch: boolean;
   install_deps: boolean;
 }
 
@@ -110,6 +112,7 @@ export const api = {
   linkRemove: (id: string) => invoke<void>("link_remove", { id }),
   linksPause: (paused: boolean) => invoke<void>("links_pause", { paused }),
   linkLog: (id: string) => invoke<LinkLogEntry[]>("link_log", { id }),
+  listBranches: (projectId: string) => invoke<string[]>("list_branches", { projectId }),
   portOpen: (port: number) => invoke<boolean>("port_open", { port }),
   listeningPorts: () => invoke<number[]>("listening_ports"),
   availableAgents: (projectId: string) => invoke<Agent[]>("available_agents", { projectId }),

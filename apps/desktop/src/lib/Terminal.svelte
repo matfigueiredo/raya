@@ -22,26 +22,34 @@
     scale?: number;
   }
   let { termId, visible, focus = false, start, scale = 1 }: Props = $props();
-  /** Rounded down, so a zoomed terminal never gets wider than its pane. */
-  const fontSize = (base: number, z: number) => Math.max(4, Math.floor(base * z * 4) / 4);
-  /** Font family + base size the terminal was last fitted with; the pane size it was fitted to, in canvas units. */
-  let fittedFont = "";
-  let fitted = { w: 0, h: 0 };
+  const fontSize = (base: number, z: number) => Math.max(4, Math.round(base * z * 4) / 4);
 
   let host: HTMLDivElement;
   let term: Terminal | undefined;
   let fit: FitAddon | undefined;
 
+  /** Fits the grid to the pane, so no line or column is ever cut off; tells the program only if
+   *  its size changed. Keeps the view at the bottom (where the agent's input box is) when it was there. */
   function refit() {
     if (!term || !fit || !host || host.offsetParent === null || host.clientWidth < 20) return;
     try {
+      const buf = term.buffer.active;
+      const atBottom = buf.viewportY >= buf.baseY;
       const before = `${term.cols}x${term.rows}`;
       fit.fit();
-      fitted = { w: host.clientWidth / scale, h: host.clientHeight / scale };
       if (`${term.cols}x${term.rows}` !== before) api.ptyResize(termId, term.cols, term.rows).catch(() => {});
+      if (atBottom) term.scrollToBottom();
+      term.refresh(0, term.rows - 1);
     } catch {
       /* not laid out yet */
     }
+  }
+
+  /** Size or zoom changes come in bursts (dragging, Ctrl+wheel): fit once they settle. */
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  function refitSoon(ms = 140) {
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(refit, ms);
   }
 
   $effect(() => {
@@ -53,40 +61,16 @@
     }
   });
 
-  // Font settings apply live.
+  // Font settings and canvas zoom apply live: the font follows the zoom right away, and the
+  // grid is fitted to the pane once the zoom settles (at most one resize per zoom gesture).
   $effect(() => {
     const family = termFontStack(settings.term_font);
-    const base = settings.term_font_size;
-    const z = scale;
+    const size = fontSize(settings.term_font_size, scale);
     if (!term) return;
-    const font = `${family}/${base}`;
-    if (font === fittedFont) {
-      // Only the canvas zoom changed: purely visual. Columns and rows stay as they are,
-      // so the running program is not resized (and does not redraw) at every zoom step.
-      applyZoomFont(base, z);
-      return;
-    }
-    fittedFont = font;
-    term.options.fontFamily = family;
-    term.options.fontSize = fontSize(base, z);
-    requestAnimationFrame(refit);
-  });
-
-  function applyZoomFont(base: number, z: number) {
-    if (!term) return;
-    let size = fontSize(base, z);
+    if (term.options.fontFamily !== family) term.options.fontFamily = family;
     if (term.options.fontSize !== size) term.options.fontSize = size;
-    // Cell sizes snap to device pixels; step down if the grid ended up larger than the pane.
-    const screen = host?.querySelector<HTMLElement>(".xterm-screen");
-    for (let i = 0; screen && i < 6 && size > 4; i++) {
-      const cs = getComputedStyle(host);
-      const roomW = host.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-      const roomH = host.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-      if (screen.offsetWidth <= roomW + 0.5 && screen.offsetHeight <= roomH + 0.5) break;
-      size -= 0.25;
-      term.options.fontSize = size;
-    }
-  }
+    refitSoon();
+  });
 
   onMount(() => {
     term = new Terminal({
@@ -173,45 +157,42 @@
       api.ptyWrite(termId, d).catch(() => {});
     });
 
-    if (isPreview) term.write(previewOutput);
+    if (isPreview) {
+      term.write(previewOutput);
+      ((window as unknown as { __terms?: unknown[] }).__terms ??= []).push({ term, fit, host, refit });
+    }
     start(Math.max(term.cols, 20), Math.max(term.rows, 5), channel).catch((e) => {
       term?.write(`\r\n\x1b[31m${t("term.failed", { e: errorText(e) })}\x1b[0m\r\n`);
     });
 
-    fittedFont = `${termFontStack(settings.term_font)}/${settings.term_font_size}`;
-    let pending: ReturnType<typeof setTimeout> | undefined;
-    const ro = new ResizeObserver(() => {
-      // The pane changes pixel size when the canvas zooms; refit only when its own size
-      // (in canvas units) changed, and once the move or animation settles.
-      const w = host.clientWidth / scale;
-      const h = host.clientHeight / scale;
-      const slack = 2 / scale + 1;
-      if (fitted.w && Math.abs(w - fitted.w) < slack && Math.abs(h - fitted.h) < slack) {
-        applyZoomFont(settings.term_font_size, scale);
-        return;
-      }
-      clearTimeout(pending);
-      pending = setTimeout(refit, 70);
-    });
+    const ro = new ResizeObserver(() => refitSoon());
     ro.observe(host);
 
     return () => {
       ro.disconnect();
-      clearTimeout(pending);
+      clearTimeout(settleTimer);
       api.ptyKill(termId).catch(() => {});
       term?.dispose();
     };
   });
 </script>
 
-<div class="term" bind:this={host}></div>
+<!-- The margin is made by placing the inner box, not with padding: the fit addon measures the
+     parent's height including padding, which used to leave the last line half hidden. -->
+<div class="term"><div class="term-in" bind:this={host}></div></div>
 
 <style>
   .term {
     position: absolute;
     inset: 0;
-    padding: calc(10px * var(--z, 1)) 0 calc(6px * var(--z, 1)) calc(14px * var(--z, 1));
     background: #0b0d10;
+  }
+  .term-in {
+    position: absolute;
+    top: calc(10px * var(--z, 1));
+    left: calc(14px * var(--z, 1));
+    right: 0;
+    bottom: calc(6px * var(--z, 1));
   }
   .term :global(.xterm-viewport) {
     background: #0b0d10 !important;

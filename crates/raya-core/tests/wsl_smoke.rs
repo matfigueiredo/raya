@@ -29,6 +29,7 @@ fn wsl_task_roundtrip() {
         prompt: "Fazer um teste com aspas 'simples' e $dólar".into(),
         agent: Agent::Claude,
         branch: None,
+        existing_branch: false,
         install_deps: false,
     };
     let task = tasks::create_task(&AppState::default(), &project, &input).unwrap();
@@ -65,6 +66,19 @@ fn wsl_task_roundtrip() {
     println!("again: {} branch: {}", again.worktree, again.branch);
     assert_eq!(again.branch, format!("{}-2", task.branch));
     assert_eq!(again.worktree, format!("{}-2", task.worktree));
+    // Working on a branch that already exists, and refusing a new branch whose name is taken.
+    exec::run(&loc, "git", &["branch", "ja-existe"]).unwrap();
+    assert!(git::branches(&loc).unwrap().contains(&"ja-existe".to_string()));
+    let on_existing = NewTask { branch: Some("ja-existe".into()), existing_branch: true, ..input.clone() };
+    let t3 = tasks::create_task(&AppState::default(), &project, &on_existing).unwrap();
+    assert_eq!(t3.branch, "ja-existe");
+    let head = exec::run(&loc.with_path(t3.worktree.clone()), "git", &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap();
+    assert_eq!(head, "ja-existe");
+    let taken = NewTask { branch: Some("ja-existe".into()), existing_branch: false, ..input.clone() };
+    let err = tasks::create_task(&AppState::default(), &project, &taken).unwrap_err().to_string();
+    assert!(err.contains("já existe uma branch"), "{err}");
+    tasks::remove_task(&project, &t3).unwrap();
+
     // Removing a task whose folder was already deleted by hand must not dead-end.
     wsl_sh(&distro, r#"rm -rf "$1""#, &[&again.worktree]).unwrap();
     tasks::remove_task(&project, &again).unwrap();
@@ -83,7 +97,7 @@ fn wsl_plain_folder_and_init() {
 
     // Plain mode: a task works in the folder itself and removing it touches nothing.
     let project = Project { id: "p".into(), name: "plain".into(), location: loc.clone(), base_branch: String::new(), git: false };
-    let input = NewTask { project_id: "p".into(), prompt: "tarefa".into(), agent: Agent::Shell, branch: None, install_deps: false };
+    let input = NewTask { project_id: "p".into(), prompt: "tarefa".into(), agent: Agent::Shell, branch: None, existing_branch: false, install_deps: false };
     let task = tasks::create_task(&AppState::default(), &project, &input).unwrap();
     assert_eq!(task.worktree, dir);
     tasks::remove_task(&project, &task).unwrap();

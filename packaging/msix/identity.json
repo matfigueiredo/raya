@@ -1,6 +1,6 @@
 {
-  "_comment": "Values from Partner Center > Raya > Product identity. Placeholders until the Store account exists.",
-  "name": "Raya.Placeholder",
-  "publisher": "CN=Raya Placeholder",
-  "publisherDisplayName": "Raya"
+  "_comment": "Partner Center > Raya - AI Coding Agents > Product identity. Store ID 9NC7S6DTB6CP, https://apps.microsoft.com/detail/9NC7S6DTB6CP",
+  "name": "Zero2deploy.Raya-AICodingAgents",
+  "publisher": "CN=CC7AF869-9B79-414C-A747-D0A7D9E58EA2",
+  "publisherDisplayName": "Zero2deploy"
 }

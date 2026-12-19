@@ -38,7 +38,27 @@
   }
 
   let suggested = $derived(`raya/${slugify(prompt)}`);
-  let shownBranch = $derived(branchTouched ? branch : suggested);
+  /** "new": a new branch, named in plain sight (a suggestion follows the message until edited).
+   *  "existing": work on a branch the project already has. */
+  let branchMode = $state<"new" | "existing">("new");
+  $effect(() => {
+    if (!branchTouched) branch = suggested;
+  });
+  let branches = $state<string[] | null>(null);
+  let existing = $state("");
+  function useExisting() {
+    branchMode = "existing";
+    if (branches === null) {
+      api
+        .listBranches(project.id)
+        .then((list) => {
+          branches = list.filter((b) => b !== project.base_branch);
+          if (!existing) existing = branches[0] ?? "";
+        })
+        .catch(() => (branches = []));
+    }
+  }
+  let branchMissing = $derived(project.git && (branchMode === "new" ? !branch.trim() : !existing));
 
   const agentIds: Agent[] = ["claude", "codex", "gemini", "opencode", "shell"];
   // null while checking; then the agents installed on the project's side.
@@ -65,7 +85,7 @@
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
-    if (!prompt.trim() || busy) return;
+    if (!prompt.trim() || busy || branchMissing) return;
     busy = true;
     error = "";
     try {
@@ -73,7 +93,8 @@
         project_id: project.id,
         prompt,
         agent,
-        branch: branchTouched ? branch : null,
+        branch: !project.git ? null : branchMode === "new" ? branch.trim() : existing,
+        existing_branch: project.git && branchMode === "existing",
         install_deps: installDeps,
       });
       onCreated(task);
@@ -96,7 +117,7 @@
     <div class="where">
       <span class="proj">{project.name}</span>
       <span class="chip" class:wsl={project.location.kind === "wsl"}>{locationLabel(project.location)}</span>
-      {#if project.git}
+      {#if project.git && branchMode === "new"}
         <span class="from" use:tip={t("new.fromTip", { branch: project.base_branch })}>
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="12" r="2" /><path d="M6 7v10M6 9c0 3 3 3 10 3" /></svg>
           {t("new.from")} <span class="mono">{project.base_branch}</span>
@@ -136,16 +157,33 @@
 
     {#if project.git}
       <div class="field-group">
-        <label class="label" for="branch">{t("new.branch")}</label>
-        <input
-          id="branch"
-          class="field mono"
-          value={shownBranch}
-          oninput={(e) => {
-            branchTouched = true;
-            branch = (e.currentTarget as HTMLInputElement).value;
-          }}
-        />
+        <div class="branch-head">
+          <span class="label">{t("new.branch")}</span>
+          <div class="seg" role="radiogroup" aria-label={t("new.branch")}>
+            <button type="button" role="radio" aria-checked={branchMode === "new"} class:on={branchMode === "new"} onclick={() => (branchMode = "new")}>{t("new.branchNew")}</button>
+            <button type="button" role="radio" aria-checked={branchMode === "existing"} class:on={branchMode === "existing"} onclick={useExisting}>{t("new.branchExisting")}</button>
+          </div>
+        </div>
+        {#if branchMode === "new"}
+          <input
+            id="branch"
+            class="field mono"
+            aria-label={t("new.branchNew")}
+            bind:value={branch}
+            oninput={() => (branchTouched = true)}
+            placeholder={t("new.branchPh")}
+            spellcheck="false"
+          />
+          {#if !branch.trim()}<p class="hint warn">{t("new.branchNeedName")}</p>{/if}
+        {:else if branches === null}
+          <div class="field mono muted-field">{t("new.branchLoading")}</div>
+        {:else if branches.length === 0}
+          <p class="hint warn">{t("new.branchNone", { base: project.base_branch })}</p>
+        {:else}
+          <select class="field mono" bind:value={existing} aria-label={t("new.branchExisting")}>
+            {#each branches as b (b)}<option value={b}>{b}</option>{/each}
+          </select>
+        {/if}
         <p class="hint">{project.location.kind === "wsl" ? t("new.branchHintWsl") : t("new.branchHintWin")}</p>
       </div>
     {:else}
@@ -161,7 +199,7 @@
 
     <div class="actions">
       <button type="button" class="btn ghost" onclick={onClose}>{t("common.cancel")}</button>
-      <button type="submit" class="btn primary" disabled={!prompt.trim() || busy}>
+      <button type="submit" class="btn primary" disabled={!prompt.trim() || busy || branchMissing}>
         {busy ? t("new.creating") : t("new.create")}
         {#if !busy}<span class="keys"><kbd>Ctrl</kbd><kbd>Enter</kbd></span>{/if}
       </button>
@@ -275,6 +313,45 @@
     margin: 8px 0 0;
     font-size: 12px;
     line-height: 1.5;
+    color: var(--muted);
+  }
+  .hint.warn {
+    color: var(--amber);
+  }
+  .branch-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+  }
+  .branch-head .label {
+    margin: 0;
+  }
+  .seg {
+    display: inline-flex;
+    padding: 3px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--bg);
+  }
+  .seg button {
+    padding: 4px 11px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    cursor: pointer;
+    transition:
+      background-color 120ms var(--ease),
+      color 120ms var(--ease);
+  }
+  .seg button.on {
+    background: var(--raised);
+    color: var(--text);
+  }
+  .muted-field {
     color: var(--muted);
   }
   .hint.plain {

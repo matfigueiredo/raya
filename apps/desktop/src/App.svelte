@@ -717,10 +717,13 @@
       removeEventListener("pointermove", move);
       removeEventListener("pointerup", up);
       linkDrag = null;
-      const hit = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>("[data-task]");
+      const under = document.elementFromPoint(ev.clientX, ev.clientY);
+      const hit = under?.closest<HTMLElement>("[data-task]");
       const to = hit?.dataset.task;
       if (!to || to === taskId) {
-        if (to !== taskId) say(t("link.dropOnAgent"), true);
+        if (to === taskId) return;
+        // A plain terminal (even one where an agent was started by hand) is not a task.
+        say(under?.closest(".pane") ? t("link.notATask") : t("link.dropOnAgent"), true);
         return;
       }
       try {
@@ -1307,12 +1310,12 @@
             <button onclick={addPreview} disabled={!tasks.length}>{@render plus(13)} {en ? "Preview" : "Prévia"}</button>
             <span class="sep"></span>
             {#if links.length}
-              <button class="pause-links" class:on={linksPaused} onclick={togglePauseLinks} use:tip={t("link.pauseHint")}>{linksPaused ? `▶ ${t("link.resume")}` : `⏸ ${t("link.pause")}`}</button>
+              <button class="pause-links" onmousedown={(e) => e.preventDefault()} class:on={linksPaused} onclick={togglePauseLinks} use:tip={t("link.pauseHint")}>{linksPaused ? `▶ ${t("link.resume")}` : `⏸ ${t("link.pause")}`}</button>
               <span class="sep"></span>
             {/if}
-            <button class="zoom-btn" aria-label={t("cv.zoomOut")} use:tip={`${t("cv.zoomOut")} · Ctrl+${t("cv.wheel")}`} onclick={() => zoomTo(zoom / 1.2)} disabled={zoom <= ZOOM_MIN}>−</button>
-            <button class="zoom-val mono" use:tip={`${t("cv.showAll")} · Ctrl+0`} onclick={showAll}>{Math.round(zoom * 100)}%</button>
-            <button class="zoom-btn" aria-label={t("cv.zoomIn")} use:tip={`${t("cv.zoomIn")} · Ctrl+${t("cv.wheel")}`} onclick={() => zoomTo(zoom * 1.2)} disabled={zoom >= ZOOM_MAX}>+</button>
+            <button class="zoom-btn" onmousedown={(e) => e.preventDefault()} aria-label={t("cv.zoomOut")} use:tip={`${t("cv.zoomOut")} · Ctrl+${t("cv.wheel")}`} onclick={() => zoomTo(zoom / 1.2)} disabled={zoom <= ZOOM_MIN}>−</button>
+            <button class="zoom-val mono" onmousedown={(e) => e.preventDefault()} use:tip={`${t("cv.showAll")} · Ctrl+0`} onclick={showAll}>{Math.round(zoom * 100)}%</button>
+            <button class="zoom-btn" onmousedown={(e) => e.preventDefault()} aria-label={t("cv.zoomIn")} use:tip={`${t("cv.zoomIn")} · Ctrl+${t("cv.wheel")}`} onclick={() => zoomTo(zoom * 1.2)} disabled={zoom >= ZOOM_MAX}>+</button>
           </div>
         {/if}
       </div>
@@ -1437,7 +1440,7 @@
 
   {#if toast}
     {#key toast.n}
-      <div class="toast" class:bad={toast.bad} role="status" in:fly={{ y: 12, duration: d(220), easing: cubicOut }} out:fade={{ duration: d(150) }}>{toast.text}</div>
+      <div class="toast" class:bad={toast.bad} class:over-toolbar={mode === "canvas"} role="status" in:fly={{ y: 12, duration: d(220), easing: cubicOut }} out:fade={{ duration: d(150) }}>{toast.text}</div>
     {/key}
   {/if}
 </div>
@@ -2929,8 +2932,12 @@
     box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
     font-size: 12.5px;
     line-height: 1.5;
-    z-index: 60;
+    z-index: 1001;
     user-select: text;
+  }
+  /* On the canvas the toolbar sits at the bottom: the message goes above it, never behind. */
+  .toast.over-toolbar {
+    bottom: 96px;
   }
   .toast.bad {
     border-color: #5a2a26;

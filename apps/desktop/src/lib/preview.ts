@@ -53,7 +53,7 @@ if (isPreview) {
           statuses: { t1: "working", t2: "waiting", t3: "done", t4: "idle" },
           distros: ["Ubuntu-22.04"],
           links: new URLSearchParams(location.search).get("links") ? [{ id: "l1", from: "t1", to: "t2", msgs: 2, tokens: 75 }] : [],
-          handles: { t1: "pagamento-via-pix", t2: "corrigir-loop-no", t3: "tipos-da-api", t4: "pagina-de-precos" },
+          handles: { t1: "pagamento-via-pix", t2: "corrigir-loop", t3: "tipos-api", t4: "pagina-precos" },
           links_paused: false,
           settings: { language: new URLSearchParams(location.search).get("lang") ?? "auto", ui_font: "Inter", term_font: "JetBrains Mono", term_font_size: 13, default_agent: "claude", install_deps: true, notifications: true, auto_update: true },
         };
@@ -63,13 +63,15 @@ if (isPreview) {
           { path: "src/checkout/PaymentStep.tsx", added: 73, removed: 12, kind: "changed" },
           { path: "src/checkout/PixQrCode.tsx", added: null, removed: null, kind: "new" },
         ];
+      case "list_branches":
+        return ["main", "feat/novo-checkout", "fix/login-timeout"];
       case "link_log":
         return [
           { dir: "to", text: "[from @pagamento-via-pix via Raya; your final reply goes back to them] Corrija o loop de login quando o token expira.", tokens: 40, at: 0 },
-          { dir: "from", text: "@corrigir-loop-no finished (1m 12s):\nO refresh do token agora roda uma vez só. 3 testes passando.", tokens: 35, at: 0 },
+          { dir: "from", text: "@corrigir-loop finished (1m 12s):\nO refresh do token agora roda uma vez só. 3 testes passando.", tokens: 35, at: 0 },
         ];
       case "link_create":
-        return { links: [{ id: "l1", from: "t1", to: "t2", msgs: 0, tokens: 0 }], handles: { t1: "pagamento-via-pix", t2: "corrigir-loop-no" } };
+        return { links: [{ id: "l1", from: "t1", to: "t2", msgs: 0, tokens: 0 }], handles: { t1: "pagamento-via-pix", t2: "corrigir-loop" } };
       case "memory_mb":
         return 74;
       case "available_agents":
