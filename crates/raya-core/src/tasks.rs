@@ -125,6 +125,23 @@ pub fn create_task(state: &AppState, project: &Project, input: &NewTask) -> Resu
         .unwrap_or_else(|| format!("raya/{slug}"));
     let project_slug = slugify(&project.name);
 
+    // A plain folder: the task works in the folder itself.
+    if !project.git {
+        return Ok(Task {
+            id: uuid::Uuid::new_v4().to_string(),
+            project_id: project.id.clone(),
+            title,
+            prompt: input.prompt.trim().to_string(),
+            branch: String::new(),
+            worktree: project.location.path().to_string(),
+            agent: input.agent,
+            port: allocate_port(state),
+            install_deps: input.install_deps,
+            created_at: now(),
+            started: false,
+        });
+    }
+
     let worktree = match &project.location {
         Location::Windows { .. } => format!(r"{}\raya\{}\{}", user_home_windows(), project_slug, slug),
         Location::Wsl { distro, .. } => format!("{}/raya/{}/{}", wsl_home(distro)?, project_slug, slug),
@@ -180,6 +197,9 @@ fn copy_env_files(repo: &Location, worktree: &str) {
 }
 
 pub fn remove_task(project: &Project, task: &Task) -> Result<()> {
+    if !project.git {
+        return Ok(());
+    }
     git::worktree_remove(&project.location, &task.worktree)
 }
 

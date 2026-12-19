@@ -22,7 +22,7 @@ fn wsl_task_roundtrip() {
     let loc = Location::Wsl { distro: distro.clone(), path: repo.clone() };
     let info = git::repo_info(&loc).unwrap();
     assert_eq!(info.toplevel, repo);
-    let project = Project { id: "p".into(), name: "raya-smoke-repo".into(), location: loc.clone(), base_branch: info.branch };
+    let project = Project { id: "p".into(), name: "raya-smoke-repo".into(), location: loc.clone(), base_branch: info.branch, git: true };
 
     let input = NewTask {
         project_id: "p".into(),
@@ -56,4 +56,29 @@ fn wsl_task_roundtrip() {
     tasks::remove_task(&project, &task).unwrap();
     assert!(exec::run(&loc, "test", &["-d", &task.worktree]).is_err());
     wsl_sh(&distro, r#"rm -rf "$1""#, &[&repo]).unwrap();
+}
+
+#[test]
+#[ignore]
+fn wsl_plain_folder_and_init() {
+    let distro = exec::wsl_distros().into_iter().next().expect("no WSL distro");
+    let home = exec::wsl_home(&distro).unwrap();
+    let dir = format!("{home}/raya-smoke-plain");
+    wsl_sh(&distro, r#"rm -rf "$1" && mkdir -p "$1" && echo hi > "$1/a.txt""#, &[&dir]).unwrap();
+    let loc = Location::Wsl { distro: distro.clone(), path: dir.clone() };
+    assert!(git::repo_info(&loc).is_err(), "should not be a repo yet");
+
+    // Plain mode: a task works in the folder itself and removing it touches nothing.
+    let project = Project { id: "p".into(), name: "plain".into(), location: loc.clone(), base_branch: String::new(), git: false };
+    let input = NewTask { project_id: "p".into(), prompt: "tarefa".into(), agent: Agent::Shell, branch: None, install_deps: false };
+    let task = tasks::create_task(&AppState::default(), &project, &input).unwrap();
+    assert_eq!(task.worktree, dir);
+    tasks::remove_task(&project, &task).unwrap();
+    assert_eq!(exec::run(&loc, "cat", &["a.txt"]).unwrap(), "hi");
+
+    // Init mode: becomes a repo with one commit.
+    git::init_repo(&loc).unwrap();
+    let info = git::repo_info(&loc).unwrap();
+    println!("branch after init: {}", info.branch);
+    wsl_sh(&distro, r#"rm -rf "$1""#, &[&dir]).unwrap();
 }

@@ -4,7 +4,7 @@ use raya_core::exec;
 use raya_core::git::{self, FileChange};
 use raya_core::store::Store;
 use raya_core::tasks::{self, Launch, NewTask};
-use raya_core::{Agent, AppState, Location, Project, Task};
+use raya_core::{Agent, AppState, Location, Project, Settings, Task};
 use raya_pty::{PtyManager, SpawnSpec};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -59,6 +59,7 @@ struct StateView {
     tasks: Vec<Task>,
     statuses: HashMap<String, String>,
     distros: Vec<String>,
+    settings: Settings,
 }
 
 #[derive(Serialize, Clone)]
@@ -77,15 +78,18 @@ struct ExitEvent {
 async fn get_state(app: State<'_, App>) -> CmdResult<StateView> {
     let st = app.state.lock().unwrap().clone();
     Ok(StateView {
-        projects: st.projects,
-        tasks: st.tasks,
+        projects: st.projects.clone(),
+        tasks: st.tasks.clone(),
         statuses: app.statuses.lock().unwrap().clone(),
         distros: exec::wsl_distros(),
+        settings: st.settings,
     })
 }
 
+/// `mode`: None = must be a git repo; "init" = make the folder a git repo first; "plain" = use it without git.
+/// A folder that is not a repo and has no mode fails with the error text `NOT_GIT`.
 #[tauri::command]
-async fn add_project(app: State<'_, App>, path: String, distro: Option<String>) -> CmdResult<Project> {
+async fn add_project(app: State<'_, App>, path: String, distro: Option<String>, mode: Option<String>) -> CmdResult<Project> {
     let path = path.trim().to_string();
     // A Linux path typed by hand ("/home/me/app" or "~/app") belongs to the chosen WSL distro.
     let picked = if path.starts_with('/') || path.starts_with('~') {
@@ -99,17 +103,43 @@ async fn add_project(app: State<'_, App>, path: String, distro: Option<String>) 
     } else {
         exec::location_from_picked(&path)
     };
-    let info = git::repo_info(&picked).map_err(err)?;
-    let location = picked.with_path(info.toplevel.clone());
-    let name = info.toplevel.rsplit(['/', '\\']).next().unwrap_or("projeto").to_string();
+    if exec::run(&picked, "true", &[]).is_err() && matches!(picked, Location::Wsl { .. }) {
+        return Err("pasta não encontrada".into());
+    }
+    if let Location::Windows { path } = &picked {
+        if !std::path::Path::new(path).is_dir() {
+            return Err("pasta não encontrada".into());
+        }
+    }
+
+    let (location, branch, git) = match git::repo_info(&picked) {
+        Ok(info) => (picked.with_path(info.toplevel.clone()), info.branch, true),
+        Err(_) => match mode.as_deref() {
+            Some("init") => {
+                git::init_repo(&picked).map_err(err)?;
+                let info = git::repo_info(&picked).map_err(err)?;
+                (picked.with_path(info.toplevel.clone()), info.branch, true)
+            }
+            Some("plain") => (picked.clone(), String::new(), false),
+            _ => return Err("NOT_GIT".into()),
+        },
+    };
+    let name = location.path().trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("projeto").to_string();
     let mut st = app.state.lock().unwrap();
     if st.projects.iter().any(|p| p.location == location) {
         return Err("esse projeto já está na lista".into());
     }
-    let project = Project { id: uuid::Uuid::new_v4().to_string(), name, location, base_branch: info.branch };
+    let project = Project { id: uuid::Uuid::new_v4().to_string(), name, location, base_branch: branch, git };
     st.projects.push(project.clone());
     app.save(&st)?;
     Ok(project)
+}
+
+#[tauri::command]
+async fn save_settings(app: State<'_, App>, settings: Settings) -> CmdResult<()> {
+    let mut st = app.state.lock().unwrap();
+    st.settings = settings;
+    app.save(&st)
 }
 
 #[tauri::command]
@@ -274,12 +304,18 @@ fn task_location(project: &Project, task: &Task) -> Location {
 #[tauri::command]
 async fn task_changes(app: State<'_, App>, task_id: String) -> CmdResult<Vec<FileChange>> {
     let (project, task) = app.project_and_task(&task_id)?;
+    if !project.git {
+        return Ok(vec![]);
+    }
     git::changes(&task_location(&project, &task), &project.base_branch).map_err(err)
 }
 
 #[tauri::command]
 async fn task_diff(app: State<'_, App>, task_id: String) -> CmdResult<String> {
     let (project, task) = app.project_and_task(&task_id)?;
+    if !project.git {
+        return Ok(String::new());
+    }
     git::diff(&task_location(&project, &task), &project.base_branch).map_err(err)
 }
 
@@ -355,7 +391,8 @@ fn start_status_watcher(handle: AppHandle) {
                 continue;
             }
             let _ = handle.emit("task-status", StatusEvent { task_id: task_id.clone(), status: status.clone() });
-            if status == "waiting" || status == "done" {
+            let notify = app.state.lock().unwrap().settings.notifications;
+            if notify && (status == "waiting" || status == "done") {
                 let focused = handle
                     .get_webview_window("main")
                     .and_then(|w| w.is_focused().ok())
@@ -415,6 +452,7 @@ pub fn run() {
             task_pr,
             open_vscode,
             available_agents,
+            save_settings,
             memory_mb
         ])
         .build(tauri::generate_context!())

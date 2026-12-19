@@ -1,0 +1,168 @@
+<script lang="ts">
+  import Modal from "./Modal.svelte";
+  import { agentLabel, errorText, type Agent } from "./api";
+  import { settings, saveSettings, applySettings, termFonts, uiFonts, termFontStack, type Settings } from "./settings.svelte";
+  import { t } from "./i18n.svelte";
+
+  interface Props {
+    onClose: () => void;
+    onSaved: (msg: string, bad?: boolean) => void;
+  }
+  let { onClose, onSaved }: Props = $props();
+
+  // Edits apply live so you see them; Cancel puts the old ones back.
+  const before: Settings = { ...settings };
+  let draft = $state<Settings>({ ...settings });
+
+  $effect(() => {
+    saveSettingsLocal({ ...draft });
+  });
+
+  function saveSettingsLocal(next: Settings) {
+    Object.assign(settings, next);
+    applySettings();
+  }
+
+  async function save() {
+    try {
+      await saveSettings({ ...draft });
+      onSaved(t("set.saved"));
+      onClose();
+    } catch (e) {
+      onSaved(errorText(e), true);
+    }
+  }
+
+  function cancel() {
+    saveSettingsLocal(before);
+    onClose();
+  }
+
+  const agents: Agent[] = ["claude", "codex", "gemini", "opencode", "shell"];
+</script>
+
+<Modal title={t("set.title")} width={560} onClose={cancel}>
+  <div class="grid">
+    <label class="label" for="lang">{t("set.language")}</label>
+    <select id="lang" class="field" bind:value={draft.language}>
+      <option value="auto">{t("set.lang.auto")}</option>
+      <option value="pt">Português (Brasil)</option>
+      <option value="en">English</option>
+    </select>
+
+    <label class="label" for="ui">{t("set.uiFont")}</label>
+    <select id="ui" class="field" bind:value={draft.ui_font}>
+      {#each uiFonts as f (f)}<option value={f}>{f === "system" ? t("set.system") : f}</option>{/each}
+    </select>
+
+    <label class="label" for="tf">{t("set.termFont")}</label>
+    <select id="tf" class="field" bind:value={draft.term_font}>
+      {#each termFonts as f (f)}<option value={f}>{f}</option>{/each}
+    </select>
+
+    <label class="label" for="ts">{t("set.termSize")}</label>
+    <div class="size">
+      <input id="ts" type="range" min="10" max="20" step="1" bind:value={draft.term_font_size} />
+      <span class="mono">{draft.term_font_size}px</span>
+    </div>
+
+    <div class="preview mono" style="font-family: {termFontStack(draft.term_font)}; font-size: {draft.term_font_size}px" aria-label={t("set.preview")}>
+      <span class="g">●</span> Editando src/api/payments.ts <span class="g">+48</span> <span class="r">−6</span><br />
+      <span class="a">◐</span> npm test -- payments<br />
+      0O 1lI {"{} [] => !== <="}
+    </div>
+
+    <label class="label" for="agent">{t("set.defaultAgent")}</label>
+    <select id="agent" class="field" bind:value={draft.default_agent}>
+      {#each agents as a (a)}<option value={a}>{a === "shell" ? t("new.onlyTerminal") : agentLabel[a]}</option>{/each}
+    </select>
+  </div>
+
+  <div class="toggles">
+    <div class="toggle">
+      <span id="t-deps">{t("set.installDeps")}</span>
+      <button type="button" class="switch" role="switch" aria-checked={draft.install_deps} aria-labelledby="t-deps" onclick={() => (draft.install_deps = !draft.install_deps)}></button>
+    </div>
+    <div class="toggle">
+      <span id="t-notif">{t("set.notifications")}<small>{t("set.notificationsHint")}</small></span>
+      <button type="button" class="switch" role="switch" aria-checked={draft.notifications} aria-labelledby="t-notif" onclick={() => (draft.notifications = !draft.notifications)}></button>
+    </div>
+  </div>
+
+  <div class="actions">
+    <button type="button" class="btn ghost" onclick={cancel}>{t("common.cancel")}</button>
+    <button type="button" class="btn primary" onclick={save}>OK</button>
+  </div>
+</Modal>
+
+<style>
+  .grid {
+    display: grid;
+    grid-template-columns: 200px minmax(0, 1fr);
+    gap: 12px 16px;
+    align-items: center;
+  }
+  .grid .label {
+    margin: 0;
+  }
+  .size {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .size input {
+    flex: 1;
+  }
+  .preview {
+    grid-column: 1 / -1;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--term);
+    color: var(--text-2);
+    line-height: 1.6;
+    font-variant-ligatures: none;
+  }
+  .g {
+    color: var(--mint);
+  }
+  .r {
+    color: var(--red);
+  }
+  .a {
+    color: var(--amber);
+  }
+  .toggles {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 14px;
+    color: var(--text-2);
+    line-height: 1.45;
+  }
+  .toggle + .toggle {
+    border-top: 1px solid var(--line);
+  }
+  .toggle small {
+    display: block;
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+  .actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .actions .btn {
+    height: 38px;
+    min-width: 88px;
+  }
+</style>

@@ -37,6 +37,13 @@ pub struct Project {
     pub location: Location,
     /// Branch new tasks start from (the branch checked out when the project was added).
     pub base_branch: String,
+    /// False for a plain folder: tasks run in the folder itself, with no worktree, branch or diff.
+    #[serde(default = "yes")]
+    pub git: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -87,10 +94,39 @@ pub struct Task {
     pub started: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Settings {
+    /// "auto" follows Windows; or "pt" / "en".
+    pub language: String,
+    pub ui_font: String,
+    pub term_font: String,
+    pub term_font_size: u16,
+    pub default_agent: Agent,
+    pub install_deps: bool,
+    pub notifications: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            language: "auto".into(),
+            ui_font: "Inter".into(),
+            term_font: "JetBrains Mono".into(),
+            term_font_size: 13,
+            default_agent: Agent::Claude,
+            install_deps: true,
+            notifications: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AppState {
     #[serde(default)]
     pub projects: Vec<Project>,
     #[serde(default)]
     pub tasks: Vec<Task>,
+    #[serde(default)]
+    pub settings: Settings,
 }

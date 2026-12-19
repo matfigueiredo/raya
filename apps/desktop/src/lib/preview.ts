@@ -5,8 +5,8 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 export const isPreview = !("__TAURI_INTERNALS__" in window);
 
 const projects = [
-  { id: "p1", name: "shop-web", location: { kind: "wsl", distro: "Ubuntu-22.04", path: "/home/dev/shop-web" }, base_branch: "main" },
-  { id: "p2", name: "docs-site", location: { kind: "windows", path: "C:\\code\\docs-site" }, base_branch: "main" },
+  { id: "p1", name: "shop-web", location: { kind: "wsl", distro: "Ubuntu-22.04", path: "/home/dev/shop-web" }, base_branch: "main", git: true },
+  { id: "p2", name: "docs-site", location: { kind: "windows", path: "C:\\code\\docs-site" }, base_branch: "main", git: true },
 ];
 const task = (id: string, project_id: string, title: string, agent: string, port: number, slug: string) => ({
   id,
@@ -47,7 +47,13 @@ if (isPreview) {
   mockIPC((cmd) => {
     switch (cmd) {
       case "get_state":
-        return { projects, tasks, statuses: { t1: "working", t2: "waiting", t3: "done", t4: "idle" }, distros: ["Ubuntu-22.04"] };
+        return {
+          projects,
+          tasks,
+          statuses: { t1: "working", t2: "waiting", t3: "done", t4: "idle" },
+          distros: ["Ubuntu-22.04"],
+          settings: { language: new URLSearchParams(location.search).get("lang") ?? "auto", ui_font: "Inter", term_font: "JetBrains Mono", term_font_size: 13, default_agent: "claude", install_deps: true, notifications: true },
+        };
       case "task_changes":
         return [
           { path: "src/api/payments.ts", added: 48, removed: 6, kind: "changed" },

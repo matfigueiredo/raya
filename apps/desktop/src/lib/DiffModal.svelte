@@ -1,5 +1,6 @@
 <script lang="ts">
   import Modal from "./Modal.svelte";
+  import { t } from "./i18n.svelte";
 
   interface Props {
     title: string;
@@ -23,7 +24,7 @@
 
 <Modal {title} width={1000} {onClose}>
   {#if !diff.trim()}
-    <p class="empty">Nenhuma mudança em arquivos já rastreados. Arquivos novos aparecem na lista do painel.</p>
+    <p class="empty">{t("diff.empty")}</p>
   {:else}
     <pre class="diff">{#each lines as l, i (i)}<span class={l.kind}>{l.text}
 </span>{/each}</pre>

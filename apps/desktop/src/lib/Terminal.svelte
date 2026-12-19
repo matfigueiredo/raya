@@ -7,43 +7,57 @@
   import "@xterm/xterm/css/xterm.css";
   import { api, errorText } from "./api";
   import { isPreview, previewOutput } from "./preview";
+  import { settings, termFontStack } from "./settings.svelte";
+  import { t } from "./i18n.svelte";
 
   interface Props {
     termId: string;
-    active: boolean;
+    /** Visible and sized (in tabs mode: the active tab; in canvas mode: always). */
+    visible: boolean;
+    /** Takes keyboard focus when it becomes visible. */
+    focus?: boolean;
     /** Starts the process once the terminal knows its size. */
     start: (cols: number, rows: number, channel: Channel<unknown>) => Promise<void>;
-    onExit?: () => void;
   }
-  let { termId, active, start }: Props = $props();
+  let { termId, visible, focus = false, start }: Props = $props();
 
   let host: HTMLDivElement;
   let term: Terminal | undefined;
   let fit: FitAddon | undefined;
 
   function refit() {
-    if (!term || !fit || !host || host.offsetParent === null) return;
+    if (!term || !fit || !host || host.offsetParent === null || host.clientWidth < 20) return;
     try {
       fit.fit();
       api.ptyResize(termId, term.cols, term.rows).catch(() => {});
     } catch {
-      /* not visible yet */
+      /* not laid out yet */
     }
   }
 
   $effect(() => {
-    if (active && term) {
+    if (visible && term) {
       requestAnimationFrame(() => {
         refit();
-        term?.focus();
+        if (focus) term?.focus();
       });
     }
   });
 
+  // Font settings apply live.
+  $effect(() => {
+    const family = termFontStack(settings.term_font);
+    const size = settings.term_font_size;
+    if (!term) return;
+    term.options.fontFamily = family;
+    term.options.fontSize = size;
+    requestAnimationFrame(refit);
+  });
+
   onMount(() => {
     term = new Terminal({
-      fontFamily: "'Cascadia Mono', 'JetBrains Mono', Consolas, monospace",
-      fontSize: 13,
+      fontFamily: termFontStack(settings.term_font),
+      fontSize: settings.term_font_size,
       lineHeight: 1.2,
       cursorBlink: true,
       scrollback: 5000,
@@ -75,12 +89,14 @@
     fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host);
-    if (!isPreview) try {
-      const webgl = new WebglAddon();
-      webgl.onContextLoss(() => webgl.dispose());
-      term.loadAddon(webgl);
-    } catch {
-      /* falls back to the DOM renderer */
+    if (!isPreview) {
+      try {
+        const webgl = new WebglAddon();
+        webgl.onContextLoss(() => webgl.dispose());
+        term.loadAddon(webgl);
+      } catch {
+        /* falls back to the DOM renderer */
+      }
     }
     try {
       fit.fit();
@@ -108,13 +124,13 @@
         e.preventDefault();
         navigator.clipboard
           .readText()
-          .then((t) => {
-            if (t) api.ptyWrite(termId, t);
+          .then((text) => {
+            if (text) api.ptyWrite(termId, text);
           })
           .catch(() => {});
         return false;
       }
-      if (e.shiftKey && ["n", "t", "w"].includes(k)) return false;
+      if (e.shiftKey && ["n", "t", "w", ","].includes(k)) return false;
       return true;
     });
 
@@ -124,7 +140,7 @@
 
     if (isPreview) term.write(previewOutput);
     start(Math.max(term.cols, 20), Math.max(term.rows, 5), channel).catch((e) => {
-      term?.write(`\r\n\x1b[31mNão deu para abrir o terminal: ${errorText(e)}\x1b[0m\r\n`);
+      term?.write(`\r\n\x1b[31m${t("term.failed", { e: errorText(e) })}\x1b[0m\r\n`);
     });
 
     let pending = 0;
@@ -142,7 +158,7 @@
   });
 </script>
 
-<div class="term" class:hidden={!active} bind:this={host}></div>
+<div class="term" bind:this={host}></div>
 
 <style>
   .term {
@@ -150,10 +166,6 @@
     inset: 0;
     padding: 10px 0 6px 14px;
     background: #0b0d10;
-  }
-  .hidden {
-    visibility: hidden;
-    pointer-events: none;
   }
   .term :global(.xterm-viewport) {
     background: #0b0d10 !important;

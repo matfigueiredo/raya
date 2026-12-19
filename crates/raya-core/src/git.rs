@@ -22,6 +22,16 @@ pub fn repo_info(loc: &Location) -> Result<RepoInfo> {
     Ok(RepoInfo { toplevel, branch })
 }
 
+/// Turns a plain folder into a git repository with everything in it as the first commit.
+pub fn init_repo(loc: &Location) -> Result<()> {
+    run(loc, "git", &["init", "-q"])?;
+    run(loc, "git", &["add", "-A"])?;
+    run(loc, "git", &["commit", "-q", "--allow-empty", "-m", "Initial commit (Raya)"]).map_err(|e| {
+        anyhow!("o repositório foi criado, mas o primeiro commit falhou. Configure git user.name e user.email e tente de novo. ({e})")
+    })?;
+    Ok(())
+}
+
 pub fn worktree_add(repo: &Location, branch: &str, worktree: &str, base: &str) -> Result<()> {
     run(repo, "git", &["worktree", "add", "-b", branch, worktree, base])?;
     Ok(())

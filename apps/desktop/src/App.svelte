@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { fly, fade } from "svelte/transition";
+  import { cubicOut } from "svelte/easing";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { ask } from "@tauri-apps/plugin-dialog";
@@ -8,18 +10,12 @@
   import NewTaskDialog from "./lib/NewTaskDialog.svelte";
   import AddProjectDialog from "./lib/AddProjectDialog.svelte";
   import DiffModal from "./lib/DiffModal.svelte";
-  import {
-    api,
-    agentLabel,
-    errorText,
-    locationLabel,
-    statusLabel,
-    type FileChange,
-    type Project,
-    type Status,
-    type Task,
-  } from "./lib/api";
+  import SettingsDialog from "./lib/SettingsDialog.svelte";
+  import { api, agentLabel, errorText, locationLabel, type FileChange, type Project, type Status, type Task } from "./lib/api";
   import { isPreview } from "./lib/preview";
+  import { i18n, t } from "./lib/i18n.svelte";
+  import { loadSettings } from "./lib/settings.svelte";
+  import { tip } from "./lib/tip";
 
   interface Tab {
     id: string;
@@ -30,8 +26,25 @@
     alive: boolean;
     start: (cols: number, rows: number, ch: Channel<unknown>) => Promise<void>;
   }
+  interface Box {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  }
+  interface Note extends Box {
+    id: string;
+    text: string;
+  }
+  interface Preview extends Box {
+    id: string;
+    port: number;
+    nonce: number;
+  }
 
   const win = getCurrentWindow();
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const d = (ms: number) => (reduce ? 0 : ms);
 
   let projects = $state<Project[]>([]);
   let tasks = $state<Task[]>([]);
@@ -45,21 +58,35 @@
 
   let newTaskFor = $state<Project | null>(null);
   let addingProject = $state(false);
+  let showSettings = $state(false);
   let diffView = $state<{ title: string; diff: string } | null>(null);
 
   let changes = $state<FileChange[]>([]);
   let changesError = $state("");
   let busyAction = $state("");
   let memory = $state<number | null>(null);
-  let toast = $state<{ text: string; bad: boolean } | null>(null);
+  let toast = $state<{ text: string; bad: boolean; n: number } | null>(null);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   let termCounter = 0;
 
-  let selectedTask = $derived(tasks.find((t) => t.id === selectedTaskId) ?? null);
+  // ---------- Canvas state ----------
+  let mode = $state<"tabs" | "canvas">("tabs");
+  let switching = $state(false);
+  let boxes = $state<Record<string, Box>>({});
+  let notes = $state<Note[]>([]);
+  let previews = $state<Preview[]>([]);
+  let pan = $state({ x: 0, y: 0 });
+  let order = $state<string[]>([]);
+  let dragging = $state(false);
+  /** Width of the canvas area (the window minus the sidebar; the right panel is hidden in canvas mode). */
+  const canvasW = () => Math.max(480, innerWidth - 272);
+
+  let en = $derived(i18n.lang === "en");
+  let selectedTask = $derived(tasks.find((tk) => tk.id === selectedTaskId) ?? null);
   let selectedProject = $derived(
-    selectedTask ? projects.find((p) => p.id === selectedTask.project_id) ?? null : projects[0] ?? null,
+    selectedTask ? (projects.find((p) => p.id === selectedTask.project_id) ?? null) : (projects[0] ?? null),
   );
-  let runningAgents = $derived(tabs.filter((t) => t.kind === "agent" && t.alive).length);
+  let runningAgents = $derived(tabs.filter((tb) => tb.kind === "agent" && tb.alive).length);
   let waitingCount = $derived(Object.values(statuses).filter((s) => s === "waiting").length);
   let wslDistro = $derived(distros[0] ?? null);
   let totals = $derived(
@@ -70,9 +97,9 @@
   );
 
   function say(text: string, bad = false) {
-    toast = { text, bad };
+    toast = { text, bad, n: (toast?.n ?? 0) + 1 };
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (toast = null), bad ? 9000 : 4500);
+    toastTimer = setTimeout(() => (toast = null), bad ? 9000 : 4000);
   }
 
   async function load() {
@@ -81,6 +108,7 @@
     tasks = s.tasks;
     statuses = s.statuses;
     distros = s.distros;
+    loadSettings(s.settings);
   }
 
   function statusOf(taskId: string): Status {
@@ -92,11 +120,161 @@
     return `term-${Date.now().toString(36)}-${termCounter}`;
   }
 
+  // ---------- Canvas layout ----------
+  const CANVAS_KEY = "raya.canvas.v1";
+  function saveCanvas() {
+    try {
+      localStorage.setItem(CANVAS_KEY, JSON.stringify({ notes, pan }));
+    } catch {
+      /* storage off */
+    }
+  }
+  function loadCanvas() {
+    try {
+      const raw = localStorage.getItem(CANVAS_KEY);
+      if (!raw) return;
+      const data = JSON.parse(raw);
+      notes = Array.isArray(data.notes) ? data.notes : [];
+      pan = data.pan ?? { x: 0, y: 0 };
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function freeSpot(w: number, h: number): Box {
+    const taken = [...Object.values(boxes), ...notes, ...previews];
+    const cols = Math.max(1, Math.floor((canvasW() - 32) / (w + 28)));
+    for (let i = 0; i < 60; i++) {
+      const x = 32 + (i % cols) * (w + 28) - pan.x;
+      const y = 32 + Math.floor(i / cols) * (h + 28) - pan.y;
+      const hit = taken.some((b) => x < b.x + b.w && x + w > b.x && y < b.y + b.h && y + h > b.y);
+      if (!hit) return { x, y, w, h };
+    }
+    return { x: 40 - pan.x, y: 40 - pan.y, w, h };
+  }
+
+  function ensureBox(id: string) {
+    if (!boxes[id]) boxes[id] = freeSpot(520, 340);
+    bringToFront(id);
+  }
+
+  function bringToFront(id: string) {
+    if (order[order.length - 1] === id) return;
+    order = [...order.filter((o) => o !== id), id];
+  }
+
+  function z(id: string) {
+    const i = order.indexOf(id);
+    return i < 0 ? 1 : i + 2;
+  }
+
+  function animateLayout() {
+    if (reduce) return;
+    switching = true;
+    setTimeout(() => (switching = false), 420);
+  }
+
+  function setMode(next: "tabs" | "canvas") {
+    if (next === mode) return;
+    if (next === "canvas") tabs.forEach((tb) => ensureBox(tb.id));
+    animateLayout();
+    mode = next;
+  }
+
+  function boxStyle(id: string): string {
+    if (mode === "tabs") return "";
+    const b = boxes[id];
+    if (!b) return "";
+    return `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px;z-index:${z(id)}`;
+  }
+
+  /** Drag to move or resize (from the bottom-right corner) any box on the canvas. */
+  function startDrag(e: PointerEvent, id: string, get: () => Box, set: (b: Box) => void, edge: "move" | "se" = "move") {
+    if (e.button !== 0 || mode !== "canvas") return;
+    e.preventDefault();
+    e.stopPropagation();
+    bringToFront(id);
+    const start = { ...get() };
+    const sx = e.clientX;
+    const sy = e.clientY;
+    dragging = true;
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - sx;
+      const dy = ev.clientY - sy;
+      if (edge === "move") set({ ...start, x: start.x + dx, y: start.y + dy });
+      else set({ ...start, w: Math.max(260, start.w + dx), h: Math.max(160, start.h + dy) });
+    };
+    const up = () => {
+      dragging = false;
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+      saveCanvas();
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+  }
+
+  function startPan(e: PointerEvent) {
+    if (mode !== "canvas" || e.button !== 0) return;
+    const el = e.target as HTMLElement;
+    if (!el.classList.contains("stage") && !el.classList.contains("layer")) return;
+    const s = { ...pan };
+    const sx = e.clientX;
+    const sy = e.clientY;
+    dragging = true;
+    const move = (ev: PointerEvent) => (pan = { x: s.x + ev.clientX - sx, y: s.y + ev.clientY - sy });
+    const up = () => {
+      dragging = false;
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+      saveCanvas();
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+  }
+
+  function addNote() {
+    const b = freeSpot(260, 200);
+    const id = `note-${Date.now().toString(36)}`;
+    notes.push({ id, text: "", ...b });
+    bringToFront(id);
+    saveCanvas();
+  }
+
+  function addPreview() {
+    const task = selectedTask ?? tasks[0];
+    if (!task) return;
+    const b = freeSpot(460, 340);
+    const id = `prev-${Date.now().toString(36)}`;
+    previews.push({ id, port: task.port, nonce: 0, ...b });
+    bringToFront(id);
+  }
+
+  function arrange() {
+    const ids = tabs.map((tb) => tb.id);
+    const count = ids.length + notes.length + previews.length;
+    // Fit the grid to the visible canvas: as many columns as fit at 420 px or wider.
+    const room = canvasW() - 64;
+    const cols = Math.max(1, Math.min(count, Math.floor((room + 24) / (420 + 24))));
+    const w = Math.floor((room - (cols - 1) * 24) / cols);
+    const h = Math.round(Math.min(380, Math.max(260, w * 0.62)));
+    const at = (i: number) => ({ x: 32 + (i % cols) * (w + 24), y: 32 + Math.floor(i / cols) * (h + 24) });
+    ids.forEach((id, i) => (boxes[id] = { ...at(i), w, h }));
+    let i = ids.length;
+    for (const n of notes) Object.assign(n, at(i++), { w, h });
+    for (const p of previews) Object.assign(p, at(i++), { w, h });
+    pan = { x: 0, y: 0 };
+    animateLayout();
+    saveCanvas();
+  }
+
+  // ---------- Tasks and tabs ----------
   function openTask(task: Task) {
     selectedTaskId = task.id;
-    const existing = tabs.find((t) => t.kind === "agent" && t.taskId === task.id && t.alive);
+    const existing = tabs.find((tb) => tb.kind === "agent" && tb.taskId === task.id && tb.alive);
     if (existing) {
       activeTabId = existing.id;
+      if (mode === "canvas") bringToFront(existing.id);
       return;
     }
     const id = nextTermId();
@@ -105,7 +283,7 @@
       kind: "agent",
       taskId: task.id,
       projectId: task.project_id,
-      title: `${task.title} · ${agentLabel[task.agent]}`,
+      title: task.title,
       alive: true,
       start: async (cols, rows, ch) => {
         await api.openTaskTerminal(task.id, id, cols, rows, ch);
@@ -113,6 +291,7 @@
       },
     });
     activeTabId = id;
+    if (mode === "canvas") ensureBox(id);
   }
 
   function openShell() {
@@ -129,22 +308,25 @@
       kind: "shell",
       taskId,
       projectId: project.id,
-      title: `terminal · ${where}`,
+      title: `${t("tabs.terminal")} · ${where}`,
       alive: true,
       start: (cols, rows, ch) => api.openShell(project.id, taskId, id, cols, rows, ch),
     });
     activeTabId = id;
+    if (mode === "canvas") ensureBox(id);
   }
 
   function selectTab(tab: Tab) {
     activeTabId = tab.id;
     if (tab.taskId) selectedTaskId = tab.taskId;
+    if (mode === "canvas") bringToFront(tab.id);
   }
 
   function closeTab(id: string) {
-    const i = tabs.findIndex((t) => t.id === id);
+    const i = tabs.findIndex((tb) => tb.id === id);
     if (i < 0) return;
     tabs.splice(i, 1);
+    delete boxes[id];
     if (activeTabId === id) {
       const next = tabs[Math.min(i, tabs.length - 1)];
       activeTabId = next?.id ?? null;
@@ -153,17 +335,19 @@
   }
 
   async function removeTask(task: Task) {
+    const project = projects.find((p) => p.id === task.project_id);
+    const plain = !!project && !project.git;
     const ok = await ask(
-      `Apagar a tarefa "${task.title}"?\n\nA pasta do worktree será apagada, inclusive mudanças sem commit. A branch ${task.branch} continua no repositório.`,
-      { title: "Apagar tarefa", kind: "warning", okLabel: "Apagar", cancelLabel: "Cancelar" },
+      plain ? t("ask.deleteTaskPlain", { title: task.title }) : t("ask.deleteTask", { title: task.title, branch: task.branch }),
+      { title: t("side.deleteTask"), kind: "warning", okLabel: t("ask.delete"), cancelLabel: t("ask.cancel") },
     );
     if (!ok) return;
-    for (const t of tabs.filter((t) => t.taskId === task.id)) closeTab(t.id);
+    for (const tb of tabs.filter((tb) => tb.taskId === task.id)) closeTab(tb.id);
     try {
       await api.deleteTask(task.id);
-      tasks = tasks.filter((t) => t.id !== task.id);
+      tasks = tasks.filter((tk) => tk.id !== task.id);
       if (selectedTaskId === task.id) selectedTaskId = null;
-      say("Tarefa apagada. A branch continua no repositório.");
+      say(plain ? t("msg.taskDeletedPlain") : t("msg.taskDeleted"));
     } catch (e) {
       say(errorText(e), true);
     }
@@ -199,7 +383,7 @@
     busyAction = name;
     try {
       const out = await fn();
-      say(okText ?? (typeof out === "string" && out.trim() ? out.trim().split("\n").slice(-1)[0] : "Feito."));
+      say(okText ?? (typeof out === "string" && out.trim() ? out.trim().split("\n").slice(-1)[0] : t("msg.done")));
       refreshChanges();
     } catch (e) {
       say(errorText(e), true);
@@ -212,27 +396,43 @@
     if (!selectedTask) return;
     const task = selectedTask;
     try {
-      diffView = { title: `Mudanças · ${task.title}`, diff: await api.taskDiff(task.id) };
+      diffView = { title: t("diff.title", { title: task.title }), diff: await api.taskDiff(task.id) };
     } catch (e) {
       say(errorText(e), true);
     }
   }
 
   function onKey(e: KeyboardEvent) {
-    if (!(e.ctrlKey && e.shiftKey)) return;
-    const k = e.key.toLowerCase();
-    if (k === "n" && selectedProject) newTaskFor = selectedProject;
-    else if (k === "t") openShell();
-    else if (k === "w" && activeTabId) closeTab(activeTabId);
-    else return;
+    if (e.ctrlKey && !e.shiftKey && e.key === ",") {
+      showSettings = true;
+    } else if (e.ctrlKey && e.shiftKey) {
+      const k = e.key.toLowerCase();
+      if (k === "n" && selectedProject) newTaskFor = selectedProject;
+      else if (k === "t") openShell();
+      else if (k === "w" && activeTabId) closeTab(activeTabId);
+      else if (k === "l") setMode(mode === "tabs" ? "canvas" : "tabs");
+      else return;
+    } else return;
     e.preventDefault();
     e.stopPropagation();
   }
 
   onMount(() => {
+    loadCanvas();
     load()
       .then(() => {
-        if (isPreview && tasks[0]) openTask(tasks[0]);
+        if (!isPreview || !tasks[0]) return;
+        const view = new URLSearchParams(location.search).get("view");
+        if (view === "welcome") return;
+        openTask(tasks[0]);
+        if (view === "canvas") {
+          openTask(tasks[1]);
+          openShell();
+          notes = [{ id: "n1", text: "Plano\n- webhook de pagamento\n- testes\n- revisar antes do merge", x: 0, y: 0, w: 250, h: 190 }];
+          previews = [{ id: "p1", port: 3101, nonce: 0, x: 0, y: 0, w: 420, h: 300 }];
+          setMode("canvas");
+          arrange();
+        }
       })
       .catch((e) => say(errorText(e), true));
     const un: Array<() => void> = [];
@@ -241,11 +441,15 @@
       if (ev.payload.task_id === selectedTaskId) refreshChanges();
     }).then((u) => un.push(u));
     listen<{ id: string; code: number | null }>("pty-exit", (ev) => {
-      const tab = tabs.find((t) => t.id === ev.payload.id);
+      const tab = tabs.find((tb) => tb.id === ev.payload.id);
       if (tab) tab.alive = false;
     }).then((u) => un.push(u));
 
-    const tickMem = () => api.memoryMb().then((m) => (memory = m)).catch(() => {});
+    const tickMem = () =>
+      api
+        .memoryMb()
+        .then((m) => (memory = m))
+        .catch(() => {});
     tickMem();
     const memTimer = setInterval(tickMem, 5000);
     const changesTimer = setInterval(refreshChanges, 4000);
@@ -266,99 +470,105 @@
 
 <svelte:window onkeydowncapture={onKey} />
 
+{#snippet logo(size: number)}
+  <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
+    <path d="M32 12C42 17 53 24 59 33C50 35 41 39 32 47C23 39 14 35 5 33C11 24 22 17 32 12Z" fill="#7DD3A8" />
+    <path d="M32 45C33 51 36 55 43 58" fill="none" stroke="#7DD3A8" stroke-width="3.5" stroke-linecap="round" />
+    <rect x="26" y="25" width="4" height="9" rx="2" fill="#121418" />
+    <rect x="34" y="25" width="4" height="9" rx="2" fill="#121418" />
+  </svg>
+{/snippet}
+
+{#snippet plus(size: number)}
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+{/snippet}
+
+{#snippet xIcon()}
+  <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" stroke-width="1.4" /></svg>
+{/snippet}
+
 <div class="shell">
   <header class="titlebar" data-tauri-drag-region>
-    <div class="brand" data-tauri-drag-region>
-      <svg width="20" height="20" viewBox="0 0 64 64" aria-hidden="true">
-        <path d="M32 12C42 17 53 24 59 33C50 35 41 39 32 47C23 39 14 35 5 33C11 24 22 17 32 12Z" fill="#7DD3A8" />
-        <path d="M32 45C33 51 36 55 43 58" fill="none" stroke="#7DD3A8" stroke-width="3.5" stroke-linecap="round" />
-        <rect x="26" y="25" width="4" height="9" rx="2" fill="#121418" />
-        <rect x="34" y="25" width="4" height="9" rx="2" fill="#121418" />
-      </svg>
-      Raya
-    </div>
-    <div class="modes" role="group" aria-label="Modo de visualização">
-      <button class="on">Abas</button>
-      <button disabled title="Em breve">Tela livre</button>
+    <div class="brand" data-tauri-drag-region>{@render logo(20)}Raya</div>
+    <div class="modes" role="group" aria-label="View">
+      <span class="pill" class:right={mode === "canvas"} aria-hidden="true"></span>
+      <button class:on={mode === "tabs"} onclick={() => setMode("tabs")} use:tip={"Ctrl+Shift+L"}>{t("mode.tabs")}</button>
+      <button class:on={mode === "canvas"} onclick={() => setMode("canvas")} use:tip={"Ctrl+Shift+L"}>{t("mode.canvas")}</button>
     </div>
     <div class="drag" data-tauri-drag-region>
       {#if selectedTask}
         <span class="crumb" data-tauri-drag-region>{selectedProject?.name} / <strong>{selectedTask.title}</strong></span>
       {/if}
     </div>
+    <button class="icon-btn gear" aria-label={t("side.settings")} use:tip={`${t("side.settings")} · Ctrl+,`} onclick={() => (showSettings = true)}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" />
+        <circle cx="16" cy="6" r="2" />
+        <circle cx="10" cy="12" r="2" />
+        <circle cx="18" cy="18" r="2" />
+      </svg>
+    </button>
     <div class="winctl">
-      <button aria-label="Minimizar" onclick={() => win.minimize()}>
+      <button aria-label={t("win.min")} onclick={() => win.minimize()}>
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10" stroke="currentColor" /></svg>
       </button>
-      <button aria-label="Maximizar" onclick={() => win.toggleMaximize()}>
+      <button aria-label={t("win.max")} onclick={() => win.toggleMaximize()}>
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor" /></svg>
       </button>
-      <button class="close" aria-label="Fechar" onclick={() => win.close()}>
+      <button class="close" aria-label={t("win.close")} onclick={() => win.close()}>
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" /></svg>
       </button>
     </div>
   </header>
 
   <div class="body">
-    <nav class="sidebar" aria-label="Projetos">
+    <nav class="sidebar" aria-label={t("side.projects")}>
       <div class="side-head">
-        <span>PROJETOS</span>
-        <button class="icon-btn" aria-label="Adicionar projeto" title="Adicionar projeto" onclick={() => (addingProject = true)}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-        </button>
+        <span>{t("side.projects")}</span>
+        <button class="icon-btn" aria-label={t("side.addProject")} use:tip={t("side.addProject")} onclick={() => (addingProject = true)}>{@render plus(14)}</button>
       </div>
 
       <div class="projects">
         {#if projects.length === 0}
-          <div class="empty-side">
-            <p>Adicione um repositório git para começar. Pode ser uma pasta do Windows ou do WSL.</p>
-            <button class="btn primary" onclick={() => (addingProject = true)}>Adicionar projeto</button>
-          </div>
+          <p class="empty-side">{t("side.empty")}</p>
         {/if}
         {#each projects as project (project.id)}
-          {@const projectTasks = tasks.filter((t) => t.project_id === project.id)}
+          {@const projectTasks = tasks.filter((tk) => tk.project_id === project.id)}
           <div class="project">
             <div class="project-row">
-              <button
-                class="project-toggle"
-                aria-expanded={!collapsed[project.id]}
-                onclick={() => (collapsed[project.id] = !collapsed[project.id])}
-              >
+              <button class="project-toggle" aria-expanded={!collapsed[project.id]} onclick={() => (collapsed[project.id] = !collapsed[project.id])}>
                 <svg class:closed={collapsed[project.id]} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
                 <span class="pname">{project.name}</span>
               </button>
-              <span class="loc" class:wsl={project.location.kind === "wsl"}>
-                {project.location.kind === "wsl" ? "WSL" : "Windows"}
-              </span>
-              <button class="icon-btn small" aria-label="Nova tarefa em {project.name}" title="Nova tarefa" onclick={() => (newTaskFor = project)}>
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-              </button>
+              {#if !project.git}<span class="loc plain">{t("side.noGit")}</span>{/if}
+              <span class="loc" class:wsl={project.location.kind === "wsl"}>{project.location.kind === "wsl" ? "WSL" : "Windows"}</span>
+              <button class="icon-btn small" aria-label={t("side.newTaskIn", { name: project.name })} use:tip={t("side.newTask")} onclick={() => (newTaskFor = project)}>{@render plus(13)}</button>
             </div>
             {#if !collapsed[project.id]}
-              <div class="tasks">
+              <div class="tasks" transition:fly={{ y: -4, duration: d(160) }}>
                 {#each projectTasks as task (task.id)}
                   {@const st = statusOf(task.id)}
-                  <div class="task" class:selected={task.id === selectedTaskId}>
+                  <div class="task" class:selected={task.id === selectedTaskId} in:fly={{ x: -8, duration: d(200), easing: cubicOut }}>
                     <button class="task-main" onclick={() => openTask(task)}>
                       <span class="dot {st}"></span>
                       <span class="task-text">
                         <span class="task-title">
                           {task.title}
-                          {#if st === "waiting"}<span class="badge">esperando você</span>{/if}
+                          {#if st === "waiting"}<span class="badge">{t("status.waiting")}</span>{/if}
                         </span>
-                        <span class="task-sub">{agentLabel[task.agent]} · {statusLabel[st]}</span>
+                        <span class="task-sub">{agentLabel[task.agent]} · {t(`status.${st}`)}</span>
                       </span>
                     </button>
-                    <button class="icon-btn small task-del" aria-label="Apagar tarefa {task.title}" title="Apagar tarefa" onclick={() => removeTask(task)}>
+                    <button class="icon-btn small task-del" aria-label="{t('side.deleteTask')}: {task.title}" use:tip={t("side.deleteTask")} onclick={() => removeTask(task)}>
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg>
                     </button>
                   </div>
                 {:else}
                   <div class="no-tasks">
-                    Nenhuma tarefa ainda.
-                    <button class="link" onclick={() => (newTaskFor = project)}>Criar a primeira</button>
+                    {t("side.noTasks")}
+                    <button class="link" onclick={() => (newTaskFor = project)}>{t("side.firstTask")}</button>
                     ·
-                    <button class="link" onclick={() => removeProject(project)}>Remover projeto</button>
+                    <button class="link" onclick={() => removeProject(project)}>{t("side.removeProject")}</button>
                   </div>
                 {/each}
               </div>
@@ -369,139 +579,258 @@
 
       <div class="side-foot">
         <button class="new-task" disabled={!selectedProject} onclick={() => selectedProject && (newTaskFor = selectedProject)}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-          Nova tarefa <span class="mono kbd">Ctrl Shift N</span>
+          {@render plus(14)}
+          {t("side.newTask")}
+          <span class="keys"><kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>N</kbd></span>
         </button>
       </div>
     </nav>
 
     <main class="center">
-      <div class="tabstrip" role="tablist">
-        {#each tabs as tab (tab.id)}
-          {@const st = tab.taskId ? statusOf(tab.taskId) : null}
-          <div class="tab" class:active={tab.id === activeTabId} role="presentation">
-            <button role="tab" aria-selected={tab.id === activeTabId} class="tab-btn" onclick={() => selectTab(tab)}>
-              {#if tab.kind === "agent"}<span class="dot {st}"></span>{:else}<span class="mono prompt-ico">&gt;_</span>{/if}
-              <span class="tab-title" class:dead={!tab.alive}>{tab.title}</span>
-            </button>
-            <button class="tab-x" aria-label="Fechar aba" onclick={() => closeTab(tab.id)}>
-              <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" stroke-width="1.4" /></svg>
-            </button>
-          </div>
-        {/each}
-        <button class="icon-btn" aria-label="Novo terminal" title="Novo terminal (Ctrl Shift T)" onclick={openShell}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-        </button>
-      </div>
-
-      {#if selectedTask && tabs.find((t) => t.id === activeTabId)?.taskId === selectedTask.id}
-        <div class="taskbar mono">
-          <span class="hl">{selectedTask.branch}</span>
-          <span title={selectedTask.worktree}>{selectedTask.worktree}</span>
-          <span>porta <span class="hl">{selectedTask.port}</span></span>
-          <span>{selectedProject ? locationLabel(selectedProject.location) : ""}</span>
+      {#if mode === "tabs"}
+        <div class="tabstrip" role="tablist">
+          {#each tabs as tab (tab.id)}
+            {@const st = tab.taskId ? statusOf(tab.taskId) : null}
+            <div class="tab" class:active={tab.id === activeTabId} role="presentation" in:fly={{ y: 6, duration: d(180), easing: cubicOut }}>
+              <button role="tab" aria-selected={tab.id === activeTabId} class="tab-btn" onclick={() => selectTab(tab)}>
+                {#if tab.kind === "agent"}<span class="dot {st}"></span>{:else}<span class="mono prompt-ico">&gt;_</span>{/if}
+                <span class="tab-title" class:dead={!tab.alive}>{tab.title}</span>
+              </button>
+              <button class="tab-x" aria-label={t("tabs.close")} onclick={() => closeTab(tab.id)}>{@render xIcon()}</button>
+            </div>
+          {/each}
+          <button class="icon-btn" aria-label={t("tabs.newTerminal")} use:tip={`${t("tabs.newTerminal")} · Ctrl+Shift+T`} onclick={openShell}>{@render plus(14)}</button>
         </div>
+
+        {#if selectedTask && tabs.find((tb) => tb.id === activeTabId)?.taskId === selectedTask.id}
+          <div class="taskbar mono">
+            {#if selectedTask.branch}<span class="hl">{selectedTask.branch}</span>{/if}
+            <span title={selectedTask.worktree}>{selectedTask.worktree}</span>
+            <span>{t("task.port")} <span class="hl">{selectedTask.port}</span></span>
+            <span>{selectedProject ? locationLabel(selectedProject.location) : ""}</span>
+          </div>
+        {/if}
       {/if}
 
-      <div class="terms">
-        {#each tabs as tab (tab.id)}
-          <TerminalView termId={tab.id} active={tab.id === activeTabId} start={tab.start} />
-        {/each}
-        {#if tabs.length === 0}
-          <div class="welcome">
-            <h1>Vários agentes, cada um na sua raia.</h1>
-            <p>
-              Crie uma tarefa: a Raya abre um worktree e uma branch só dela, copia o <span class="mono">.env</span>, separa uma
-              porta e inicia o Claude Code lá dentro.
-            </p>
-            <div class="welcome-actions">
-              {#if projects.length === 0}
-                <button class="btn primary" onclick={() => (addingProject = true)}>Adicionar projeto</button>
-              {:else}
-                <button class="btn primary" onclick={() => (newTaskFor = selectedProject)}>Nova tarefa</button>
-                <button class="btn" onclick={openShell}>Abrir terminal</button>
-              {/if}
+      <div
+        class="stage"
+        class:is-canvas={mode === "canvas"}
+        class:switching
+        class:dragging
+        role="presentation"
+        onpointerdown={startPan}
+        style={mode === "canvas" ? `background-position:${pan.x}px ${pan.y}px` : ""}
+      >
+        <div class="layer" style={mode === "canvas" ? `transform:translate(${pan.x}px,${pan.y}px)` : ""}>
+          {#each tabs as tab (tab.id)}
+            {@const st = tab.taskId ? statusOf(tab.taskId) : null}
+            <div
+              class="pane"
+              class:active={tab.id === activeTabId}
+              class:on-top={mode === "canvas" && order[order.length - 1] === tab.id}
+              style={boxStyle(tab.id)}
+              role="presentation"
+              onpointerdown={() => mode === "canvas" && selectTab(tab)}
+            >
+              <div class="card-head" role="presentation" onpointerdown={(e) => startDrag(e, tab.id, () => boxes[tab.id], (b) => (boxes[tab.id] = b))}>
+                {#if tab.kind === "agent"}<span class="dot {st}"></span>{:else}<span class="mono prompt-ico">&gt;_</span>{/if}
+                <span class="card-title">{tab.title}</span>
+                {#if st && tab.kind === "agent"}<span class="card-sub">{t(`status.${st}`)}</span>{/if}
+                <button class="tab-x" aria-label={t("tabs.close")} onpointerdown={(e) => e.stopPropagation()} onclick={() => closeTab(tab.id)}>{@render xIcon()}</button>
+              </div>
+              <div class="pane-body">
+                <TerminalView termId={tab.id} visible={mode === "canvas" || tab.id === activeTabId} focus={tab.id === activeTabId} start={tab.start} />
+              </div>
+              <div class="resize" role="presentation" onpointerdown={(e) => startDrag(e, tab.id, () => boxes[tab.id], (b) => (boxes[tab.id] = b), "se")}></div>
             </div>
-            <p class="keys mono">Ctrl Shift N nova tarefa · Ctrl Shift T terminal · Ctrl Shift W fecha a aba</p>
+          {/each}
+
+          {#if mode === "canvas"}
+            {#each notes as note (note.id)}
+              <div class="note" style="left:{note.x}px;top:{note.y}px;width:{note.w}px;height:{note.h}px;z-index:{z(note.id)}" in:fly={{ y: 10, duration: d(220), easing: cubicOut }}>
+                <div class="note-head" role="presentation" onpointerdown={(e) => startDrag(e, note.id, () => note, (b) => Object.assign(note, b))}>
+                  <span>{en ? "NOTE" : "NOTA"}</span>
+                  <button class="tab-x" aria-label={t("tabs.close")} onpointerdown={(e) => e.stopPropagation()} onclick={() => ((notes = notes.filter((n) => n.id !== note.id)), saveCanvas())}>{@render xIcon()}</button>
+                </div>
+                <textarea bind:value={note.text} oninput={saveCanvas} onpointerdown={() => bringToFront(note.id)} placeholder="…"></textarea>
+                <div class="resize" role="presentation" onpointerdown={(e) => startDrag(e, note.id, () => note, (b) => Object.assign(note, b), "se")}></div>
+              </div>
+            {/each}
+
+            {#each previews as pv (pv.id)}
+              <div class="pv" style="left:{pv.x}px;top:{pv.y}px;width:{pv.w}px;height:{pv.h}px;z-index:{z(pv.id)}" in:fly={{ y: 10, duration: d(220), easing: cubicOut }}>
+                <div class="card-head" role="presentation" onpointerdown={(e) => startDrag(e, pv.id, () => pv, (b) => Object.assign(pv, b))}>
+                  <span class="url mono">localhost:{pv.port}</span>
+                  <button class="tab-x" aria-label="Reload" onpointerdown={(e) => e.stopPropagation()} onclick={() => (pv.nonce += 1)}>
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5" /></svg>
+                  </button>
+                  <button class="tab-x" aria-label={t("tabs.close")} onpointerdown={(e) => e.stopPropagation()} onclick={() => (previews = previews.filter((p) => p.id !== pv.id))}>{@render xIcon()}</button>
+                </div>
+                {#key pv.nonce}
+                  {#if isPreview}
+                    <div class="pv-fake"><b>{en ? "Order #1042" : "Pedido #1042"}</b><span>{en ? "Payment confirmed" : "Pagamento confirmado"}</span><i></i></div>
+                  {:else}
+                    <iframe title="localhost:{pv.port}" src="http://localhost:{pv.port}/"></iframe>
+                  {/if}
+                {/key}
+                <div class="resize" role="presentation" onpointerdown={(e) => startDrag(e, pv.id, () => pv, (b) => Object.assign(pv, b), "se")}></div>
+              </div>
+            {/each}
+          {/if}
+        </div>
+
+        {#if tabs.length === 0}
+          <div class="welcome" in:fade={{ duration: d(200) }}>
+            <div class="welcome-logo">{@render logo(44)}</div>
+            <h1>{t("welcome.title")}</h1>
+            <p class="welcome-sub">{t("welcome.sub")}</p>
+            <ol class="steps">
+              <li class:done={projects.length > 0}>
+                <span class="num">{#if projects.length > 0}✓{:else}1{/if}</span>
+                <div>
+                  <strong>{t("welcome.step1")}</strong>
+                  <p>{t("welcome.step1.p")}</p>
+                </div>
+                {#if projects.length === 0}
+                  <button class="btn primary" onclick={() => (addingProject = true)}>{t("side.addProject")}</button>
+                {:else}
+                  <span class="done-tag">{t("welcome.done")}</span>
+                {/if}
+              </li>
+              <li class:dim={projects.length === 0}>
+                <span class="num">2</span>
+                <div>
+                  <strong>{t("welcome.step2")}</strong>
+                  <p>{t("welcome.step2.p")}</p>
+                </div>
+                <button class="btn" class:primary={projects.length > 0} disabled={projects.length === 0} onclick={() => (newTaskFor = selectedProject)}>{t("side.newTask")}</button>
+              </li>
+              <li class:dim={tasks.length === 0}>
+                <span class="num">3</span>
+                <div>
+                  <strong>{t("welcome.step3")}</strong>
+                  <p>{t("welcome.step3.p")}</p>
+                </div>
+              </li>
+            </ol>
+            <div class="shortcuts">
+              <span class="sc-title">{t("welcome.shortcuts")}</span>
+              <span class="sc"><span class="keys"><kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>N</kbd></span>{t("keys.newTask")}</span>
+              <span class="sc"><span class="keys"><kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>T</kbd></span>{t("keys.terminal")}</span>
+              <span class="sc"><span class="keys"><kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>L</kbd></span>{t("mode.tabs")} / {t("mode.canvas")}</span>
+              <span class="sc"><span class="keys"><kbd>Ctrl</kbd><kbd>,</kbd></span>{t("side.settings")}</span>
+            </div>
+          </div>
+        {/if}
+
+        {#if mode === "canvas"}
+          <div class="toolbar" role="toolbar" transition:fly={{ y: 16, duration: d(220), easing: cubicOut }}>
+            <button onclick={openShell}>{@render plus(13)} Terminal</button>
+            <button onclick={addNote}>{@render plus(13)} {en ? "Note" : "Nota"}</button>
+            <button onclick={addPreview} disabled={!tasks.length}>{@render plus(13)} {en ? "Preview" : "Prévia"}</button>
+            <span class="sep"></span>
+            <button onclick={arrange}>{en ? "Arrange" : "Organizar"}</button>
           </div>
         {/if}
       </div>
     </main>
 
-    <aside class="panel" aria-label="Mudanças da tarefa">
-      {#if selectedTask}
-        <section>
-          <h2>MUDANÇAS · {changes.length} {changes.length === 1 ? "ARQUIVO" : "ARQUIVOS"}</h2>
-          {#if changesError}
-            <p class="muted small">{changesError}</p>
-          {:else if changes.length === 0}
-            <p class="muted small">Nada mudou ainda nesta tarefa.</p>
-          {:else}
-            <div class="files mono">
-              {#each changes.slice(0, 40) as c (c.path)}
-                <div class="file">
-                  <span class="fpath" title={c.path}>{c.path}</span>
-                  {#if c.kind === "new"}<span class="add">novo</span>
-                  {:else if c.kind === "binary"}<span class="muted">binário</span>
-                  {:else}<span><span class="add">+{c.added}</span> <span class="del">−{c.removed}</span></span>{/if}
-                </div>
-              {/each}
-              {#if changes.length > 40}<div class="muted">e mais {changes.length - 40}…</div>{/if}
-            </div>
-            <div class="total mono"><span class="add">+{totals.added}</span> <span class="del">−{totals.removed}</span></div>
-          {/if}
-          <div class="actions">
-            <button class="btn" onclick={showDiff}>Ver diff</button>
-            <button class="btn" disabled={busyAction !== ""} onclick={() => action("code", () => api.openVscode(selectedTask!.id), "Abrindo no VS Code…")}>Abrir no VS Code</button>
-            <button class="btn primary" disabled={busyAction !== ""} onclick={() => action("merge", () => api.taskMerge(selectedTask!.id), `Branch juntada na ${selectedProject?.base_branch}.`)}>
-              {busyAction === "merge" ? "Juntando…" : `Juntar na ${selectedProject?.base_branch ?? "main"}`}
-            </button>
-            <button class="btn" disabled={busyAction !== ""} onclick={() => action("pr", () => api.taskPr(selectedTask!.id))}>
-              {busyAction === "pr" ? "Abrindo…" : "Abrir PR"}
-            </button>
-          </div>
-        </section>
-
-        <section>
-          <h2>AMBIENTE DA TAREFA</h2>
-          <dl>
-            <dt>Agente</dt><dd>{agentLabel[selectedTask.agent]}</dd>
-            <dt>Estado</dt><dd><span class="dot {statusOf(selectedTask.id)}"></span> {statusLabel[statusOf(selectedTask.id)]}</dd>
-            <dt>Porta</dt><dd class="mono">{selectedTask.port}</dd>
-            <dt>Branch</dt><dd class="mono" title={selectedTask.branch}>{selectedTask.branch}</dd>
-            <dt>Disco</dt><dd>{selectedProject?.location.kind === "wsl" ? "Linux (rápido)" : "Windows"}</dd>
-          </dl>
-          <p class="muted small">A porta chega ao terminal como <span class="mono">$PORT</span>.</p>
-        </section>
-
-        {#each tasks.filter((t) => t.id !== selectedTaskId && statusOf(t.id) === "waiting").slice(0, 1) as w (w.id)}
-          <section class="waiting-card">
-            <div class="w-title"><span class="dot waiting"></span>{w.title} está esperando você</div>
-            <div class="w-actions">
-              <button class="btn amber" onclick={() => openTask(w)}>Abrir tarefa</button>
+    {#if mode === "tabs"}
+      <aside class="panel" aria-label={t("panel.changes")} transition:fly={{ x: 24, duration: d(220), easing: cubicOut }}>
+        {#if selectedTask && selectedProject && !selectedProject.git}
+          <section>
+            <h2>{t("panel.changes")}</h2>
+            <p class="muted small">{t("panel.noGit")}</p>
+          </section>
+        {:else if selectedTask}
+          <section>
+            <h2>{t("panel.changes")} · {changes.length === 1 ? t("panel.file") : t("panel.files", { n: changes.length })}</h2>
+            {#if changesError}
+              <p class="muted small">{changesError}</p>
+            {:else if changes.length === 0}
+              <p class="muted small">{t("panel.nothing")}</p>
+            {:else}
+              <div class="files mono">
+                {#each changes.slice(0, 40) as c (c.path)}
+                  <div class="file">
+                    <span class="fpath" title={c.path}>{c.path}</span>
+                    {#if c.kind === "new"}<span class="add">{t("panel.new")}</span>
+                    {:else if c.kind === "binary"}<span class="muted">{t("panel.binary")}</span>
+                    {:else}<span><span class="add">+{c.added}</span> <span class="del">−{c.removed}</span></span>{/if}
+                  </div>
+                {/each}
+                {#if changes.length > 40}<div class="muted">{t("panel.more", { n: changes.length - 40 })}</div>{/if}
+              </div>
+              <div class="total mono"><span class="add">+{totals.added}</span> <span class="del">−{totals.removed}</span></div>
+            {/if}
+            <div class="actions">
+              <button class="btn ico" onclick={showDiff}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3v18M5 8h4M7 6v4M15 16h4" /></svg>
+                {t("panel.diff")}
+              </button>
+              <button class="btn ico" disabled={busyAction !== ""} onclick={() => action("code", () => api.openVscode(selectedTask!.id), t("panel.vscodeOk"))}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>
+                {t("panel.vscode")}
+              </button>
+              <button class="btn ico primary" disabled={busyAction !== ""} onclick={() => action("merge", () => api.taskMerge(selectedTask!.id), t("panel.merged", { b: selectedProject?.base_branch ?? "main" }))}>
+                {#if busyAction === "merge"}<span class="spin" aria-hidden="true"></span>{:else}
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="12" r="2" /><path d="M6 7v10M6 9c0 3 3 3 10 3" /></svg>
+                {/if}
+                {busyAction === "merge" ? t("panel.merging") : t("panel.merge", { b: selectedProject?.base_branch ?? "main" })}
+              </button>
+              <button class="btn ico" disabled={busyAction !== ""} onclick={() => action("pr", () => api.taskPr(selectedTask!.id))}>
+                {#if busyAction === "pr"}<span class="spin" aria-hidden="true"></span>{:else}
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="19" r="2" /><path d="M6 7v10M18 17V9a3 3 0 0 0-3-3h-4M13 4l-2 2 2 2" /></svg>
+                {/if}
+                {busyAction === "pr" ? t("panel.prBusy") : t("panel.pr")}
+              </button>
             </div>
           </section>
+        {:else}
+          <section>
+            <h2>{t("panel.changes")}</h2>
+            <p class="muted small">{t("panel.pick")}</p>
+          </section>
+        {/if}
+
+        {#if selectedTask}
+          <section>
+            <h2>{t("panel.env")}</h2>
+            <dl>
+              <dt>{t("panel.agent")}</dt><dd>{agentLabel[selectedTask.agent]}</dd>
+              <dt>{t("panel.state")}</dt><dd><span class="dot {statusOf(selectedTask.id)}"></span> {t(`status.${statusOf(selectedTask.id)}`)}</dd>
+              <dt>{t("panel.port")}</dt><dd class="mono">{selectedTask.port}</dd>
+              {#if selectedTask.branch}<dt>{t("panel.branch")}</dt><dd class="mono"><span class="clip" use:tip={selectedTask.branch}>{selectedTask.branch}</span></dd>{/if}
+              <dt>{t("panel.disk")}</dt><dd>{selectedProject?.location.kind === "wsl" ? t("panel.diskLinux") : t("panel.diskWindows")}</dd>
+            </dl>
+            <p class="muted small">{t("panel.portHint")}</p>
+          </section>
+        {/if}
+
+        {#each tasks.filter((tk) => tk.id !== selectedTaskId && statusOf(tk.id) === "waiting").slice(0, 1) as w (w.id)}
+          <section class="waiting-card" in:fly={{ y: 12, duration: d(220), easing: cubicOut }}>
+            <div class="w-title"><span class="dot waiting"></span>{t("panel.waitingOther", { title: w.title })}</div>
+            <button class="btn amber ico" onclick={() => openTask(w)}>
+              {t("panel.openTask")}
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+            </button>
+          </section>
         {/each}
-      {:else}
-        <section>
-          <h2>MUDANÇAS</h2>
-          <p class="muted small">Escolha uma tarefa na barra lateral para ver o que o agente mudou.</p>
-        </section>
-      {/if}
-    </aside>
+      </aside>
+    {/if}
   </div>
 
   <footer class="statusbar">
-    {#if wslDistro}<span><span class="ok">●</span> WSL {wslDistro}</span>{:else}<span>WSL não encontrado</span>{/if}
-    <span>{runningAgents} {runningAgents === 1 ? "agente rodando" : "agentes rodando"}</span>
-    {#if waitingCount > 0}<span class="warn">{waitingCount} esperando você</span>{/if}
-    <span class="mem" title="Processo da Raya + WebView2. Não conta os terminais.">
-      {memory === null ? "" : `Raya usando ${memory} MB`}
-    </span>
+    {#if wslDistro}<span><span class="ok">●</span> WSL {wslDistro}</span>{:else}<span>{t("bar.noWsl")}</span>{/if}
+    <span>{runningAgents === 1 ? t("bar.agent") : t("bar.agents", { n: runningAgents })}</span>
+    {#if waitingCount > 0}<span class="warn">{t("bar.waiting", { n: waitingCount })}</span>{/if}
+    <span class="mem" use:tip={t("bar.memHint")}>{memory === null ? "" : t("bar.mem", { n: memory })}</span>
   </footer>
 
   {#if toast}
-    <div class="toast" class:bad={toast.bad} role="status">{toast.text}</div>
+    {#key toast.n}
+      <div class="toast" class:bad={toast.bad} role="status" in:fly={{ y: 12, duration: d(220), easing: cubicOut }} out:fade={{ duration: d(150) }}>{toast.text}</div>
+    {/key}
   {/if}
 </div>
 
@@ -530,6 +859,9 @@
 {#if diffView}
   <DiffModal title={diffView.title} diff={diffView.diff} onClose={() => (diffView = null)} />
 {/if}
+{#if showSettings}
+  <SettingsDialog onClose={() => (showSettings = false)} onSaved={(m, bad) => say(m, bad)} />
+{/if}
 
 <style>
   .shell {
@@ -538,7 +870,7 @@
     flex-direction: column;
   }
   .titlebar {
-    height: 44px;
+    height: 46px;
     flex-shrink: 0;
     display: flex;
     align-items: center;
@@ -550,30 +882,48 @@
   .brand {
     display: flex;
     align-items: center;
-    gap: 8px;
-    font-weight: 600;
+    gap: 9px;
+    font-weight: 650;
     font-size: 14px;
+    letter-spacing: -0.01em;
   }
   .modes {
-    display: flex;
-    padding: 2px;
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    padding: 3px;
     border: 1px solid #2a2f37;
-    border-radius: 8px;
-    background: var(--raised);
+    border-radius: 9px;
+    background: #16191e;
+  }
+  .modes .pill {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    left: 3px;
+    width: calc(50% - 3px);
+    border-radius: 6px;
+    background: #2a2f37;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+    transition: transform 280ms var(--spring);
+  }
+  .modes .pill.right {
+    transform: translateX(100%);
   }
   .modes button {
+    position: relative;
     height: 26px;
-    padding: 0 12px;
+    padding: 0 14px;
     border: 0;
     border-radius: 6px;
     background: transparent;
     color: var(--muted);
     font-size: 12px;
+    font-weight: 500;
+    transition: color 200ms var(--ease);
   }
   .modes button.on {
-    background: #2a2f37;
     color: var(--text);
-    font-weight: 500;
   }
   .drag {
     flex: 1;
@@ -593,6 +943,10 @@
     color: var(--text);
     font-weight: 500;
   }
+  .gear {
+    width: 32px;
+    height: 32px;
+  }
   .winctl {
     display: flex;
     height: 100%;
@@ -602,6 +956,7 @@
     border: 0;
     background: transparent;
     color: var(--muted);
+    transition: background-color 120ms var(--ease);
   }
   .winctl button:hover {
     background: var(--raised);
@@ -628,7 +983,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 12px 12px 6px 16px;
+    padding: 14px 12px 8px 16px;
     font-size: 11px;
     font-weight: 600;
     letter-spacing: 0.08em;
@@ -640,12 +995,9 @@
     padding: 0 8px;
   }
   .empty-side {
-    padding: 12px 8px;
+    margin: 4px 8px;
     color: var(--muted);
-    line-height: 1.5;
-  }
-  .empty-side p {
-    margin: 0 0 12px;
+    line-height: 1.55;
   }
   .project {
     margin-bottom: 6px;
@@ -667,13 +1019,14 @@
     border-radius: 8px;
     background: transparent;
     text-align: left;
+    transition: background-color 120ms var(--ease);
   }
   .project-toggle:hover {
     background: var(--raised);
   }
   .project-toggle svg {
     color: var(--muted);
-    transition: transform 0.12s;
+    transition: transform 200ms var(--ease);
     flex-shrink: 0;
   }
   .project-toggle svg.closed {
@@ -698,6 +1051,10 @@
     background: var(--mint-bg);
     color: var(--mint);
   }
+  .loc.plain {
+    background: #26221a;
+    color: var(--amber);
+  }
   .icon-btn.small {
     width: 24px;
     height: 24px;
@@ -712,8 +1069,11 @@
     position: relative;
     display: flex;
     align-items: flex-start;
-    border-radius: 8px;
+    border-radius: 9px;
     border: 1px solid transparent;
+    transition:
+      background-color 140ms var(--ease),
+      border-color 140ms var(--ease);
   }
   .task:hover {
     background: #181b21;
@@ -764,6 +1124,7 @@
   .task-del {
     margin: 6px 4px 0 0;
     opacity: 0;
+    transition: opacity 120ms var(--ease);
   }
   .task:hover .task-del,
   .task-del:focus-visible {
@@ -792,15 +1153,26 @@
     justify-content: center;
     gap: 8px;
     border: 1px dashed #3a414c;
-    border-radius: 8px;
+    border-radius: 9px;
     background: transparent;
+    transition:
+      border-color 140ms var(--ease),
+      background-color 140ms var(--ease);
   }
   .new-task:hover:not(:disabled) {
     border-color: var(--mint);
+    background: #14201a;
   }
-  .kbd {
-    font-size: 11px;
-    color: var(--muted);
+  .keys {
+    display: inline-flex;
+    gap: 3px;
+    margin-left: 4px;
+  }
+  .keys kbd {
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    font-size: 10px;
   }
   .center {
     flex: 1;
@@ -833,7 +1205,11 @@
     flex-shrink: 0;
     border: 1px solid transparent;
     border-bottom: 0;
-    border-radius: 8px 8px 0 0;
+    border-radius: 9px 9px 0 0;
+    transition: background-color 140ms var(--ease);
+  }
+  .tab:hover:not(.active) {
+    background: #16191e;
   }
   .tab.active {
     background: var(--term);
@@ -871,17 +1247,35 @@
     width: 22px;
     height: 22px;
     margin-right: 6px;
+    flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     border: 0;
-    border-radius: 5px;
+    border-radius: 6px;
     background: transparent;
     color: var(--muted);
+    transition: background-color 120ms var(--ease);
   }
   .tab-x:hover {
     background: var(--raised);
     color: var(--text);
+  }
+  .tab .tab-x {
+    opacity: 0;
+    transition:
+      opacity 140ms var(--ease),
+      background-color 120ms var(--ease);
+  }
+  .tab:hover .tab-x,
+  .tab.active .tab-x,
+  .tab .tab-x:focus-visible {
+    opacity: 1;
+  }
+  .dot {
+    transition:
+      background-color 240ms var(--ease),
+      border-color 240ms var(--ease);
   }
   .taskbar {
     flex-shrink: 0;
@@ -900,39 +1294,358 @@
   .hl {
     color: var(--text);
   }
-  .terms {
+
+  /* ---------- Stage: tabs and canvas share the same terminal panes ---------- */
+  .stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .stage.is-canvas {
+    background-color: #0a0c0f;
+    background-image: radial-gradient(#242931 1px, transparent 1px);
+    background-size: 22px 22px;
+    cursor: grab;
+  }
+  .stage.is-canvas.dragging {
+    cursor: grabbing;
+  }
+  .layer {
+    position: absolute;
+    inset: 0;
+  }
+  .stage.is-canvas .layer {
+    will-change: transform;
+  }
+  .pane {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: var(--term);
+    visibility: hidden;
+    opacity: 0;
+  }
+  .pane.active {
+    visibility: visible;
+    opacity: 1;
+  }
+  .stage.is-canvas .pane {
+    visibility: visible;
+    opacity: 1;
+    border: 1px solid var(--line-2);
+    border-radius: 12px;
+    overflow: hidden;
+    cursor: default;
+    box-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.8);
+  }
+  .stage.is-canvas .pane.on-top {
+    border-color: #3a5a48;
+    box-shadow:
+      0 0 0 3px #13201a,
+      0 18px 40px -16px rgba(0, 0, 0, 0.8);
+  }
+  .stage.switching .pane,
+  .stage.switching .note,
+  .stage.switching .pv {
+    transition:
+      left 380ms var(--ease),
+      top 380ms var(--ease),
+      width 380ms var(--ease),
+      height 380ms var(--ease),
+      opacity 240ms var(--ease),
+      border-radius 380ms var(--ease);
+  }
+  .card-head {
+    display: none;
+  }
+  .stage.is-canvas .card-head {
+    height: 36px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 4px 0 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel-2);
+    cursor: grab;
+    font-size: 12px;
+  }
+  .card-title {
+    font-weight: 600;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .card-sub {
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .pane-body {
     position: relative;
     flex: 1;
     min-height: 0;
   }
-  .welcome {
-    max-width: 560px;
-    margin: 12vh auto 0;
-    padding: 0 24px;
-    text-align: center;
+  .resize {
+    display: none;
   }
-  .welcome h1 {
-    margin: 0 0 12px;
-    font-size: 24px;
+  .stage.is-canvas .resize {
+    display: block;
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 16px;
+    height: 16px;
+    z-index: 3;
+    cursor: nwse-resize;
+    background: linear-gradient(135deg, transparent 55%, #4a5260 55%, #4a5260 62%, transparent 62%, transparent 75%, #4a5260 75%, #4a5260 82%, transparent 82%);
+  }
+  .note {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid #4a3f2a;
+    border-radius: 12px;
+    background: #2b2617;
+    box-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.8);
+    overflow: hidden;
+  }
+  .note-head {
+    height: 30px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 2px 0 12px;
+    cursor: grab;
+    color: var(--amber);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+  }
+  .note textarea {
+    flex: 1;
+    margin: 0;
+    padding: 4px 14px 14px;
+    border: 0;
+    background: transparent;
+    color: #f3e7c8;
+    font-size: 13px;
+    line-height: 1.55;
+    resize: none;
+    outline: none;
+    user-select: text;
+  }
+  .pv {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line-2);
+    border-radius: 12px;
+    background: #f4f5f7;
+    box-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.8);
+    overflow: hidden;
+  }
+  .pv .url {
+    flex: 1;
+    color: var(--mint);
+    font-size: 11.5px;
+  }
+  .pv iframe {
+    flex: 1;
+    width: 100%;
+    border: 0;
+    background: #fff;
+  }
+  .pv-fake {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 22px;
+    color: #1f2329;
+  }
+  .pv-fake span {
+    color: #1f7a55;
     font-weight: 600;
   }
-  .welcome p {
-    margin: 0 0 20px;
+  .pv-fake i {
+    width: 40%;
+    height: 32px;
+    margin-top: 10px;
+    border-radius: 8px;
+    background: #2b4a3b;
+  }
+  .toolbar {
+    position: absolute;
+    left: 50%;
+    bottom: 18px;
+    z-index: 999;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 5px;
+    border: 1px solid var(--line-2);
+    border-radius: 12px;
+    background: rgba(20, 23, 28, 0.92);
+    backdrop-filter: blur(10px);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+  }
+  .toolbar button {
+    height: 34px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-2);
+    font-size: 12px;
+    transition: background-color 120ms var(--ease);
+  }
+  .toolbar button:hover:not(:disabled) {
+    background: var(--raised);
+    color: var(--text);
+  }
+  .toolbar .sep {
+    width: 1px;
+    height: 20px;
+    margin: 0 4px;
+    background: var(--line-2);
+  }
+
+  /* ---------- Welcome ---------- */
+  .welcome {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 8vh 24px 90px;
+    text-align: center;
+  }
+  .welcome-logo {
+    width: 72px;
+    height: 72px;
+    display: grid;
+    place-items: center;
+    margin-bottom: 18px;
+    border-radius: 18px;
+    background: var(--panel-2);
+    border: 1px solid var(--line-2);
+  }
+  .welcome h1 {
+    margin: 0 0 10px;
+    font-size: 26px;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+  }
+  .welcome-sub {
+    max-width: 520px;
+    margin: 0 0 28px;
     color: var(--muted);
+    font-size: 14px;
     line-height: 1.6;
   }
-  .welcome-actions {
+  .steps {
+    width: 100%;
+    max-width: 560px;
+    margin: 0 0 28px;
+    padding: 0;
+    list-style: none;
     display: flex;
+    flex-direction: column;
+    gap: 10px;
+    text-align: left;
+  }
+  .steps li {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 14px 16px;
+    border: 1px solid var(--line-2);
+    border-radius: 12px;
+    background: var(--panel);
+    transition: opacity 200ms var(--ease);
+  }
+  .steps li.dim {
+    opacity: 0.55;
+  }
+  .steps li > div {
+    flex: 1;
+    min-width: 0;
+  }
+  .steps strong {
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .steps p {
+    margin: 2px 0 0;
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+  .num {
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--raised);
+    border: 1px solid var(--line-2);
+    font-weight: 700;
+    font-size: 12px;
+  }
+  .steps li.done .num {
+    background: var(--mint);
+    border-color: var(--mint);
+    color: var(--mint-ink);
+  }
+  .done-tag {
+    color: var(--mint);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .steps .btn {
+    height: 36px;
+    flex-shrink: 0;
+  }
+  .shortcuts {
+    display: flex;
+    flex-wrap: wrap;
     justify-content: center;
-    gap: 8px;
-    margin-bottom: 20px;
+    align-items: center;
+    gap: 10px 18px;
+    color: var(--muted);
+    font-size: 12px;
   }
-  .welcome-actions .btn {
-    height: 40px;
-  }
-  .keys {
+  .sc-title {
+    width: 100%;
     font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
   }
+  .sc {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .sc .keys {
+    margin: 0;
+  }
+
+  /* ---------- Right panel ---------- */
   .panel {
     width: 320px;
     flex-shrink: 0;
@@ -956,7 +1669,7 @@
   }
   .small {
     font-size: 12px;
-    line-height: 1.5;
+    line-height: 1.55;
     margin: 0;
   }
   .files {
@@ -1019,11 +1732,42 @@
     align-items: center;
     gap: 6px;
   }
+  .btn.ico {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    height: 36px;
+    white-space: nowrap;
+  }
+  .btn.ico svg {
+    flex-shrink: 0;
+    opacity: 0.85;
+  }
+  .clip {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .spin {
+    width: 12px;
+    height: 12px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: spin 700ms linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
   .waiting-card {
     margin-top: auto;
     padding: 14px;
     border: 1px solid #3a3222;
-    border-radius: 10px;
+    border-radius: 12px;
     background: #1e1a12;
   }
   .w-title {
@@ -1035,9 +1779,15 @@
   }
   .btn.amber {
     border: 0;
-    background: var(--amber);
+    background: linear-gradient(180deg, #f6c47e 0%, #efb15a 100%);
     color: var(--amber-ink);
     font-weight: 600;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.35),
+      0 1px 2px rgba(0, 0, 0, 0.35);
+  }
+  .btn.amber:hover {
+    background: linear-gradient(180deg, #f8cd90 0%, #f2ba6a 100%);
   }
   .statusbar {
     height: 28px;
@@ -1068,10 +1818,11 @@
     max-width: 640px;
     padding: 10px 16px;
     border: 1px solid var(--line-2);
-    border-radius: 10px;
-    background: var(--panel-2);
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
-    font-size: 12px;
+    border-radius: 12px;
+    background: rgba(22, 25, 30, 0.95);
+    backdrop-filter: blur(10px);
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
+    font-size: 12.5px;
     line-height: 1.5;
     z-index: 60;
     user-select: text;

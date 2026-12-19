@@ -1,6 +1,8 @@
 <script lang="ts">
   import Modal from "./Modal.svelte";
-  import { api, errorText, locationLabel, type Agent, type Project, type Task } from "./api";
+  import { api, agentLabel, errorText, locationLabel, type Agent, type Project, type Task } from "./api";
+  import { settings } from "./settings.svelte";
+  import { t } from "./i18n.svelte";
 
   interface Props {
     project: Project;
@@ -10,10 +12,10 @@
   let { project, onClose, onCreated }: Props = $props();
 
   let prompt = $state("");
-  let agent = $state<Agent>("claude");
+  let agent = $state<Agent>(settings.default_agent);
   let branch = $state("");
   let branchTouched = $state(false);
-  let installDeps = $state(true);
+  let installDeps = $state(settings.install_deps);
   let busy = $state(false);
   let error = $state("");
 
@@ -37,13 +39,7 @@
   let suggested = $derived(`raya/${slugify(prompt)}`);
   let shownBranch = $derived(branchTouched ? branch : suggested);
 
-  const agents: { id: Agent; label: string }[] = [
-    { id: "claude", label: "Claude Code" },
-    { id: "codex", label: "Codex" },
-    { id: "gemini", label: "Gemini CLI" },
-    { id: "opencode", label: "OpenCode" },
-    { id: "shell", label: "Só terminal" },
-  ];
+  const agentIds: Agent[] = ["claude", "codex", "gemini", "opencode", "shell"];
   // null while checking; then the agents installed on the project's side.
   let installed = $state<Agent[] | null>(null);
   $effect(() => {
@@ -55,11 +51,15 @@
       })
       .catch(() => (installed = ["claude", "codex", "gemini", "opencode"]));
   });
+
+  function isMissing(id: Agent) {
+    return id !== "shell" && installed !== null && !installed.includes(id);
+  }
   function hint(id: Agent): string {
-    if (id === "shell") return "sem agente";
-    if (installed === null) return "conferindo…";
-    if (!installed.includes(id)) return project.location.kind === "wsl" ? "não instalado no WSL" : "não instalado";
-    return id === "claude" ? "estado exato" : "instalado";
+    if (id === "shell") return t("new.hint.noAgent");
+    if (installed === null) return t("new.hint.checking");
+    if (!installed.includes(id)) return project.location.kind === "wsl" ? t("new.hint.missingWsl") : t("new.hint.missing");
+    return id === "claude" ? t("new.hint.exact") : t("new.hint.installed");
   }
 
   async function submit(e: SubmitEvent) {
@@ -90,76 +90,73 @@
   }
 </script>
 
-<Modal title="Nova tarefa" {onClose}>
+<Modal title={t("new.title")} width={640} {onClose}>
   <form onsubmit={submit}>
-    <p class="where">
-      projeto <strong>{project.name}</strong> · {locationLabel(project.location)} · a partir de
-      <span class="mono">{project.base_branch}</span>
-    </p>
-
-    <div>
-      <label class="label" for="prompt">O que o agente vai fazer</label>
-      <!-- svelte-ignore a11y_autofocus -->
-      <textarea
-        id="prompt"
-        class="field"
-        rows="4"
-        autofocus
-        bind:value={prompt}
-        onkeydown={onKey}
-        placeholder="Ex.: adicionar pagamento via Pix no checkout e mostrar o QR Code na etapa de pagamento"
-      ></textarea>
+    <div class="where">
+      <span class="proj">{project.name}</span>
+      <span class="chip" class:wsl={project.location.kind === "wsl"}>{locationLabel(project.location)}</span>
+      {#if project.git}<span class="from">{t("new.from")} <span class="mono">{project.base_branch}</span></span>{/if}
     </div>
 
-    <div>
-      <span class="label">Agente</span>
-      <div class="agents" role="radiogroup" aria-label="Agente">
-        {#each agents as a (a.id)}
+    <div class="field-group">
+      <label class="label" for="prompt">{t("new.prompt")}</label>
+      <!-- svelte-ignore a11y_autofocus -->
+      <textarea id="prompt" class="field" rows="4" autofocus bind:value={prompt} onkeydown={onKey} placeholder={t("new.promptPh")}></textarea>
+    </div>
+
+    <div class="field-group">
+      <span class="label">{t("new.agent")}</span>
+      <div class="agents" role="radiogroup" aria-label={t("new.agent")}>
+        {#each agentIds as id (id)}
           <button
             type="button"
             role="radio"
-            aria-checked={agent === a.id}
+            aria-checked={agent === id}
             class="agent"
-            class:on={agent === a.id}
-            disabled={a.id !== "shell" && installed !== null && !installed.includes(a.id)}
-            onclick={() => (agent = a.id)}
+            class:on={agent === id}
+            disabled={isMissing(id)}
+            onclick={() => (agent = id)}
           >
-            <span>{a.label}</span>
-            <small>{hint(a.id)}</small>
+            <span class="radio" aria-hidden="true"></span>
+            <span class="agent-text">
+              <span class="agent-name">{id === "shell" ? t("new.onlyTerminal") : agentLabel[id]}</span>
+              <small>{hint(id)}</small>
+            </span>
           </button>
         {/each}
       </div>
     </div>
 
-    <div>
-      <label class="label" for="branch">Branch</label>
-      <input
-        id="branch"
-        class="field mono"
-        value={shownBranch}
-        oninput={(e) => {
-          branchTouched = true;
-          branch = (e.currentTarget as HTMLInputElement).value;
-        }}
-      />
-      <p class="hint">
-        O worktree fica {project.location.kind === "wsl" ? "no disco do Linux (~/raya/…), longe do /mnt/c lento" : "em %USERPROFILE%\\raya\\…"}.
-        O <span class="mono">.env</span> da pasta principal é copiado e a tarefa ganha uma porta só dela.
-      </p>
-    </div>
+    {#if project.git}
+      <div class="field-group">
+        <label class="label" for="branch">{t("new.branch")}</label>
+        <input
+          id="branch"
+          class="field mono"
+          value={shownBranch}
+          oninput={(e) => {
+            branchTouched = true;
+            branch = (e.currentTarget as HTMLInputElement).value;
+          }}
+        />
+        <p class="hint">{project.location.kind === "wsl" ? t("new.branchHintWsl") : t("new.branchHintWin")}</p>
+      </div>
+    {:else}
+      <p class="hint plain">{t("new.plainHint")}</p>
+    {/if}
 
     <label class="check">
       <input type="checkbox" bind:checked={installDeps} />
-      Instalar dependências antes de começar (se houver package.json)
+      {t("new.install")}
     </label>
 
     {#if error}<p class="error" role="alert">{error}</p>{/if}
 
     <div class="actions">
-      <button type="button" class="btn ghost" onclick={onClose}>Cancelar</button>
+      <button type="button" class="btn ghost" onclick={onClose}>{t("common.cancel")}</button>
       <button type="submit" class="btn primary" disabled={!prompt.trim() || busy}>
-        {busy ? "Criando o worktree…" : "Criar e iniciar"}
-        {#if !busy}<span class="mono kbd">Ctrl Enter</span>{/if}
+        {busy ? t("new.creating") : t("new.create")}
+        {#if !busy}<span class="keys"><kbd>Ctrl</kbd><kbd>Enter</kbd></span>{/if}
       </button>
     </div>
   </form>
@@ -169,56 +166,106 @@
   form {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 20px;
   }
   .where {
-    margin: -6px 0 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: -6px;
+    font-size: 12.5px;
     color: var(--muted);
-    font-size: 12px;
   }
-  .where strong {
+  .proj {
     color: var(--text);
-    font-weight: 500;
+    font-weight: 600;
+  }
+  .chip {
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: var(--blue-bg);
+    color: var(--blue-text);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .chip.wsl {
+    background: var(--mint-bg);
+    color: var(--mint);
+  }
+  .from {
+    margin-left: auto;
   }
   textarea {
     resize: vertical;
-    line-height: 1.5;
+    line-height: 1.55;
+    font-size: 14px;
   }
   .agents {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
   }
   .agent {
-    height: 52px;
     display: flex;
-    flex-direction: column;
     align-items: flex-start;
-    justify-content: center;
-    padding: 0 12px;
+    gap: 8px;
+    padding: 10px;
     border: 1px solid var(--line-2);
-    border-radius: 8px;
+    border-radius: 10px;
     background: var(--raised);
     color: var(--text-2);
     text-align: left;
   }
-  .agent span {
-    font-weight: 600;
+  .agent:hover:not(:disabled) {
+    border-color: #4a5260;
   }
-  .agent small {
-    font-size: 11px;
-    color: var(--muted);
+  .agent:disabled {
+    border-style: dashed;
+    background: transparent;
+    opacity: 0.55;
+  }
+  .radio {
+    width: 14px;
+    height: 14px;
+    margin-top: 1px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    border: 1.5px solid #5b6472;
   }
   .agent.on {
-    border: 2px solid var(--mint);
+    border-color: var(--mint);
     background: var(--mint-bg);
     color: var(--text);
   }
+  .agent.on .radio {
+    border: 4px solid var(--mint);
+  }
+  .agent-text {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .agent-name {
+    font-weight: 600;
+    font-size: 12.5px;
+  }
+  .agent small {
+    font-size: 11px;
+    line-height: 1.3;
+    color: var(--muted);
+  }
   .hint {
-    margin: 6px 0 0;
+    margin: 8px 0 0;
     font-size: 12px;
     line-height: 1.5;
     color: var(--muted);
+  }
+  .hint.plain {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--raised);
   }
   .check {
     display: flex;
@@ -243,14 +290,21 @@
     display: flex;
     justify-content: flex-end;
     gap: 8px;
+    padding-top: 4px;
   }
   .actions .btn {
     height: 38px;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
   }
-  .kbd {
-    margin-left: 6px;
-    font-size: 11px;
-    font-weight: 500;
-    opacity: 0.75;
+  .keys {
+    display: inline-flex;
+    gap: 3px;
+  }
+  .keys kbd {
+    border-color: rgba(11, 26, 18, 0.25);
+    background: rgba(11, 26, 18, 0.12);
+    color: var(--mint-ink);
   }
 </style>

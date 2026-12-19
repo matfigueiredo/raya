@@ -1,4 +1,6 @@
 import "./lib/preview";
+import "@fontsource-variable/inter";
+import "@fontsource-variable/jetbrains-mono";
 import { mount } from "svelte";
 import "./app.css";
 import App from "./App.svelte";

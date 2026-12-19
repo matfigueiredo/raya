@@ -12,6 +12,7 @@ export interface Project {
   name: string;
   location: Location;
   base_branch: string;
+  git: boolean;
 }
 
 export interface Task {
@@ -33,6 +34,7 @@ export interface StateView {
   tasks: Task[];
   statuses: Record<string, Status>;
   distros: string[];
+  settings: import("./settings.svelte").Settings;
 }
 
 export interface FileChange {
@@ -52,7 +54,9 @@ export interface NewTaskInput {
 
 export const api = {
   getState: () => invoke<StateView>("get_state"),
-  addProject: (path: string, distro: string | null) => invoke<Project>("add_project", { path, distro }),
+  addProject: (path: string, distro: string | null, mode: "init" | "plain" | null = null) =>
+    invoke<Project>("add_project", { path, distro, mode }),
+  saveSettings: (settings: import("./settings.svelte").Settings) => invoke<void>("save_settings", { settings }),
   removeProject: (projectId: string) => invoke<void>("remove_project", { projectId }),
   createTask: (input: NewTaskInput) => invoke<Task>("create_task", { input }),
   deleteTask: (taskId: string) => invoke<void>("delete_task", { taskId }),
@@ -88,13 +92,6 @@ export const agentLabel: Record<Agent, string> = {
   gemini: "Gemini CLI",
   opencode: "OpenCode",
   shell: "Terminal",
-};
-
-export const statusLabel: Record<Status, string> = {
-  working: "trabalhando",
-  waiting: "esperando você",
-  done: "pronto",
-  idle: "parado",
 };
 
 export function errorText(e: unknown): string {

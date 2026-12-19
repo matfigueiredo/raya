@@ -1,5 +1,7 @@
 //! How much memory Raya really uses: our own process plus the WebView2 processes it started.
 //! Terminal children (wsl.exe, shells, agents) are left out on purpose: they are the user's work.
+//! On Windows each process counts its *private working set*, the same "Memory" column Task Manager shows;
+//! summing plain working sets would count memory the WebView2 processes share several times.
 
 use sysinfo::{Pid, ProcessesToUpdate, System};
 
@@ -25,6 +27,29 @@ pub fn app_memory_bytes() -> u64 {
             **pid == me
                 || (p.name().to_string_lossy().to_ascii_lowercase().starts_with("msedgewebview2") && descends_from_me(**pid))
         })
-        .map(|(_, p)| p.memory())
+        .map(|(pid, p)| private_bytes(pid.as_u32()).unwrap_or_else(|| p.memory()))
         .sum()
+}
+
+#[cfg(windows)]
+fn private_bytes(pid: u32) -> Option<u64> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX2};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let mut c: PROCESS_MEMORY_COUNTERS_EX2 = std::mem::zeroed();
+        c.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32;
+        let ok = GetProcessMemoryInfo(h, &mut c as *mut _ as *mut _, c.cb);
+        CloseHandle(h);
+        (ok != 0).then_some(c.PrivateWorkingSetSize as u64)
+    }
+}
+
+#[cfg(not(windows))]
+fn private_bytes(_pid: u32) -> Option<u64> {
+    None
 }

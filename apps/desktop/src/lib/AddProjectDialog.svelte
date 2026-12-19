@@ -2,6 +2,7 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import Modal from "./Modal.svelte";
   import { api, errorText, type Project } from "./api";
+  import { t } from "./i18n.svelte";
 
   interface Props {
     distros: string[];
@@ -14,6 +15,7 @@
   let distro = $state("");
   let busy = $state(false);
   let error = $state("");
+  let notGit = $state(false);
   let isLinuxPath = $derived(path.trim().startsWith("/") || path.trim().startsWith("~"));
 
   $effect(() => {
@@ -21,54 +23,85 @@
   });
 
   async function pick() {
-    const chosen = await open({ directory: true, title: "Escolha a pasta do repositório" });
-    if (typeof chosen === "string") path = chosen;
+    const chosen = await open({ directory: true, title: t("add.pickTitle") });
+    if (typeof chosen === "string") {
+      path = chosen;
+      notGit = false;
+      error = "";
+    }
   }
 
-  async function submit(e: SubmitEvent) {
-    e.preventDefault();
+  async function add(mode: "init" | "plain" | null) {
     if (!path.trim() || busy) return;
     busy = true;
     error = "";
     try {
-      onAdded(await api.addProject(path, isLinuxPath ? distro : null));
+      onAdded(await api.addProject(path, isLinuxPath ? distro : null, mode));
     } catch (err) {
-      error = errorText(err);
+      const msg = errorText(err);
+      if (msg === "NOT_GIT") notGit = true;
+      else error = msg;
     } finally {
       busy = false;
     }
   }
+
+  function submit(e: SubmitEvent) {
+    e.preventDefault();
+    add(null);
+  }
 </script>
 
-<Modal title="Adicionar projeto" width={560} {onClose}>
+<Modal title={t("add.title")} width={580} {onClose}>
   <form onsubmit={submit}>
     <div>
-      <label class="label" for="path">Pasta do repositório git</label>
+      <label class="label" for="path">{t("add.folder")}</label>
       <div class="row">
-        <input id="path" class="field mono" bind:value={path} placeholder="~/projetos/meu-app  ou  C:\code\meu-app" />
-        <button type="button" class="btn" onclick={pick}>Escolher…</button>
+        <input
+          id="path"
+          class="field mono"
+          bind:value={path}
+          oninput={() => (notGit = false)}
+          placeholder="~/projetos/meu-app  ·  C:\code\meu-app"
+        />
+        <button type="button" class="btn" onclick={pick}>{t("add.pick")}</button>
       </div>
-      <p class="hint">
-        Projeto no WSL: digite o caminho do Linux (começando com <span class="mono">~</span> ou
-        <span class="mono">/</span>) ou escolha a pasta em <span class="mono">Linux › {distros[0] ?? "Ubuntu"}</span> no
-        seletor. O agente vai rodar dentro do Linux.
-      </p>
+      <p class="hint">{t("add.hint", { distro: distros[0] ?? "Ubuntu" })}</p>
     </div>
 
     {#if isLinuxPath && distros.length > 1}
       <div>
-        <label class="label" for="distro">Distro do WSL</label>
+        <label class="label" for="distro">{t("add.distro")}</label>
         <select id="distro" class="field" bind:value={distro}>
           {#each distros as d (d)}<option value={d}>{d}</option>{/each}
         </select>
       </div>
     {/if}
 
+    {#if notGit}
+      <div class="notgit" role="alert">
+        <h2>{t("add.notGit.title")}</h2>
+        <p>{t("add.notGit.p")}</p>
+        <div class="choices">
+          <button type="button" class="choice rec" disabled={busy} onclick={() => add("init")}>
+            <strong>{t("add.notGit.init")}</strong>
+            <span>{t("add.notGit.initHint")}</span>
+          </button>
+          <button type="button" class="choice" disabled={busy} onclick={() => add("plain")}>
+            <strong>{t("add.notGit.plain")}</strong>
+            <span>{t("add.notGit.plainHint")}</span>
+          </button>
+        </div>
+      </div>
+    {/if}
+
     {#if error}<p class="error" role="alert">{error}</p>{/if}
 
     <div class="actions">
-      <button type="button" class="btn ghost" onclick={onClose}>Cancelar</button>
-      <button type="submit" class="btn primary" disabled={!path.trim() || busy}>{busy ? "Conferindo…" : "Adicionar"}</button>
+      <button type="button" class="btn ghost" onclick={onClose}>{t("common.cancel")}</button>
+      {#if !notGit}
+        <button type="submit" class="btn primary" disabled={!path.trim() || busy}>{busy ? t("add.checking") : t("add.add")}</button>
+      {/if}
     </div>
   </form>
 </Modal>
@@ -77,21 +110,69 @@
   form {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 18px;
   }
   .row {
     display: flex;
     gap: 8px;
   }
   .row .btn {
-    height: 38px;
+    height: 40px;
     flex-shrink: 0;
   }
   .hint {
-    margin: 6px 0 0;
+    margin: 8px 0 0;
     font-size: 12px;
     line-height: 1.5;
     color: var(--muted);
+  }
+  .notgit {
+    padding: 16px;
+    border: 1px solid #3a3222;
+    border-radius: 12px;
+    background: #1b1810;
+  }
+  .notgit h2 {
+    margin: 0 0 6px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--amber);
+  }
+  .notgit p {
+    margin: 0 0 14px;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: var(--text-2);
+  }
+  .choices {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .choice {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 12px;
+    border: 1px solid var(--line-2);
+    border-radius: 10px;
+    background: var(--raised);
+    text-align: left;
+  }
+  .choice:hover:not(:disabled) {
+    border-color: #4a5260;
+  }
+  .choice.rec {
+    border-color: #3a5a48;
+    background: var(--mint-bg);
+  }
+  .choice strong {
+    font-size: 13px;
+  }
+  .choice span {
+    font-size: 11.5px;
+    color: var(--muted);
+    line-height: 1.4;
   }
   .error {
     margin: 0;
