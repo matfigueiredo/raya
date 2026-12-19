@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tip } from "./tip";
   import Modal from "./Modal.svelte";
   import { api, agentLabel, errorText, locationLabel, type Agent, type Project, type Task } from "./api";
   import { settings } from "./settings.svelte";
@@ -59,7 +60,7 @@
     if (id === "shell") return t("new.hint.noAgent");
     if (installed === null) return t("new.hint.checking");
     if (!installed.includes(id)) return project.location.kind === "wsl" ? t("new.hint.missingWsl") : t("new.hint.missing");
-    return id === "claude" ? t("new.hint.exact") : t("new.hint.installed");
+    return t(`new.maker.${id}`);
   }
 
   async function submit(e: SubmitEvent) {
@@ -95,7 +96,12 @@
     <div class="where">
       <span class="proj">{project.name}</span>
       <span class="chip" class:wsl={project.location.kind === "wsl"}>{locationLabel(project.location)}</span>
-      {#if project.git}<span class="from">{t("new.from")} <span class="mono">{project.base_branch}</span></span>{/if}
+      {#if project.git}
+        <span class="from" use:tip={t("new.fromTip", { branch: project.base_branch })}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="12" r="2" /><path d="M6 7v10M6 9c0 3 3 3 10 3" /></svg>
+          {t("new.from")} <span class="mono">{project.base_branch}</span>
+        </span>
+      {/if}
     </div>
 
     <div class="field-group">
@@ -195,6 +201,15 @@
   }
   .from {
     margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    font-size: 12px;
+    cursor: default;
+  }
+  .from .mono {
+    color: var(--text-2);
   }
   textarea {
     resize: vertical;
