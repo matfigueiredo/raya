@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code signing policy · Raya</title>
+<meta name="description" content="How Raya for Windows is built and signed, who approves each release, and what the app sends over the network.">
+<link rel="icon" href="assets/raya-icone.svg" type="image/svg+xml">
+<style>
+  :root { color-scheme: dark; --bg:#0E1013; --fg:#E8ECEF; --muted:#9AA3B2; --line:#23272F; --accent:#7DD3A8; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.65 "Inter", system-ui, "Segoe UI", sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 56px 24px 80px; }
+  a { color: var(--accent); }
+  .brand { display:inline-flex; gap:10px; align-items:center; color:var(--fg); text-decoration:none; font-weight:600; margin-bottom:40px; }
+  h1 { font-size: 32px; line-height:1.2; margin: 0 0 12px; letter-spacing:-0.01em; }
+  h2 { font-size: 19px; margin: 40px 0 8px; }
+  p, li { color: var(--fg); }
+  .lead { color: var(--muted); margin-bottom: 32px; }
+  .note { border:1px solid var(--line); border-radius:12px; padding:16px 18px; background:#13161B; }
+  ul { padding-left: 20px; }
+  code { font-family: "JetBrains Mono", Consolas, monospace; font-size: 14px; background:#171A20; padding:1px 6px; border-radius:6px; }
+  footer { margin-top:56px; color:var(--muted); font-size:14px; border-top:1px solid var(--line); padding-top:20px; }
+</style>
+</head>
+<body>
+<main>
+  <a class="brand" href="/"><img src="assets/raya-icone.svg" width="24" height="24" alt=""> Raya</a>
+
+  <h1>Code signing policy</h1>
+  <p class="lead">How Raya for Windows is built and signed, who approves each release, and what the app sends over the network.</p>
+
+  <div class="note">
+    <p style="margin:0">Free code signing provided by <a href="https://signpath.io">SignPath.io</a>, certificate by <a href="https://signpath.org">SignPath Foundation</a>.</p>
+  </div>
+
+  <h2>What is signed</h2>
+  <p>The Windows installer (<code>Raya_&lt;version&gt;_x64-setup.exe</code>) and the program inside it. Each signed release is built by GitHub Actions from the public source code at <a href="https://github.com/matfigueiredo/raya">github.com/matfigueiredo/raya</a>, then submitted to SignPath for signing. Nothing built on a personal computer is signed with this certificate.</p>
+
+  <h2>Team roles</h2>
+  <ul>
+    <li><strong>Committers and reviewers:</strong> <a href="https://github.com/matfigueiredo">Matheus Figueiredo</a></li>
+    <li><strong>Approvers:</strong> <a href="https://github.com/matfigueiredo">Matheus Figueiredo</a></li>
+  </ul>
+  <p>Changes from anyone outside this list arrive as pull requests and are reviewed before they are merged. Every signing request is approved by hand.</p>
+
+  <h2 id="privacy-policy">Privacy policy</h2>
+  <p>This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.</p>
+  <p>To check for new versions, Raya downloads <code>https://useraya.io/updates/latest.json</code> on startup and every 6 hours. The request carries no account, no project data and no identifiers beyond what any download does (your IP address and the app version). You can turn this off in Settings, under "Check for updates automatically", or point it at another address.</p>
+  <p>Raya starts the coding agents you choose (Claude Code, Codex, Gemini CLI, OpenCode) in your own terminal. Those tools talk to their own services under their own privacy policies, which Raya does not control.</p>
+
+  <h2>Uninstalling</h2>
+  <p>Raya can be removed in Windows Settings › Apps › Installed apps, like any other program.</p>
+
+  <footer>Raya · <a href="/">useraya.io</a></footer>
+</main>
+</body>
+</html>

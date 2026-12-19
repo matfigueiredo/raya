@@ -52,7 +52,7 @@ if (isPreview) {
           tasks,
           statuses: { t1: "working", t2: "waiting", t3: "done", t4: "idle" },
           distros: ["Ubuntu-22.04"],
-          settings: { language: new URLSearchParams(location.search).get("lang") ?? "auto", ui_font: "Inter", term_font: "JetBrains Mono", term_font_size: 13, default_agent: "claude", install_deps: true, notifications: true, update_url: "" },
+          settings: { language: new URLSearchParams(location.search).get("lang") ?? "auto", ui_font: "Inter", term_font: "JetBrains Mono", term_font_size: 13, default_agent: "claude", install_deps: true, notifications: true, auto_update: true, update_url: "" },
         };
       case "task_changes":
         return [

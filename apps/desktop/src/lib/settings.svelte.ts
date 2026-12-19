@@ -9,6 +9,7 @@ export interface Settings {
   default_agent: Agent;
   install_deps: boolean;
   notifications: boolean;
+  auto_update: boolean;
   update_url: string;
 }
 
@@ -23,6 +24,7 @@ export const settings = $state<Settings>({
   default_agent: "claude",
   install_deps: true,
   notifications: true,
+  auto_update: true,
   update_url: "",
 });
 

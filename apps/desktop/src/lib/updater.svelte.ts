@@ -2,6 +2,7 @@
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { isPreview } from "./preview";
+import { settings } from "./settings.svelte";
 
 export const updater = $state<{
   current: string;
@@ -29,6 +30,8 @@ export async function initUpdater() {
 /** quiet: background check that never shows errors. */
 export async function checkForUpdate(quiet = false) {
   if (isPreview || updater.phase === "downloading" || updater.phase === "installing") return;
+  // Background checks respect the setting; "Check now" always runs.
+  if (quiet && !settings.auto_update) return;
   updater.phase = "checking";
   updater.error = "";
   try {

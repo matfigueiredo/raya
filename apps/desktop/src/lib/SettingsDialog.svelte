@@ -98,6 +98,10 @@
       <span id="t-notif">{t("set.notifications")}<small>{t("set.notificationsHint")}</small></span>
       <button type="button" class="switch" role="switch" aria-checked={draft.notifications} aria-labelledby="t-notif" onclick={() => (draft.notifications = !draft.notifications)}></button>
     </div>
+    <div class="toggle">
+      <span id="t-auto">{t("set.autoUpdate")}<small>{t("set.autoUpdateHint")}</small></span>
+      <button type="button" class="switch" role="switch" aria-checked={draft.auto_update} aria-labelledby="t-auto" onclick={() => (draft.auto_update = !draft.auto_update)}></button>
+    </div>
   </div>
 
   <div class="updates">
