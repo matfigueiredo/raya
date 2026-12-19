@@ -11,12 +11,13 @@
   import AddProjectDialog from "./lib/AddProjectDialog.svelte";
   import DiffModal from "./lib/DiffModal.svelte";
   import SettingsDialog from "./lib/SettingsDialog.svelte";
+  import CommandPalette, { type PaletteItem } from "./lib/CommandPalette.svelte";
   import { api, agentLabel, errorText, locationLabel, type FileChange, type Project, type Status, type Task } from "./lib/api";
   import { isPreview } from "./lib/preview";
   import { i18n, t } from "./lib/i18n.svelte";
   import { loadSettings } from "./lib/settings.svelte";
   import { tip } from "./lib/tip";
-  import { updater, initUpdater, installUpdate } from "./lib/updater.svelte";
+  import { updater, initUpdater, installUpdate, checkForUpdate } from "./lib/updater.svelte";
 
   interface Tab {
     id: string;
@@ -60,6 +61,23 @@
   let newTaskFor = $state<Project | null>(null);
   let addingProject = $state(false);
   let showSettings = $state(false);
+  let showPalette = $state(false);
+  const SIDE_KEY = "raya.sidebar";
+  let sideOpen = $state(localStorage.getItem(SIDE_KEY) !== "closed");
+  const PANEL_KEY = "raya.panel";
+  let panelOpen = $state(localStorage.getItem(PANEL_KEY) !== "closed");
+  function togglePanel() {
+    panelOpen = !panelOpen;
+    try {
+      localStorage.setItem(PANEL_KEY, panelOpen ? "open" : "closed");
+    } catch {}
+  }
+  function toggleSide() {
+    sideOpen = !sideOpen;
+    try {
+      localStorage.setItem(SIDE_KEY, sideOpen ? "open" : "closed");
+    } catch {}
+  }
   let diffView = $state<{ title: string; diff: string } | null>(null);
 
   let changes = $state<FileChange[]>([]);
@@ -80,7 +98,7 @@
   let order = $state<string[]>([]);
   let dragging = $state(false);
   /** Width of the canvas area (the window minus the sidebar; the right panel is hidden in canvas mode). */
-  const canvasW = () => Math.max(480, innerWidth - 272);
+  const canvasW = () => Math.max(480, innerWidth - (sideOpen ? 272 : 0));
 
   let en = $derived(i18n.lang === "en");
   let selectedTask = $derived(tasks.find((tk) => tk.id === selectedTaskId) ?? null);
@@ -355,9 +373,19 @@
   }
 
   async function removeProject(project: Project) {
+    const count = tasks.filter((tk) => tk.project_id === project.id).length;
+    const ok = await ask(
+      count ? t("ask.removeProjectTasks", { name: project.name, n: count }) : t("ask.removeProject", { name: project.name }),
+      { title: t("side.removeProject"), kind: "warning", okLabel: t("ask.remove"), cancelLabel: t("ask.cancel") },
+    );
+    if (!ok) return;
+    for (const tb of tabs.filter((tb) => tb.projectId === project.id)) closeTab(tb.id);
     try {
       await api.removeProject(project.id);
       projects = projects.filter((p) => p.id !== project.id);
+      if (selectedTask?.project_id === project.id) selectedTaskId = null;
+      tasks = tasks.filter((tk) => tk.project_id !== project.id);
+      say(t("msg.projectRemoved", { name: project.name }));
     } catch (e) {
       say(errorText(e), true);
     }
@@ -403,8 +431,51 @@
     }
   }
 
+  let paletteItems = $derived.by<PaletteItem[]>(() => {
+    const items: PaletteItem[] = [];
+    for (const task of tasks) {
+      const project = projects.find((p) => p.id === task.project_id);
+      const st = statusOf(task.id);
+      items.push({
+        id: `task-${task.id}`,
+        group: t("pal.tasks"),
+        label: task.title,
+        hint: `${project?.name ?? ""} · ${agentLabel[task.agent]} · ${t(`status.${st}`)}`,
+        dot: st,
+        run: () => openTask(task),
+      });
+    }
+    const act = (id: string, label: string, run: () => void, kbd?: string) =>
+      items.push({ id: `act-${id}`, group: t("pal.actions"), label, kbd, run });
+    act("new-task", t("side.newTask"), () => (selectedProject ? (newTaskFor = selectedProject) : (addingProject = true)), "Ctrl+Shift+N");
+    act("terminal", t("pal.newTerminal"), openShell, "Ctrl+Shift+T");
+    act("add-project", t("side.addProject"), () => (addingProject = true));
+    act("mode", mode === "tabs" ? t("pal.toCanvas") : t("pal.toTabs"), () => setMode(mode === "tabs" ? "canvas" : "tabs"), "Ctrl+Shift+L");
+    act("sidebar", sideOpen ? t("side.hide") : t("side.show"), toggleSide, "Ctrl+Shift+B");
+    act("panel", panelOpen ? t("panel.hide") : t("panel.show"), togglePanel, "Ctrl+Shift+J");
+    act("settings", t("side.settings"), () => (showSettings = true), "Ctrl+,");
+    act("updates", t("pal.checkUpdates"), () => {
+      showSettings = true;
+      checkForUpdate(false);
+    });
+    for (const project of projects) {
+      items.push({
+        id: `proj-${project.id}`,
+        group: t("pal.projects"),
+        label: t("pal.newTaskIn", { name: project.name }),
+        hint: project.location.kind === "wsl" ? `WSL · ${project.location.distro}` : "Windows",
+        run: () => (newTaskFor = project),
+      });
+    }
+    return items;
+  });
+
   function onKey(e: KeyboardEvent) {
-    if (e.ctrlKey && !e.shiftKey && e.key === ",") {
+    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
+      // Inside a terminal Ctrl+K belongs to the shell (kill-line); Ctrl+Shift+K works everywhere.
+      if ((e.target as HTMLElement | null)?.closest?.(".xterm")) return;
+      showPalette = !showPalette;
+    } else if (e.ctrlKey && !e.shiftKey && e.key === ",") {
       showSettings = true;
     } else if (e.ctrlKey && e.shiftKey) {
       const k = e.key.toLowerCase();
@@ -412,6 +483,9 @@
       else if (k === "t") openShell();
       else if (k === "w" && activeTabId) closeTab(activeTabId);
       else if (k === "l") setMode(mode === "tabs" ? "canvas" : "tabs");
+      else if (k === "k") showPalette = !showPalette;
+      else if (k === "b") toggleSide();
+      else if (k === "j") togglePanel();
       else return;
     } else return;
     e.preventDefault();
@@ -491,17 +565,38 @@
 
 <div class="shell">
   <header class="titlebar" data-tauri-drag-region>
+    <button class="icon-btn side-toggle" aria-label={sideOpen ? t("side.hide") : t("side.show")} aria-pressed={!sideOpen} use:tip={`${sideOpen ? t("side.hide") : t("side.show")} · Ctrl+Shift+B`} onclick={toggleSide}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="16" rx="3" />
+        <path d="M9 4v16" />
+        <path class="side-fill" class:on={sideOpen} d="M4.5 6.5h3v11h-3z" fill="currentColor" stroke="none" />
+      </svg>
+    </button>
     <div class="brand" data-tauri-drag-region>{@render logo(20)}Raya</div>
     <div class="modes" role="group" aria-label="View">
       <span class="pill" class:right={mode === "canvas"} aria-hidden="true"></span>
       <button class:on={mode === "tabs"} onclick={() => setMode("tabs")} use:tip={"Ctrl+Shift+L"}>{t("mode.tabs")}</button>
       <button class:on={mode === "canvas"} onclick={() => setMode("canvas")} use:tip={"Ctrl+Shift+L"}>{t("mode.canvas")}</button>
     </div>
+    <button class="search-pill" onclick={() => (showPalette = true)} aria-label={t("pal.placeholder")}>
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4-4" /></svg>
+      <span>{t("pal.placeholder")}</span>
+      <kbd>Ctrl K</kbd>
+    </button>
     <div class="drag" data-tauri-drag-region>
       {#if selectedTask}
         <span class="crumb" data-tauri-drag-region>{selectedProject?.name} / <strong>{selectedTask.title}</strong></span>
       {/if}
     </div>
+    {#if mode === "tabs"}
+      <button class="icon-btn side-toggle panel-toggle" aria-label={panelOpen ? t("panel.hide") : t("panel.show")} aria-pressed={!panelOpen} use:tip={`${panelOpen ? t("panel.hide") : t("panel.show")} · Ctrl+Shift+J`} onclick={togglePanel} transition:fade={{ duration: d(120) }}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="3" />
+          <path d="M15 4v16" />
+          <path class="side-fill" class:on={panelOpen} d="M16.5 6.5h3v11h-3z" fill="currentColor" stroke="none" />
+        </svg>
+      </button>
+    {/if}
     <button class="icon-btn gear" aria-label={t("side.settings")} use:tip={`${t("side.settings")} · Ctrl+,`} onclick={() => (showSettings = true)}>
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" />
@@ -524,7 +619,7 @@
   </header>
 
   <div class="body">
-    <nav class="sidebar" aria-label={t("side.projects")}>
+    <nav class="sidebar" class:closed={!sideOpen} aria-label={t("side.projects")} inert={!sideOpen}>
       <div class="side-head">
         <span>{t("side.projects")}</span>
         <button class="icon-btn" aria-label={t("side.addProject")} use:tip={t("side.addProject")} onclick={() => (addingProject = true)}>{@render plus(14)}</button>
@@ -544,6 +639,9 @@
               </button>
               {#if !project.git}<span class="loc plain">{t("side.noGit")}</span>{/if}
               <span class="loc" class:wsl={project.location.kind === "wsl"}>{project.location.kind === "wsl" ? "WSL" : "Windows"}</span>
+              <button class="icon-btn small project-del" aria-label="{t('side.removeProject')}: {project.name}" use:tip={t("side.removeProject")} onclick={() => removeProject(project)}>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg>
+              </button>
               <button class="icon-btn small" aria-label={t("side.newTaskIn", { name: project.name })} use:tip={t("side.newTask")} onclick={() => (newTaskFor = project)}>{@render plus(13)}</button>
             </div>
             {#if !collapsed[project.id]}
@@ -737,7 +835,7 @@
       </div>
     </main>
 
-    {#if mode === "tabs"}
+    {#if mode === "tabs" && panelOpen}
       <aside class="panel" aria-label={t("panel.changes")} transition:fly={{ x: 24, duration: d(220), easing: cubicOut }}>
         {#if selectedTask && selectedProject && !selectedProject.git}
           <section>
@@ -748,7 +846,7 @@
           <section>
             <h2>{t("panel.changes")} · {changes.length === 1 ? t("panel.file") : t("panel.files", { n: changes.length })}</h2>
             {#if changesError}
-              <p class="muted small">{changesError}</p>
+              <p class="muted small err-text">{changesError}</p>
             {:else if changes.length === 0}
               <p class="muted small">{t("panel.nothing")}</p>
             {:else}
@@ -886,6 +984,10 @@
 {#if diffView}
   <DiffModal title={diffView.title} diff={diffView.diff} onClose={() => (diffView = null)} />
 {/if}
+{#if showPalette}
+  <CommandPalette items={paletteItems} onClose={() => (showPalette = false)} />
+{/if}
+
 {#if showSettings}
   <SettingsDialog onClose={() => (showSettings = false)} onSaved={(m, bad) => say(m, bad)} />
 {/if}
@@ -1005,6 +1107,86 @@
     flex-direction: column;
     border-right: 1px solid var(--line);
     background: var(--panel);
+    overflow: hidden;
+    transition:
+      width 220ms var(--ease),
+      border-color 220ms var(--ease);
+  }
+  .sidebar > :global(*) {
+    min-width: 272px;
+  }
+  .sidebar.closed {
+    width: 0;
+    border-right-color: transparent;
+  }
+  .side-toggle {
+    margin-right: -6px;
+    color: var(--muted);
+  }
+  .side-fill {
+    opacity: 0;
+    transition: opacity 160ms var(--ease);
+  }
+  .side-fill.on {
+    opacity: 0.55;
+  }
+  .search-pill {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 30px;
+    width: 300px;
+    max-width: 30vw;
+    min-width: 150px;
+    padding: 0 6px 0 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--muted);
+    font-size: 12.5px;
+    cursor: pointer;
+    transition:
+      border-color 120ms var(--ease),
+      color 120ms var(--ease);
+  }
+  .search-pill:hover {
+    border-color: var(--line-2);
+    color: var(--text-2);
+  }
+  .search-pill span {
+    flex: 1;
+    text-align: left;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .search-pill kbd {
+    padding: 2px 6px;
+    border: 1px solid var(--line-2);
+    border-radius: 5px;
+    background: var(--panel);
+    font: 500 10.5px/1.3 var(--mono);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .panel-toggle {
+    margin-right: -10px;
+  }
+  .err-text {
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 6;
+    line-clamp: 6;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .project-del {
+    opacity: 0;
+    transition: opacity 120ms var(--ease);
+  }
+  .project-row:hover .project-del,
+  .project-del:focus-visible {
+    opacity: 1;
   }
   .side-head {
     display: flex;

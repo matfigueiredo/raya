@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy · Raya</title>
+<meta name="description" content="What Raya stores on your computer, what it sends over the network, and what this website collects.">
+<link rel="icon" type="image/svg+xml" href="assets/raya-logo-cor.svg">
+<link rel="preload" href="assets/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+  @font-face { font-family: "Inter"; font-weight: 100 900; font-display: swap; src: url("assets/fonts/inter.woff2") format("woff2"); }
+  @font-face { font-family: "JetBrains Mono"; font-weight: 100 800; font-display: swap; src: url("assets/fonts/jetbrains-mono.woff2") format("woff2"); }
+  :root { color-scheme: dark; --bg:#0E1013; --fg:#E8ECEF; --muted:#9AA3B2; --line:#23272F; --accent:#7DD3A8; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.65 "Inter", system-ui, "Segoe UI", sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 40px 24px 80px; }
+  a { color: var(--accent); }
+  header { display:flex; align-items:center; justify-content:space-between; margin-bottom:44px; }
+  .brand { display:inline-flex; gap:10px; align-items:center; color:var(--fg); text-decoration:none; font-weight:600; }
+  .lang { display:inline-flex; border:1px solid var(--line); border-radius:10px; padding:3px; gap:2px; }
+  .lang button { border:0; background:transparent; color:var(--muted); font:600 12px/1 "JetBrains Mono", Consolas, monospace; padding:7px 10px; border-radius:7px; cursor:pointer; }
+  .lang button[aria-pressed="true"] { background:#1A1E25; color:var(--fg); }
+  h1 { font-size: 34px; line-height:1.2; margin: 0 0 12px; letter-spacing:-0.01em; }
+  h2 { font-size: 19px; margin: 40px 0 8px; }
+  .lead { color: var(--muted); margin: 0 0 8px; font-size: 18px; }
+  .short { border:1px solid var(--line); border-radius:14px; padding:18px 20px; background:#13161B; margin-top:28px; }
+  .short p { margin:0; }
+  ul { padding-left: 20px; }
+  li { margin: 4px 0; }
+  code { font-family: "JetBrains Mono", Consolas, monospace; font-size: 14px; background:#171A20; padding:1px 6px; border-radius:6px; }
+  footer { margin-top:56px; color:var(--muted); font-size:14px; border-top:1px solid var(--line); padding-top:20px; }
+  [data-l] { display:none; }
+  html[lang="en"] [data-l="en"], html[lang="pt-BR"] [data-l="pt"] { display:block; }
+</style>
+<script>
+  (function () {
+    var l = 'en';
+    try { var s = localStorage.getItem('raya-lang'); if (s === 'pt' || s === 'en') l = s; else if (/^pt\b/i.test((navigator.languages || [navigator.language])[0] || '')) l = 'pt'; } catch (e) {}
+    document.documentElement.lang = l === 'pt' ? 'pt-BR' : 'en';
+  })();
+</script>
+</head>
+<body>
+<main>
+  <header>
+    <a class="brand" href="/"><img src="assets/raya-icone.svg" width="24" height="24" alt=""> Raya</a>
+    <div class="lang" role="group" aria-label="Language">
+      <button type="button" data-set="en">EN</button>
+      <button type="button" data-set="pt">PT</button>
+    </div>
+  </header>
+
+  <article data-l="en">
+    <h1>Privacy</h1>
+    <p class="lead">Raya runs on your computer. It has no account, keeps no credentials and sends nothing about you or your code anywhere.</p>
+
+    <div class="short"><p>The only thing Raya does on the internet by itself is check <code>useraya.io</code> for new versions. You can turn that off.</p></div>
+
+    <h2>What Raya keeps on your computer</h2>
+    <ul>
+      <li>Your list of projects, tasks and settings, in Raya's app data folder.</li>
+      <li>Small status files in <code>~/.raya</code> (or <code>%USERPROFILE%\.raya</code>) that say whether an agent is working, waiting for you or done.</li>
+    </ul>
+    <p>Nothing leaves your machine. Uninstalling Raya removes the program; you can delete those folders if you want them gone too.</p>
+
+    <h2>Credentials</h2>
+    <p>Raya never asks for, reads or stores passwords, tokens or API keys. Claude Code, Codex, Gemini CLI and OpenCode keep their own logins, the way they always do. Pull requests are opened with your own <code>gh</code> command, only when you ask.</p>
+
+    <h2>What goes over the network</h2>
+    <ul>
+      <li><strong>Update check.</strong> On startup and every 6 hours Raya downloads <code>https://useraya.io/updates/latest.json</code>. The request carries nothing but what any download does: your IP address and the app version. Turn it off in Settings › "Check for updates automatically"; "Check now" still works.</li>
+      <li><strong>Your agents.</strong> The coding agents you start talk to their own services under their own privacy policies. What you see in the terminal stays on your computer: Raya only shows it.</li>
+    </ul>
+    <p>No analytics, no telemetry, no crash reports.</p>
+
+    <h2>This website</h2>
+    <ul>
+      <li>No cookies, no analytics and nothing loaded from other companies: fonts and files come from this server.</li>
+      <li>Your language choice is remembered in your browser (<code>localStorage</code>) and never sent to us.</li>
+      <li>The site goes through Cloudflare, and the server keeps standard access logs (IP address, browser, page and time) to keep it running and to count downloads.</li>
+    </ul>
+
+    <h2>Questions</h2>
+    <p>Open an issue at <a href="https://github.com/matfigueiredo/raya/issues">github.com/matfigueiredo/raya</a>.</p>
+  </article>
+
+  <article data-l="pt">
+    <h1>Privacidade</h1>
+    <p class="lead">A Raya roda no seu computador. Não tem conta, não guarda credenciais e não envia nada sobre você ou o seu código para lugar nenhum.</p>
+
+    <div class="short"><p>A única coisa que a Raya faz na internet por conta própria é procurar novas versões em <code>useraya.io</code>. Dá para desligar.</p></div>
+
+    <h2>O que a Raya guarda no seu computador</h2>
+    <ul>
+      <li>A lista de projetos, tarefas e configurações, na pasta de dados do app.</li>
+      <li>Pequenos arquivos de status em <code>~/.raya</code> (ou <code>%USERPROFILE%\.raya</code>) que dizem se um agente está trabalhando, esperando você ou terminou.</li>
+    </ul>
+    <p>Nada sai da sua máquina. Desinstalar a Raya remove o programa; se quiser, apague essas pastas também.</p>
+
+    <h2>Credenciais</h2>
+    <p>A Raya nunca pede, lê ou guarda senhas, tokens ou chaves de API. Claude Code, Codex, Gemini CLI e OpenCode guardam os próprios logins, do jeito de sempre. Os pull requests são abertos pelo seu próprio <code>gh</code>, só quando você pede.</p>
+
+    <h2>O que passa pela rede</h2>
+    <ul>
+      <li><strong>Procura de atualizações.</strong> Ao abrir e a cada 6 horas a Raya baixa <code>https://useraya.io/updates/latest.json</code>. O pedido não leva nada além do que qualquer download leva: seu IP e a versão do app. Desligue em Configurações › "Procurar atualizações automaticamente"; "Verificar agora" continua funcionando.</li>
+      <li><strong>Seus agentes.</strong> Os agentes que você abre conversam com os próprios serviços, sob as próprias políticas de privacidade. O que aparece no terminal fica no seu computador: a Raya só mostra.</li>
+    </ul>
+    <p>Sem analytics, sem telemetria, sem relatório de erros.</p>
+
+    <h2>Este site</h2>
+    <ul>
+      <li>Sem cookies, sem analytics e nada carregado de outras empresas: fontes e arquivos vêm deste servidor.</li>
+      <li>A escolha de idioma fica guardada no seu navegador (<code>localStorage</code>) e nunca é enviada para nós.</li>
+      <li>O site passa pela Cloudflare, e o servidor guarda registros de acesso comuns (IP, navegador, página e horário) para funcionar e para contar downloads.</li>
+    </ul>
+
+    <h2>Dúvidas</h2>
+    <p>Abra uma issue em <a href="https://github.com/matfigueiredo/raya/issues">github.com/matfigueiredo/raya</a>.</p>
+  </article>
+
+  <footer>Raya · <a href="/">useraya.io</a></footer>
+</main>
+<script>
+  (function () {
+    function sync() {
+      var pt = document.documentElement.lang === 'pt-BR';
+      document.querySelectorAll('.lang button').forEach(function (b) { b.setAttribute('aria-pressed', String((b.dataset.set === 'pt') === pt)); });
+      document.title = pt ? 'Privacidade · Raya' : 'Privacy · Raya';
+    }
+    document.querySelectorAll('.lang button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        document.documentElement.lang = b.dataset.set === 'pt' ? 'pt-BR' : 'en';
+        try { localStorage.setItem('raya-lang', b.dataset.set); } catch (e) {}
+        sync();
+      });
+    });
+    sync();
+  })();
+</script>
+</body>
+</html>

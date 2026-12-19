@@ -145,10 +145,10 @@ async fn save_settings(app: State<'_, App>, settings: Settings) -> CmdResult<()>
 
 #[tauri::command]
 async fn remove_project(app: State<'_, App>, project_id: String) -> CmdResult<()> {
+    // Removes the project and its tasks from Raya's list only. Nothing on disk is touched:
+    // the project folder, the task worktrees and their branches stay where they are.
     let mut st = app.state.lock().unwrap();
-    if st.tasks.iter().any(|t| t.project_id == project_id) {
-        return Err("apague as tarefas do projeto antes de removê-lo".into());
-    }
+    st.tasks.retain(|t| t.project_id != project_id);
     st.projects.retain(|p| p.id != project_id);
     app.save(&st)
 }

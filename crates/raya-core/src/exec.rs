@@ -24,7 +24,24 @@ fn finish(out: Output, what: &str) -> Result<String> {
         if err.is_empty() {
             err = decode_wsl_text(&out.stdout).trim().to_string();
         }
-        Err(anyhow!("{what} failed: {err}"))
+        Err(anyhow!("{what} failed: {}", clip(&err, 600)))
+    }
+}
+
+/// Keeps error text readable: a long tool message (a whole usage page, say) is cut short.
+fn clip(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let cut: String = text.chars().take(max).collect();
+    format!("{}…", cut.trim_end())
+}
+
+/// Whether the folder behind `loc` exists (inside WSL for WSL locations).
+pub fn folder_exists(loc: &Location) -> bool {
+    match loc {
+        Location::Windows { path } => std::path::Path::new(path).is_dir(),
+        Location::Wsl { distro, path } => wsl_sh(distro, r#"test -d "$1""#, &[path]).is_ok(),
     }
 }
 

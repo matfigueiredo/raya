@@ -1,6 +1,6 @@
 //! Git through the user's own `git` (Windows git for Windows projects, Linux git inside WSL).
 
-use crate::exec::run;
+use crate::exec::{folder_exists, run};
 use crate::model::Location;
 use anyhow::{anyhow, Result};
 use serde::Serialize;
@@ -52,12 +52,27 @@ pub struct FileChange {
     pub kind: String,
 }
 
+/// A task's folder must still exist and be a git checkout; otherwise git would run somewhere
+/// else (WSL falls back to the home folder) and answer with something meaningless.
+fn ensure_worktree(wt: &Location) -> Result<()> {
+    let path = match wt {
+        Location::Windows { path } | Location::Wsl { path, .. } => path,
+    };
+    if !folder_exists(wt) {
+        return Err(anyhow!("a pasta desta tarefa não existe mais ({path}). Apague a tarefa para tirá-la da lista"));
+    }
+    run(wt, "git", &["rev-parse", "--is-inside-work-tree"])
+        .map_err(|_| anyhow!("a pasta desta tarefa não é mais um repositório git ({path})"))?;
+    Ok(())
+}
+
 fn merge_base(wt: &Location, base: &str) -> String {
     run(wt, "git", &["merge-base", base, "HEAD"]).unwrap_or_else(|_| base.to_string())
 }
 
 /// Everything the task changed compared with where it started: commits plus uncommitted work.
 pub fn changes(wt: &Location, base: &str) -> Result<Vec<FileChange>> {
+    ensure_worktree(wt)?;
     let mb = merge_base(wt, base);
     let mut files = Vec::new();
     for line in run(wt, "git", &["diff", "--numstat", &mb])?.lines() {
@@ -82,6 +97,7 @@ pub fn changes(wt: &Location, base: &str) -> Result<Vec<FileChange>> {
 }
 
 pub fn diff(wt: &Location, base: &str) -> Result<String> {
+    ensure_worktree(wt)?;
     let mb = merge_base(wt, base);
     let mut text = run(wt, "git", &["diff", "--no-color", &mb])?;
     const LIMIT: usize = 400_000;
@@ -102,6 +118,7 @@ pub fn is_dirty(loc: &Location) -> Result<bool> {
 
 /// Merges the task branch into the base branch in the main checkout.
 pub fn merge_into_base(repo: &Location, wt: &Location, base: &str, branch: &str) -> Result<String> {
+    ensure_worktree(wt)?;
     if is_dirty(wt)? {
         return Err(anyhow!(
             "a tarefa tem mudanças sem commit. Peça ao agente para fazer o commit (ou faça você) e tente de novo"
@@ -119,6 +136,7 @@ pub fn merge_into_base(repo: &Location, wt: &Location, base: &str, branch: &str)
 
 /// Pushes the branch and opens a pull request with the GitHub CLI.
 pub fn open_pr(wt: &Location, branch: &str, base: &str) -> Result<String> {
+    ensure_worktree(wt)?;
     run(wt, "git", &["push", "-u", "origin", branch])?;
     run(wt, "gh", &["pr", "create", "--fill", "--base", base, "--head", branch])
         .map_err(|e| anyhow!("o push foi feito, mas não deu para abrir o PR com o gh: {e}"))
