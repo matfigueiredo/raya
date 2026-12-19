@@ -47,8 +47,7 @@
       ],
       "windows": {
         "installMode": "passive"
-      },
-      "dangerousInsecureTransportProtocol": true
+      }
     }
   }
 }

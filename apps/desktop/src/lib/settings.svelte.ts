@@ -10,7 +10,6 @@ export interface Settings {
   install_deps: boolean;
   notifications: boolean;
   auto_update: boolean;
-  update_url: string;
 }
 
 export const uiFonts = ["Inter", "Segoe UI Variable Text", "system"];
@@ -25,7 +24,6 @@ export const settings = $state<Settings>({
   install_deps: true,
   notifications: true,
   auto_update: true,
-  update_url: "",
 });
 
 export function uiFontStack(name: string): string {

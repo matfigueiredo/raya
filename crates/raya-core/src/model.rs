@@ -107,8 +107,6 @@ pub struct Settings {
     pub notifications: bool,
     /// Look for updates on startup and every few hours.
     pub auto_update: bool,
-    /// Where to look for updates. Empty: the address built into the app.
-    pub update_url: String,
 }
 
 impl Default for Settings {
@@ -122,7 +120,6 @@ impl Default for Settings {
             install_deps: true,
             notifications: true,
             auto_update: true,
-            update_url: String::new(),
         }
     }
 }

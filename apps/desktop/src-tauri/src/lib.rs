@@ -353,18 +353,8 @@ struct UpdateInfo {
 
 #[tauri::command]
 async fn update_check(handle: AppHandle, pending: State<'_, PendingUpdate>) -> CmdResult<Option<UpdateInfo>> {
-    let url = handle.state::<App>().state.lock().unwrap().settings.update_url.trim().to_string();
-    let mut builder = handle.updater_builder();
-    if !url.is_empty() {
-        let parsed: tauri::Url = url.parse().map_err(|_| "endereço de atualização inválido".to_string())?;
-        // Plain http is only accepted for a test server on this machine; updates are signed either way.
-        let local = matches!(parsed.host_str(), Some("localhost") | Some("127.0.0.1"));
-        if parsed.scheme() != "https" && !(parsed.scheme() == "http" && local) {
-            return Err("use um endereço https (http só vale para localhost)".into());
-        }
-        builder = builder.endpoints(vec![parsed]).map_err(err)?;
-    }
-    let update = builder.build().map_err(err)?.check().await.map_err(err)?;
+    // Always the address built into the app (https://useraya.io/updates/latest.json).
+    let update = handle.updater_builder().build().map_err(err)?.check().await.map_err(err)?;
     let info = update.as_ref().map(|u| UpdateInfo { version: u.version.clone(), notes: u.body.clone().unwrap_or_default() });
     *pending.0.lock().unwrap() = update;
     Ok(info)
