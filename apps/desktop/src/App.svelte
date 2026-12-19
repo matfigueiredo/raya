@@ -270,11 +270,10 @@
   <header class="titlebar" data-tauri-drag-region>
     <div class="brand" data-tauri-drag-region>
       <svg width="20" height="20" viewBox="0 0 64 64" aria-hidden="true">
-        <circle cx="32" cy="36" r="17" fill="#7DD3A8" />
-        <rect x="30.5" y="11" width="3" height="9" fill="#7DD3A8" />
-        <circle cx="32" cy="11" r="4.5" fill="#7DD3A8" />
-        <rect x="24.5" y="30" width="5" height="11" rx="2.5" fill="#0E1013" />
-        <rect x="34.5" y="30" width="5" height="11" rx="2.5" fill="#0E1013" />
+        <path d="M32 12C42 17 53 24 59 33C50 35 41 39 32 47C23 39 14 35 5 33C11 24 22 17 32 12Z" fill="#7DD3A8" />
+        <path d="M32 45C33 51 36 55 43 58" fill="none" stroke="#7DD3A8" stroke-width="3.5" stroke-linecap="round" />
+        <rect x="26" y="25" width="4" height="9" rx="2" fill="#121418" />
+        <rect x="34" y="25" width="4" height="9" rx="2" fill="#121418" />
       </svg>
       Raya
     </div>

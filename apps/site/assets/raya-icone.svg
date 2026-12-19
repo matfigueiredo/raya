@@ -2,13 +2,12 @@
   <defs>
     <mask id="raya-olhos" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
       <rect width="64" height="64" fill="#fff"/>
-      <rect x="22" y="29" width="6" height="12" rx="3" fill="#000"/>
-      <rect x="36" y="29" width="6" height="12" rx="3" fill="#000"/>
+      <rect x="26" y="25" width="4" height="9" rx="2" fill="#000"/>
+      <rect x="34" y="25" width="4" height="9" rx="2" fill="#000"/>
     </mask>
   </defs>
-  <g fill="#7DD3A8">
-    <rect x="30" y="6" width="4" height="10" rx="2"/>
-    <circle cx="32" cy="7" r="4"/>
-    <circle cx="32" cy="36" r="22" mask="url(#raya-olhos)"/>
+  <g>
+    <path d="M32 12C42 17 53 24 59 33C50 35 41 39 32 47C23 39 14 35 5 33C11 24 22 17 32 12Z" fill="#7DD3A8" mask="url(#raya-olhos)"/>
+    <path d="M32 45C33 51 36 55 43 58" fill="none" stroke="#7DD3A8" stroke-width="3" stroke-linecap="round"/>
   </g>
 </svg>
