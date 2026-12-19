@@ -4,7 +4,7 @@
     "targets": ["appimage", "deb", "rpm"],
     "category": "DeveloperTool",
     "shortDescription": "Run several coding agents in parallel, each task in its own worktree.",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png"],
+    "icon": ["icons/32x32.png", "icons/64x64.png", "icons/128x128.png", "icons/icon.png"],
     "linux": {
       "deb": { "depends": ["git"] },
       "rpm": { "depends": ["git"] }
