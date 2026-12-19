@@ -575,11 +575,16 @@ mod tests {
     #[test]
     fn the_prompt_never_enters_the_command_text() {
         let nasty = "-don\u{2019}t; say \"hi\" $(reboot) `x` 'y'";
+        // Codex on WSL asks the distro for its home folder; CI machines have no WSL.
+        let has_wsl = crate::exec::wsl_home("Ubuntu").is_ok();
         for location in [
             Location::Wsl { distro: "Ubuntu".into(), path: "/home/dev/shop".into() },
             Location::Windows { path: r"C:\shop".into() },
         ] {
             for agent in [Agent::Codex, Agent::Gemini, Agent::Opencode] {
+                if !has_wsl && matches!(agent, Agent::Codex) && matches!(location, Location::Wsl { .. }) {
+                    continue;
+                }
                 let (project, task) = sample(agent, location.clone(), nasty);
                 let launch = task_launch(&project, &task, false, false).unwrap();
                 assert!(launch.args.iter().all(|a| !a.contains("reboot")), "{:?}", launch.args);
