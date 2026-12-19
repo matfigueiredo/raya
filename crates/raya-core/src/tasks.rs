@@ -118,12 +118,14 @@ pub fn title_from_prompt(prompt: &str) -> String {
 pub fn create_task(state: &AppState, project: &Project, input: &NewTask) -> Result<Task> {
     let title = title_from_prompt(&input.prompt);
     let slug = slugify(&title.replace('…', ""));
-    let branch = input
-        .branch
-        .clone()
-        .filter(|b| !b.trim().is_empty())
-        .unwrap_or_else(|| format!("raya/{slug}"));
-    let project_slug = slugify(&project.name);
+    let custom_branch = input.branch.clone().filter(|b| !b.trim().is_empty());
+    // Two projects whose folders have the same name must not share a folder for their tasks.
+    let same_name = state.projects.iter().any(|p| p.id != project.id && slugify(&p.name) == slugify(&project.name));
+    let project_slug = if same_name {
+        format!("{}-{}", slugify(&project.name), &project.id[..project.id.len().min(6)])
+    } else {
+        slugify(&project.name)
+    };
 
     // A plain folder: the task works in the folder itself.
     if !project.git {
@@ -139,16 +141,30 @@ pub fn create_task(state: &AppState, project: &Project, input: &NewTask) -> Resu
             install_deps: input.install_deps,
             created_at: now(),
             started: false,
+            own_session: true,
         });
     }
 
-    let worktree = match &project.location {
-        Location::Windows { .. } => format!(r"{}\raya\{}\{}", user_home_windows(), project_slug, slug),
-        Location::Wsl { distro, .. } => format!("{}/raya/{}/{}", wsl_home(distro)?, project_slug, slug),
+    let base = match &project.location {
+        Location::Windows { .. } => format!(r"{}\raya\{}", user_home_windows(), project_slug),
+        Location::Wsl { distro, .. } => format!("{}/raya/{}", wsl_home(distro)?, project_slug),
     };
-    if state.tasks.iter().any(|t| t.worktree == worktree) {
-        return Err(anyhow!("já existe uma tarefa com esse nome neste projeto"));
+    // The same title again (or a branch left behind by a deleted task) gets -2, -3...
+    // instead of an error. A branch the user typed is used as it is.
+    let mut found = None;
+    for n in 1..=50 {
+        let name = if n == 1 { slug.clone() } else { format!("{slug}-{n}") };
+        let worktree = join(&project.location, &base, &name);
+        let branch = custom_branch.clone().unwrap_or_else(|| format!("raya/{name}"));
+        let folder_taken = state.tasks.iter().any(|t| t.worktree == worktree)
+            || exec::folder_exists(&project.location.with_path(worktree.clone()));
+        let branch_taken = custom_branch.is_none() && git::branch_exists(&project.location, &branch);
+        if !folder_taken && !branch_taken {
+            found = Some((worktree, branch));
+            break;
+        }
     }
+    let (worktree, branch) = found.ok_or_else(|| anyhow!("já existem tarefas demais com esse nome neste projeto"))?;
 
     // Make sure the parent folder exists, then let git create the worktree.
     let win_view = windows_view(&project.location, &worktree);
@@ -170,6 +186,7 @@ pub fn create_task(state: &AppState, project: &Project, input: &NewTask) -> Resu
         install_deps: input.install_deps,
         created_at: now(),
         started: false,
+        own_session: true,
     })
 }
 
@@ -253,6 +270,18 @@ fn claude_settings(loc: &Location, task_id: &str) -> Result<String> {
     Ok(join(loc, &join(loc, &inside, "settings"), &format!("{task_id}.json")))
 }
 
+/// Whether Claude Code has a saved conversation with this id (`~/.claude/projects/*/<id>.jsonl`).
+fn claude_session_exists(loc: &Location, id: &str) -> bool {
+    match loc {
+        Location::Wsl { distro, .. } => {
+            exec::wsl_sh(distro, r#"ls "$HOME"/.claude/projects/*/"$1".jsonl >/dev/null 2>&1"#, &[id]).is_ok()
+        }
+        Location::Windows { .. } => std::fs::read_dir(format!(r"{}\.claude\projects", user_home_windows()))
+            .map(|dirs| dirs.flatten().any(|d| d.path().join(format!("{id}.jsonl")).is_file()))
+            .unwrap_or(false),
+    }
+}
+
 fn install_command(loc: &Location, worktree: &str) -> Option<&'static str> {
     let has = |f: &str| Path::new(&windows_view(loc, &join(loc, worktree, f))).exists();
     if !has("package.json") {
@@ -282,11 +311,18 @@ fn windows_shell() -> String {
 }
 
 /// How to start a task's terminal: optional install, then the agent, then a normal shell.
-pub fn task_launch(project: &Project, task: &Task, resume: bool) -> Result<Launch> {
+///
+/// `shared_folder`: another task with the same agent works in this same folder (projects
+/// without git), so "the latest conversation here" may belong to that other task.
+pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: bool) -> Result<Launch> {
     let loc = &project.location;
     // The first run gets the task description as its opening message. It travels in an
     // environment variable and is never pasted into the command text, so quotes, `$`,
     // typographic apostrophes or a leading dash in it cannot change the command.
+    // Claude Code: the conversation is stored under the task's id, so "resume" is decided by
+    // whether that conversation exists, not by whether a terminal was ever opened.
+    let own = task.agent == Agent::Claude && task.own_session;
+    let resume = if own { claude_session_exists(loc, &task.id) } else { resume };
     let has_prompt = !resume && !task.prompt.is_empty() && task.agent != Agent::Shell;
     let (grab, as_arg, as_flag): (&str, &str, fn(&str) -> String) = match loc {
         Location::Wsl { .. } => ("p=$RAYA_PROMPT; unset RAYA_PROMPT", "-- \"$p\"", |flag| format!("{flag}=\"$p\"")),
@@ -300,10 +336,20 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool) -> Result<Launc
     let agent_cmd = match task.agent {
         Agent::Claude => {
             let settings = claude_settings(loc, &task.id)?;
-            let cont = if resume { "--continue " } else { "" };
+            let cont = match (own, resume) {
+                (true, true) => format!("--resume {} ", task.id),
+                (true, false) => format!("--session-id {} ", task.id),
+                (false, true) => "--continue ".to_string(),
+                (false, false) => String::new(),
+            };
             let tail = if has_prompt { format!(" {as_arg}") } else { String::new() };
             Some(format!("claude {cont}--settings {}{tail}", quote(loc, &settings)))
         }
+        // "Latest conversation in this folder" is only right when no other task of the same
+        // agent shares the folder; otherwise open the agent and let the user pick.
+        Agent::Codex if resume && shared_folder => Some("codex resume".to_string()),
+        Agent::Gemini if resume && shared_folder => Some("gemini".to_string()),
+        Agent::Opencode if resume && shared_folder => Some("opencode".to_string()),
         Agent::Codex => Some(if resume {
             "codex resume --last".to_string()
         } else if has_prompt {
@@ -466,6 +512,7 @@ mod tests {
             install_deps: false,
             created_at: 0,
             started: false,
+            own_session: true,
         };
         (project, task)
     }
@@ -479,11 +526,11 @@ mod tests {
         ] {
             for agent in [Agent::Codex, Agent::Gemini, Agent::Opencode] {
                 let (project, task) = sample(agent, location.clone(), nasty);
-                let launch = task_launch(&project, &task, false).unwrap();
+                let launch = task_launch(&project, &task, false, false).unwrap();
                 assert!(launch.args.iter().all(|a| !a.contains("reboot")), "{:?}", launch.args);
                 assert!(launch.env.iter().any(|(k, v)| k == "RAYA_PROMPT" && v == nasty));
                 // Reopening never sends the prompt again.
-                let again = task_launch(&project, &task, true).unwrap();
+                let again = task_launch(&project, &task, true, false).unwrap();
                 assert!(again.env.iter().all(|(k, _)| k != "RAYA_PROMPT"));
                 if std::env::var("RAYA_PRINT").is_ok() {
                     println!("{}", launch.args.last().unwrap());

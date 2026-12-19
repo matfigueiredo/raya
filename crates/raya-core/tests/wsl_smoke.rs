@@ -48,13 +48,26 @@ fn wsl_task_roundtrip() {
     println!("installed agents: {agents:?}");
     assert!(agents.contains(&Agent::Claude));
 
-    let launch = tasks::task_launch(&project, &task, false).unwrap();
+    let launch = tasks::task_launch(&project, &task, false, false).unwrap();
     println!("launch: {} {:?}", launch.program, launch.args);
     let status = tasks::status_file(&loc, &task.id).unwrap();
     println!("status file: {status}");
 
+    // A new Claude Code task keeps its conversation under its own id.
+    assert!(launch.args.last().unwrap().contains(&format!("--session-id {}", task.id)));
+    assert!(launch.env.iter().any(|(k, _)| k == "RAYA_PROMPT"));
+
     tasks::remove_task(&project, &task).unwrap();
     assert!(exec::run(&loc, "test", &["-d", &task.worktree]).is_err());
+
+    // The same title again: the old branch is still there, so the new task gets "-2".
+    let again = tasks::create_task(&AppState::default(), &project, &input).unwrap();
+    println!("again: {} branch: {}", again.worktree, again.branch);
+    assert_eq!(again.branch, format!("{}-2", task.branch));
+    assert_eq!(again.worktree, format!("{}-2", task.worktree));
+    // Removing a task whose folder was already deleted by hand must not dead-end.
+    wsl_sh(&distro, r#"rm -rf "$1""#, &[&again.worktree]).unwrap();
+    tasks::remove_task(&project, &again).unwrap();
     wsl_sh(&distro, r#"rm -rf "$1""#, &[&repo]).unwrap();
 }
 

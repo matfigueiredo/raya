@@ -43,6 +43,10 @@ pub fn worktree_remove(repo: &Location, worktree: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn branch_exists(repo: &Location, branch: &str) -> bool {
+    run(repo, "git", &["rev-parse", "--verify", "-q", &format!("refs/heads/{branch}")]).is_ok()
+}
+
 pub fn worktree_prune(repo: &Location) {
     let _ = run(repo, "git", &["worktree", "prune"]);
 }

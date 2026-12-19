@@ -36,6 +36,9 @@ struct App {
 struct Activity {
     last_output: Instant,
     bell: bool,
+    /// Set when a bell was reported as "waiting": output that is part of the same screen
+    /// update must not flip the task back to "working" (and notify twice).
+    held: Option<Instant>,
 }
 
 /// After this long with no output, an agent without hooks is taken to be waiting for you.
@@ -195,6 +198,10 @@ fn spawn_terminal(
     let hd = handle.clone();
     let id = term_id.to_string();
     let activity_id = if track_activity { task_id.clone() } else { None };
+    if let Some(tid) = &activity_id {
+        app.activity.lock().unwrap().insert(tid.clone(), Activity { last_output: Instant::now(), bell: false, held: None });
+    }
+    let spawned_for = activity_id.clone();
     app.pty
         .spawn(
             term_id,
@@ -202,12 +209,16 @@ fn spawn_terminal(
             move |bytes| {
                 if let Some(tid) = &activity_id {
                     let app = hd.state::<App>();
+                    // Only while the terminal is alive: output flushed after the exit must not
+                    // bring the entry back (the task would show "waiting" forever).
                     let mut map = app.activity.lock().unwrap();
-                    let a = map.entry(tid.clone()).or_insert(Activity { last_output: Instant::now(), bell: false });
-                    a.last_output = Instant::now();
-                    if bytes.contains(&0x07) {
-                        a.bell = true;
+                    if let Some(a) = map.get_mut(tid) {
+                        a.last_output = Instant::now();
+                        if bytes.contains(&0x07) {
+                            a.bell = true;
+                        }
                     }
+                    drop(map);
                 }
                 let _ = on_data.send(InvokeResponseBody::Raw(bytes));
             },
@@ -222,7 +233,12 @@ fn spawn_terminal(
                 }
             },
         )
-        .map_err(err)
+        .map_err(|e| {
+            if let Some(tid) = &spawned_for {
+                app.activity.lock().unwrap().remove(tid);
+            }
+            err(e)
+        })
 }
 
 #[tauri::command]
@@ -236,7 +252,10 @@ async fn open_task_terminal(
     on_data: Channel<InvokeResponseBody>,
 ) -> CmdResult<()> {
     let (project, task) = app.project_and_task(&task_id)?;
-    let launch = tasks::task_launch(&project, &task, task.started).map_err(err)?;
+    // In a project without git every task works in the same folder.
+    let shared_folder = !project.git
+        && app.state.lock().unwrap().tasks.iter().any(|t| t.id != task.id && t.project_id == task.project_id && t.agent == task.agent);
+    let launch = tasks::task_launch(&project, &task, task.started, shared_folder).map_err(err)?;
     let by_activity = task.agent != Agent::Shell && !task.agent.has_hooks();
     spawn_terminal(&handle, &app, &term_id, launch, cols, rows, on_data, Some(task_id.clone()), by_activity)?;
     if task.agent.has_hooks() {
@@ -244,11 +263,24 @@ async fn open_task_terminal(
             app.watched.lock().unwrap().insert(task_id.clone(), file);
         }
     }
-    let mut st = app.state.lock().unwrap();
-    if let Some(t) = st.tasks.iter_mut().find(|t| t.id == task_id) {
-        t.started = true;
+    // "Started" (reopen resumes instead of sending the first message again) only once the
+    // agent has stayed up for a while: a failed login or a tab closed at once does not count.
+    if !task.started {
+        let h = handle.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(30));
+            let app = h.state::<App>();
+            if !app.pty.is_open(&term_id) {
+                return;
+            }
+            let mut st = app.state.lock().unwrap();
+            if let Some(t) = st.tasks.iter_mut().find(|t| t.id == task_id) {
+                t.started = true;
+            }
+            let _ = app.save(&st);
+        });
     }
-    app.save(&st)
+    Ok(())
 }
 
 #[tauri::command]
@@ -440,7 +472,16 @@ fn start_status_watcher(handle: AppHandle) {
             for (task_id, a) in activity.iter_mut() {
                 let status = if a.bell {
                     a.bell = false;
+                    a.held = Some(Instant::now());
                     "waiting"
+                } else if let Some(since) = a.held {
+                    // Stay "waiting" until output arrives well after the bell.
+                    if a.last_output > since + Duration::from_millis(1500) {
+                        a.held = None;
+                        "working"
+                    } else {
+                        continue;
+                    }
                 } else if a.last_output.elapsed() < QUIET_AFTER {
                     "working"
                 } else if statuses.get(task_id).map(String::as_str) == Some("working") {
@@ -489,6 +530,15 @@ fn start_status_watcher(handle: AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // One Raya at a time: two would overwrite each other's task list and hand out the
+        // same ports. Opening it again brings the running window to the front.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())

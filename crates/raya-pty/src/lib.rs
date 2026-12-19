@@ -29,6 +29,8 @@ struct Session {
 #[derive(Default, Clone)]
 pub struct PtyManager {
     sessions: Arc<Mutex<HashMap<String, Session>>>,
+    /// Ids closed before their terminal existed (the tab was closed while it was still starting).
+    cancelled: Arc<Mutex<std::collections::HashSet<String>>>,
 }
 
 impl PtyManager {
@@ -45,6 +47,9 @@ impl PtyManager {
     {
         if self.sessions.lock().unwrap().contains_key(id) {
             return Err(anyhow!("terminal {id} is already open"));
+        }
+        if self.cancelled.lock().unwrap().remove(id) {
+            return Err(anyhow!("terminal {id} was closed before it started"));
         }
         let pair = native_pty_system()
             .openpty(PtySize { rows: spec.rows.max(2), cols: spec.cols.max(2), pixel_width: 0, pixel_height: 0 })
@@ -116,6 +121,13 @@ impl PtyManager {
         let mut map = self.sessions.lock().unwrap();
         if let Some(s) = map.get_mut(id) {
             let _ = s.killer.kill();
+        } else {
+            // Not started yet (or already gone): remember it, so a spawn still on its way is refused.
+            let mut cancelled = self.cancelled.lock().unwrap();
+            if cancelled.len() > 512 {
+                cancelled.clear();
+            }
+            cancelled.insert(id.to_string());
         }
         Ok(())
     }

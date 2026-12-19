@@ -92,6 +92,10 @@ pub struct Task {
     /// Set once the agent has been started at least once, so reopening resumes it.
     #[serde(default)]
     pub started: bool,
+    /// Claude Code keeps this task's conversation under the task's own id, so reopening
+    /// resumes exactly this conversation. False for tasks made by older versions.
+    #[serde(default)]
+    pub own_session: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
