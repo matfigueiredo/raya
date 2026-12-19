@@ -148,7 +148,7 @@ const pt = {
   "upd.failed": "A atualização falhou",
   "set.advanced": "Avançado",
   "set.updateUrl": "Endereço de atualização",
-  "set.updateUrlPh": "Vazio: endereço padrão da Raya",
+  "set.updateUrlPh": "Vazio: https://useraya.io/updates/latest.json",
   "set.updateUrlHint": "O arquivo latest.json que diz qual é a versão nova. Use https; http só para um servidor de teste em localhost.",
 };
 
@@ -301,7 +301,7 @@ const en: Record<Key, string> = {
   "upd.failed": "The update failed",
   "set.advanced": "Advanced",
   "set.updateUrl": "Update address",
-  "set.updateUrlPh": "Empty: Raya's default address",
+  "set.updateUrlPh": "Empty: https://useraya.io/updates/latest.json",
   "set.updateUrlHint": "The latest.json file that says which version is new. Use https; http only for a test server on localhost.",
 };
 

@@ -492,3 +492,8 @@ p code, li code, dd code, .prose code {
   .tb--x, .cvs-minimap { display: none; }
   .cvs-toolbar { bottom: 10px; }
 }
+
+/* Download */
+.btn--dl { display: inline-flex; align-items: center; gap: 10px; }
+.dl-meta { margin-top: 14px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.dl-note { font-size: 12.5px; opacity: .85; }

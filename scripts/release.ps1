@@ -1,9 +1,11 @@
 # Builds a signed Windows release and writes the update feed (latest.json).
+# Upload the files it prints to <site>/updates/ on the server.
 # Usage:  ./scripts/release.ps1 -Notes "What changed"
 # Needs the signing key at %USERPROFILE%\.tauri\raya-updater.key (never commit it).
 param(
   [string]$Notes = "",
-  [string]$Repo = "matfigueiredo/raya-site"
+  # Where the installers and latest.json are served from (the site on the VPS).
+  [string]$BaseUrl = "https://useraya.io/updates"
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
@@ -35,7 +37,7 @@ $latest = [ordered]@{
   platforms = [ordered]@{
     "windows-x86_64" = [ordered]@{
       signature = $sig.Trim()
-      url       = "https://github.com/$Repo/releases/download/v$version/$exe"
+      url       = "$BaseUrl/$exe"
     }
   }
 }

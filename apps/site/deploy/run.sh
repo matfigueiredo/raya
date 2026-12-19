@@ -2,7 +2,7 @@
 # Serves the landing page from /srv/raya-site on the VPS, behind the Traefik that Dokploy runs.
 # Usage on the VPS: sh run.sh <host> [<host> ...]
 #   e.g. sh run.sh raya.<SERVER-IP>.traefik.me       (temporary, HTTP)
-#        sh run.sh getraya.io www.getraya.io            (real domain, HTTPS via Let's Encrypt)
+#        sh run.sh useraya.io www.useraya.io            (real domain, HTTPS via Let's Encrypt)
 set -eu
 [ $# -ge 1 ] || { echo "usage: $0 <host> [<host> ...]"; exit 1; }
 
@@ -33,8 +33,12 @@ if [ "$https" = true ]; then
     -l traefik.http.routers.raya-site.tls.certresolver=letsencrypt
 fi
 
+conf=""
+[ -f /srv/raya-site.conf ] && conf="-v /srv/raya-site.conf:/etc/nginx/conf.d/default.conf:ro"
+
+# shellcheck disable=SC2086
 docker run -d --name raya-site --restart unless-stopped \
   --network dokploy-network \
-  -v /srv/raya-site:/usr/share/nginx/html:ro \
+  -v /srv/raya-site:/usr/share/nginx/html:ro $conf \
   "$@" \
   nginx:1.27-alpine
