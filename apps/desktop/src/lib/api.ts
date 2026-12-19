@@ -29,12 +29,37 @@ export interface Task {
   started: boolean;
 }
 
+export interface LinkView {
+  id: string;
+  /** The lead: it can message `to`. */
+  from: string;
+  to: string;
+  msgs: number;
+  tokens: number;
+}
+
+export interface LinksPayload {
+  links: LinkView[];
+  /** Task id -> the short name agents use for it (@name). */
+  handles: Record<string, string>;
+}
+
+export interface LinkLogEntry {
+  dir: "to" | "from";
+  text: string;
+  tokens: number;
+  at: number;
+}
+
 export interface StateView {
   projects: Project[];
   tasks: Task[];
   statuses: Record<string, Status>;
   distros: string[];
   settings: import("./settings.svelte").Settings;
+  links: LinkView[];
+  handles: Record<string, string>;
+  links_paused: boolean;
 }
 
 export interface FileChange {
@@ -79,6 +104,10 @@ export const api = {
   taskPr: (taskId: string) => invoke<string>("task_pr", { taskId }),
   openVscode: (taskId: string) => invoke<void>("open_vscode", { taskId }),
   memoryMb: () => invoke<number>("memory_mb"),
+  linkCreate: (from: string, to: string) => invoke<LinksPayload>("link_create", { from, to }),
+  linkRemove: (id: string) => invoke<void>("link_remove", { id }),
+  linksPause: (paused: boolean) => invoke<void>("links_pause", { paused }),
+  linkLog: (id: string) => invoke<LinkLogEntry[]>("link_log", { id }),
   portOpen: (port: number) => invoke<boolean>("port_open", { port }),
   listeningPorts: () => invoke<number[]>("listening_ports"),
   availableAgents: (projectId: string) => invoke<Agent[]>("available_agents", { projectId }),

@@ -1,10 +1,11 @@
+mod bus;
 mod memory;
 
 use raya_core::exec;
 use raya_core::git::{self, FileChange};
 use raya_core::store::Store;
 use raya_core::tasks::{self, Launch, NewTask};
-use raya_core::{Agent, AppState, Location, Project, Settings, Task};
+use raya_core::{Agent, AppState, Link, Location, Project, Settings, Task};
 use raya_pty::{PtyManager, SpawnSpec};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -31,6 +32,13 @@ struct App {
     statuses: Mutex<HashMap<String, String>>,
     /// Agents without hooks: task id -> terminal activity, read to guess working / waiting.
     activity: Mutex<HashMap<String, Activity>>,
+    /// Task id -> its open agent terminal (the one links type into).
+    agent_terms: Mutex<HashMap<String, String>>,
+    /// Task id -> what its agent terminal shows, kept up to date (links read answers from it
+    /// for agents that do not report them, and check it before typing into a terminal).
+    screens: Mutex<HashMap<String, vt100::Parser>>,
+    bus: Mutex<bus::Bus>,
+    handle: Mutex<Option<AppHandle>>,
 }
 
 struct Activity {
@@ -64,6 +72,10 @@ struct StateView {
     statuses: HashMap<String, String>,
     distros: Vec<String>,
     settings: Settings,
+    links: Vec<bus::LinkView>,
+    /// Task id -> short name agents use for it (@name).
+    handles: HashMap<String, String>,
+    links_paused: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -86,6 +98,9 @@ async fn get_state(app: State<'_, App>) -> CmdResult<StateView> {
         tasks: st.tasks.clone(),
         statuses: app.statuses.lock().unwrap().clone(),
         distros: exec::wsl_distros(),
+        links: bus::views(&app, &st.links),
+        handles: raya_core::links::handles(&st.tasks),
+        links_paused: st.links_paused,
         settings: st.settings,
     })
 }
@@ -155,6 +170,8 @@ async fn remove_project(app: State<'_, App>, project_id: String) -> CmdResult<()
     let mut st = app.state.lock().unwrap();
     st.tasks.retain(|t| t.project_id != project_id);
     st.projects.retain(|p| p.id != project_id);
+    let tasks: Vec<String> = st.tasks.iter().map(|t| t.id.clone()).collect();
+    st.links.retain(|l| tasks.contains(&l.from) && tasks.contains(&l.to));
     app.save(&st)
 }
 
@@ -177,9 +194,72 @@ async fn delete_task(app: State<'_, App>, task_id: String) -> CmdResult<()> {
     let (project, task) = app.project_and_task(&task_id)?;
     app.watched.lock().unwrap().remove(&task_id);
     tasks::remove_task(&project, &task).map_err(err)?;
+    let leads: Vec<String> = {
+        let mut st = app.state.lock().unwrap();
+        st.tasks.retain(|t| t.id != task_id);
+        let leads = st.links.iter().filter(|l| l.to == task_id).map(|l| l.from.clone()).collect();
+        st.links.retain(|l| l.from != task_id && l.to != task_id);
+        app.save(&st)?;
+        leads
+    };
+    for lead in leads {
+        bus::notify_lead(&app, &lead);
+    }
+    Ok(())
+}
+
+// ---------- Agent links ----------
+
+#[tauri::command]
+async fn link_create(handle: AppHandle, app: State<'_, App>, from: String, to: String) -> CmdResult<bus::LinksPayload> {
+    {
+        let mut st = app.state.lock().unwrap();
+        let agent = |id: &str| st.tasks.iter().find(|t| t.id == id).map(|t| t.agent);
+        let (Some(a), Some(b)) = (agent(&from), agent(&to)) else { return Err("tarefa não encontrada".into()) };
+        if from == to {
+            return Err("um agente não pode se ligar a ele mesmo".into());
+        }
+        if b == Agent::Shell {
+            return Err("um terminal sem agente não responde mensagens; ligue a um agente".into());
+        }
+        let _ = a;
+        if st.links.iter().any(|l| l.from == from && l.to == to) {
+            return Err("esses dois já estão ligados".into());
+        }
+        st.links.push(Link { id: uuid::Uuid::new_v4().to_string(), from: from.clone(), to });
+        app.save(&st)?;
+    }
+    bus::notify_lead(&app, &from);
+    bus::emit_links(&handle);
+    Ok(bus::payload(&app))
+}
+
+#[tauri::command]
+async fn link_remove(handle: AppHandle, app: State<'_, App>, id: String) -> CmdResult<()> {
+    let lead = {
+        let mut st = app.state.lock().unwrap();
+        let lead = st.links.iter().find(|l| l.id == id).map(|l| l.from.clone());
+        st.links.retain(|l| l.id != id);
+        app.save(&st)?;
+        lead
+    };
+    if let Some(lead) = lead {
+        bus::notify_lead(&app, &lead);
+    }
+    bus::emit_links(&handle);
+    Ok(())
+}
+
+#[tauri::command]
+async fn links_pause(app: State<'_, App>, paused: bool) -> CmdResult<()> {
     let mut st = app.state.lock().unwrap();
-    st.tasks.retain(|t| t.id != task_id);
+    st.links_paused = paused;
     app.save(&st)
+}
+
+#[tauri::command]
+async fn link_log(app: State<'_, App>, id: String) -> CmdResult<Vec<bus::LogEntry>> {
+    Ok(bus::log(&app, &id))
 }
 
 fn spawn_terminal(
@@ -202,6 +282,13 @@ fn spawn_terminal(
         app.activity.lock().unwrap().insert(tid.clone(), Activity { last_output: Instant::now(), bell: false, held: None });
     }
     let spawned_for = activity_id.clone();
+    if let Some(tid) = &task_id {
+        app.agent_terms.lock().unwrap().insert(tid.clone(), term_id.to_string());
+        app.screens.lock().unwrap().insert(tid.clone(), vt100::Parser::new(rows.max(2), cols.max(2), 0));
+    }
+    let screen_id = task_id.clone();
+    let registered = task_id.clone();
+    let exit_term = term_id.to_string();
     app.pty
         .spawn(
             term_id,
@@ -220,12 +307,24 @@ fn spawn_terminal(
                     }
                     drop(map);
                 }
+                if let Some(tid) = &screen_id {
+                    if let Some(p) = hd.state::<App>().screens.lock().unwrap().get_mut(tid) {
+                        p.process(&bytes);
+                    }
+                }
                 let _ = on_data.send(InvokeResponseBody::Raw(bytes));
             },
             move |code| {
                 let _ = h.emit("pty-exit", ExitEvent { id, code });
                 if let Some(task_id) = task_id {
                     let state = h.state::<App>();
+                    {
+                        let mut terms = state.agent_terms.lock().unwrap();
+                        if terms.get(&task_id) == Some(&exit_term) {
+                            terms.remove(&task_id);
+                            state.screens.lock().unwrap().remove(&task_id);
+                        }
+                    }
                     state.watched.lock().unwrap().remove(&task_id);
                     state.activity.lock().unwrap().remove(&task_id);
                     state.statuses.lock().unwrap().insert(task_id.clone(), "idle".into());
@@ -236,6 +335,10 @@ fn spawn_terminal(
         .map_err(|e| {
             if let Some(tid) = &spawned_for {
                 app.activity.lock().unwrap().remove(tid);
+            }
+            if let Some(tid) = &registered {
+                app.agent_terms.lock().unwrap().remove(tid);
+                app.screens.lock().unwrap().remove(tid);
             }
             err(e)
         })
@@ -255,6 +358,7 @@ async fn open_task_terminal(
     // In a project without git every task works in the same folder.
     let shared_folder = !project.git
         && app.state.lock().unwrap().tasks.iter().any(|t| t.id != task.id && t.project_id == task.project_id && t.agent == task.agent);
+    bus::prepare(&app, &task, &project.location);
     let launch = tasks::task_launch(&project, &task, task.started, shared_folder).map_err(err)?;
     let by_activity = task.agent != Agent::Shell && !task.agent.has_hooks();
     spawn_terminal(&handle, &app, &term_id, launch, cols, rows, on_data, Some(task_id.clone()), by_activity)?;
@@ -316,11 +420,21 @@ async fn available_agents(app: State<'_, App>, project_id: String) -> CmdResult<
 
 #[tauri::command]
 fn pty_write(app: State<'_, App>, id: String, data: String) -> CmdResult<()> {
+    let task = app.agent_terms.lock().unwrap().iter().find(|(_, t)| **t == id).map(|(k, _)| k.clone());
+    if let Some(task) = task {
+        bus::user_typed(&app, &task);
+    }
     app.pty.write(&id, data.as_bytes()).map_err(err)
 }
 
 #[tauri::command]
 fn pty_resize(app: State<'_, App>, id: String, cols: u16, rows: u16) -> CmdResult<()> {
+    let task = app.agent_terms.lock().unwrap().iter().find(|(_, t)| **t == id).map(|(k, _)| k.clone());
+    if let Some(task) = task {
+        if let Some(p) = app.screens.lock().unwrap().get_mut(&task) {
+            p.set_size(rows.max(2), cols.max(2));
+        }
+    }
     app.pty.resize(&id, cols, rows).map_err(err)
 }
 
@@ -450,6 +564,7 @@ async fn memory_mb() -> CmdResult<u64> {
 fn start_status_watcher(handle: AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(700));
+        bus::tick(&handle);
         let app = handle.state::<App>();
         let mut updates: Vec<(String, String)> = Vec::new();
 
@@ -529,21 +644,30 @@ fn start_status_watcher(handle: AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    // RAYA_DATA_DIR: a separate data folder (tests and development), which also allows a
+    // second copy next to the installed Raya.
+    let data_dir = std::env::var("RAYA_DATA_DIR").ok().filter(|d| !d.is_empty());
+    let mut builder = tauri::Builder::default();
+    if data_dir.is_none() {
         // One Raya at a time: two would overwrite each other's task list and hand out the
         // same ports. Opening it again brings the running window to the front.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.show();
                 let _ = w.set_focus();
             }
-        }))
+        }));
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .setup(|app| {
-            let dir = app.path().app_data_dir()?;
+        .setup(move |app| {
+            let dir = match &data_dir {
+                Some(d) => std::path::PathBuf::from(d),
+                None => app.path().app_data_dir()?,
+            };
             let store = Store::new(&dir);
             let state = store.load();
             app.manage(App {
@@ -553,6 +677,10 @@ pub fn run() {
                 watched: Mutex::new(HashMap::new()),
                 statuses: Mutex::new(HashMap::new()),
                 activity: Mutex::new(HashMap::new()),
+                agent_terms: Mutex::new(HashMap::new()),
+                screens: Mutex::new(HashMap::new()),
+                bus: Mutex::new(bus::Bus::default()),
+                handle: Mutex::new(Some(app.handle().clone())),
             });
             app.manage(PendingUpdate::default());
             start_status_watcher(app.handle().clone());
@@ -579,6 +707,10 @@ pub fn run() {
             update_check,
             update_install,
             memory_mb,
+            link_create,
+            link_remove,
+            links_pause,
+            link_log,
             port_open,
             listening_ports
         ])

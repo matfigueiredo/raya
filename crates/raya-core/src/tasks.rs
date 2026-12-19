@@ -71,7 +71,7 @@ pub fn allocate_port(state: &AppState) -> u16 {
 
 /// Raya's own folder on the project's side: `~/.raya` in WSL, `%USERPROFILE%\.raya` on Windows.
 /// Returns (path as seen inside that world, same path as Windows can open it).
-fn raya_dir(loc: &Location) -> Result<(String, String)> {
+pub(crate) fn raya_dir(loc: &Location) -> Result<(String, String)> {
     match loc {
         Location::Windows { .. } => {
             let p = format!(r"{}\.raya", user_home_windows());
@@ -85,7 +85,7 @@ fn raya_dir(loc: &Location) -> Result<(String, String)> {
     }
 }
 
-fn join(loc: &Location, a: &str, b: &str) -> String {
+pub(crate) fn join(loc: &Location, a: &str, b: &str) -> String {
     match loc {
         Location::Windows { .. } => format!(r"{a}\{b}"),
         Location::Wsl { .. } => format!("{a}/{b}"),
@@ -255,13 +255,33 @@ fn claude_settings(loc: &Location, task_id: &str) -> Result<String> {
             ),
         }
     };
-    let entry = |state: &str| serde_json::json!([{ "hooks": [{ "type": "command", "command": hook(state) }] }]);
+    // Links: the end-of-turn report (with the final answer) for a lead waiting on this agent,
+    // and the one-time note a lead picks up with its next prompt.
+    let (turns, _) = crate::links::turns_file(loc, task_id)?;
+    let (bus, _) = crate::links::bus_dir(loc, task_id)?;
+    let notice = join(loc, &bus, "notice");
+    let (save_turn, show_notice) = match loc {
+        Location::Wsl { .. } => (
+            format!("cat > '{turns}.tmp' && mv '{turns}.tmp' '{turns}'"),
+            format!("f='{notice}'; if [ -f \"$f\" ]; then cat \"$f\"; rm -f \"$f\"; fi"),
+        ),
+        Location::Windows { .. } => (
+            format!("powershell -NoProfile -Command \"[Console]::In.ReadToEnd() | Set-Content -NoNewline -Encoding utf8 -Path '{turns}'\""),
+            format!("powershell -NoProfile -Command \"if (Test-Path '{notice}') {{ Get-Content -Raw '{notice}'; Remove-Item '{notice}' }}\""),
+        ),
+    };
+    let cmd = |c: String| serde_json::json!({ "type": "command", "command": c });
+    let entry = |state: &str| serde_json::json!([{ "hooks": [cmd(hook(state))] }]);
     let settings = serde_json::json!({
+        // Links: the lead runs `raya` without a prompt for each message. Only this command;
+        // everything else keeps asking as usual.
+        "permissions": { "allow": ["Bash(raya:*)", "Bash(raya *)"] },
         "hooks": {
-            "UserPromptSubmit": entry("working"),
+            "UserPromptSubmit": [{ "hooks": [cmd(hook("working")), cmd(show_notice)] }],
             "PostToolUse": entry("working"),
-            "Notification": entry("waiting"),
-            "Stop": entry("done"),
+            // Only a question to the user counts as waiting (not the reminder after a minute idle).
+            "Notification": [{ "matcher": "permission_prompt|elicitation_dialog", "hooks": [cmd(hook("waiting"))] }],
+            "Stop": [{ "hooks": [cmd(hook("done")), cmd(save_turn)] }],
         }
     });
     std::fs::write(format!(r"{win}\settings\{task_id}.json"), serde_json::to_vec_pretty(&settings)?)?;
@@ -347,16 +367,28 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
         }
         // "Latest conversation in this folder" is only right when no other task of the same
         // agent shares the folder; otherwise open the agent and let the user pick.
-        Agent::Codex if resume && shared_folder => Some("codex resume".to_string()),
+        Agent::Codex if resume && shared_folder => Some("codex resume".to_string()), // no --last: let the user pick
         Agent::Gemini if resume && shared_folder => Some("gemini".to_string()),
         Agent::Opencode if resume && shared_folder => Some("opencode".to_string()),
-        Agent::Codex => Some(if resume {
-            "codex resume --last".to_string()
-        } else if has_prompt {
-            format!("codex {as_arg}")
-        } else {
-            "codex".to_string()
-        }),
+        Agent::Codex => {
+            // Codex calls `notify` at the end of each turn with a JSON report (final answer
+            // included): links read it from the turns file. WSL only for now.
+            let notify = match loc {
+                Location::Wsl { .. } => {
+                    let (turns, _) = crate::links::turns_file(loc, &task.id)?;
+                    let value = format!(r#"notify=['sh','-c','printf "%s" "$1" > "$0.tmp" && mv "$0.tmp" "$0"','{turns}']"#);
+                    format!(" -c {}", quote(loc, &value))
+                }
+                Location::Windows { .. } => String::new(),
+            };
+            Some(if resume {
+                format!("codex{notify} resume --last")
+            } else if has_prompt {
+                format!("codex{notify} {as_arg}")
+            } else {
+                format!("codex{notify}")
+            })
+        }
         Agent::Gemini => Some(if resume {
             "gemini --resume latest".to_string()
         } else if has_prompt {
@@ -378,17 +410,22 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
     let steps: Vec<String> = grab.into_iter().chain(install.map(String::from)).chain(agent_cmd).collect();
 
     let mut env = task_env(task);
+    if let Location::Windows { .. } = loc {
+        // The `raya` command for links (Git Bash runs it; it is a sh script).
+        let (_, win) = raya_dir(loc)?;
+        env.push(("PATH".into(), format!(r"{win}\bin;{}", std::env::var("PATH").unwrap_or_default())));
+    }
     if has_prompt {
         env.push(("RAYA_PROMPT".to_string(), task.prompt.clone()));
     }
 
     Ok(match loc {
         Location::Wsl { distro, .. } => {
-            let mut script = steps.join("; ");
-            if !script.is_empty() {
-                script.push_str("; ");
-            }
-            script.push_str(r#"exec "${SHELL:-bash}" -l"#);
+            // The `raya` command for links.
+            let mut parts = vec![r#"export PATH="$HOME/.raya/bin:$PATH""#.to_string()];
+            parts.extend(steps);
+            parts.push(r#"exec "${SHELL:-bash}" -l"#.to_string());
+            let script = parts.join("; ");
             env.push(wslenv());
             Launch {
                 program: "wsl.exe".into(),

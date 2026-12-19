@@ -2,6 +2,7 @@
 
 pub mod exec;
 pub mod git;
+pub mod links;
 pub mod model;
 pub mod ports;
 pub mod store;

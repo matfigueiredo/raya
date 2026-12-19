@@ -12,7 +12,7 @@
   import DiffModal from "./lib/DiffModal.svelte";
   import SettingsDialog from "./lib/SettingsDialog.svelte";
   import CommandPalette, { type PaletteItem } from "./lib/CommandPalette.svelte";
-  import { api, agentLabel, errorText, locationLabel, type FileChange, type Project, type Status, type Task } from "./lib/api";
+  import { api, agentLabel, errorText, locationLabel, type FileChange, type LinkLogEntry, type LinkView, type Project, type Status, type Task } from "./lib/api";
   import { isPreview } from "./lib/preview";
   import { i18n, t } from "./lib/i18n.svelte";
   import { loadSettings } from "./lib/settings.svelte";
@@ -57,6 +57,18 @@
   let tasks = $state<Task[]>([]);
   let statuses = $state<Record<string, Status>>({});
   let distros = $state<string[]>([]);
+
+  // ---------- Agent links ----------
+  let links = $state<LinkView[]>([]);
+  let handles = $state<Record<string, string>>({});
+  let linksPaused = $state(false);
+  /** A link being pulled from a pane's dot, in layer pixels. */
+  let linkDrag = $state<{ from: string; sx: number; sy: number; x: number; y: number } | null>(null);
+  /** The link whose log is open. */
+  let linkOpen = $state<{ id: string; log: LinkLogEntry[] | null } | null>(null);
+  /** Messages travelling along a link (animation only). */
+  let flights = $state<{ key: number; d: string; dir: "to" | "from" }[]>([]);
+  let flightKey = 0;
   let collapsed = $state<Record<string, boolean>>({});
 
   let tabs = $state<Tab[]>([]);
@@ -142,6 +154,9 @@
     tasks = s.tasks;
     statuses = s.statuses;
     distros = s.distros;
+    links = s.links ?? [];
+    handles = s.handles ?? {};
+    linksPaused = !!s.links_paused;
     loadSettings(s.settings);
   }
 
@@ -376,6 +391,7 @@
 
   function startPan(e: PointerEvent) {
     if (mode !== "canvas" || e.button !== 0) return;
+    linkOpen = null;
     const el = e.target as HTMLElement;
     if (!el.classList.contains("stage") && !el.classList.contains("layer")) return;
     const s = { ...pan };
@@ -660,6 +676,99 @@
     }
   }
 
+  const isLead = (taskId: string | null) => !!taskId && links.some((l) => l.from === taskId);
+  const isLinked = (taskId: string | null) => !!taskId && links.some((l) => l.from === taskId || l.to === taskId);
+  const at = (taskId: string) => `@${handles[taskId] ?? "?"}`;
+
+  /** The open agent pane of a task on the canvas. */
+  function agentTab(taskId: string) {
+    return tabs.find((tb) => tb.kind === "agent" && tb.taskId === taskId && tb.alive && boxes[tb.id]);
+  }
+
+  /** A curve from the lead's side to the other agent's side, in layer pixels (zoom applied). */
+  function linkGeom(l: LinkView) {
+    const a = agentTab(l.from);
+    const b = agentTab(l.to);
+    if (!a || !b) return null;
+    const A = boxes[a.id];
+    const B = boxes[b.id];
+    const right = A.x + A.w / 2 <= B.x + B.w / 2;
+    const sx = (right ? A.x + A.w : A.x) * zoom;
+    const sy = (A.y + A.h / 2) * zoom;
+    const ex = (right ? B.x : B.x + B.w) * zoom;
+    const ey = (B.y + B.h / 2) * zoom;
+    const c = Math.max(40, Math.abs(ex - sx) / 2) * (right ? 1 : -1);
+    return { d: `M ${sx} ${sy} C ${sx + c} ${sy}, ${ex - c} ${ey}, ${ex} ${ey}`, mx: (sx + ex) / 2, my: (sy + ey) / 2 };
+  }
+
+  /** Pull a link out of a pane's dot and drop it on another agent. */
+  function startLink(e: PointerEvent, taskId: string, tabId: string) {
+    if (e.button !== 0 || mode !== "canvas") return;
+    e.preventDefault();
+    e.stopPropagation();
+    const stage = (e.currentTarget as HTMLElement).closest(".stage") as HTMLElement;
+    const r = stage.getBoundingClientRect();
+    const b = boxes[tabId];
+    const toLayer = (ev: PointerEvent) => ({ x: ev.clientX - r.left - pan.x, y: ev.clientY - r.top - pan.y });
+    linkDrag = { from: taskId, sx: (b.x + b.w) * zoom, sy: (b.y + b.h / 2) * zoom, ...toLayer(e) };
+    const move = (ev: PointerEvent) => linkDrag && Object.assign(linkDrag, toLayer(ev));
+    const up = async (ev: PointerEvent) => {
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+      linkDrag = null;
+      const hit = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>("[data-task]");
+      const to = hit?.dataset.task;
+      if (!to || to === taskId) {
+        if (to !== taskId) say(t("link.dropOnAgent"), true);
+        return;
+      }
+      try {
+        const p = await api.linkCreate(taskId, to);
+        links = p.links;
+        handles = p.handles;
+        say(t("link.created", { a: at(taskId), b: at(to) }));
+      } catch (err) {
+        say(errorText(err), true);
+      }
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+  }
+
+  async function refreshLinkLog(id: string) {
+    const log = await api.linkLog(id).catch(() => []);
+    if (linkOpen?.id === id) linkOpen.log = log;
+  }
+
+  function openLinkLog(id: string) {
+    if (linkOpen?.id === id) return (linkOpen = null);
+    linkOpen = { id, log: null };
+    refreshLinkLog(id);
+  }
+
+  async function removeLink(id: string) {
+    linkOpen = null;
+    try {
+      await api.linkRemove(id);
+      links = links.filter((l) => l.id !== id);
+    } catch (err) {
+      say(errorText(err), true);
+    }
+  }
+
+  async function togglePauseLinks() {
+    const next = !linksPaused;
+    try {
+      await api.linksPause(next);
+      linksPaused = next;
+      say(next ? t("link.paused") : t("link.resumed"));
+    } catch (err) {
+      say(errorText(err), true);
+    }
+  }
+
+  const linkLabel = (l: LinkView) => (l.msgs ? t("link.count", { n: l.msgs, tokens: l.tokens }) : t("link.idle"));
+
   let paletteItems = $derived.by<PaletteItem[]>(() => {
     const items: PaletteItem[] = [];
     for (const task of tasks) {
@@ -757,6 +866,19 @@
     listen<{ task_id: string; status: Status }>("task-status", (ev) => {
       statuses[ev.payload.task_id] = ev.payload.status;
       if (ev.payload.task_id === selectedTaskId) refreshChanges();
+    }).then((u) => un.push(u));
+    listen<{ links: LinkView[]; handles: Record<string, string> }>("links-changed", (ev) => {
+      links = ev.payload.links;
+      handles = ev.payload.handles;
+      if (linkOpen) refreshLinkLog(linkOpen.id);
+    }).then((u) => un.push(u));
+    listen<{ link_id: string; dir: "to" | "from" }>("link-flow", (ev) => {
+      const l = links.find((x) => x.id === ev.payload.link_id);
+      const g = l && linkGeom(l);
+      if (!g || reduce || mode !== "canvas") return;
+      const key = ++flightKey;
+      flights = [...flights, { key, d: g.d, dir: ev.payload.dir }];
+      setTimeout(() => (flights = flights.filter((f) => f.key !== key)), 1200);
     }).then((u) => un.push(u));
     listen<{ id: string; code: number | null }>("pty-exit", (ev) => {
       const tab = tabs.find((tb) => tb.id === ev.payload.id);
@@ -975,11 +1097,14 @@
               class:on-top={mode === "canvas" && order[order.length - 1] === tab.id}
               style={boxStyle(tab.id)}
               role="presentation"
+              data-task={tab.kind === "agent" && tab.taskId ? tab.taskId : undefined}
               onpointerdown={() => mode === "canvas" && selectTab(tab)}
             >
               <div class="card-head" role="presentation" onpointerdown={(e) => startDrag(e, tab.id, () => boxes[tab.id], (b) => (boxes[tab.id] = b))} ondblclick={() => toggleMax(tab.id, () => boxes[tab.id], (b) => (boxes[tab.id] = b))}>
                 {#if tab.kind === "agent"}<span class="dot {st}"></span>{:else}<span class="mono prompt-ico">&gt;_</span>{/if}
                 <span class="card-title">{tab.title}</span>
+                {#if tab.kind === "agent" && isLinked(tab.taskId)}<span class="who mono">{at(tab.taskId ?? "")}</span>{/if}
+                {#if tab.kind === "agent" && isLead(tab.taskId)}<span class="lead-badge">{t("link.lead")}</span>{/if}
                 {#if st && tab.kind === "agent"}<span class="card-sub">{t(`status.${st}`)}</span>{/if}
                 <button class="tab-x" aria-label={t("tabs.close")} onpointerdown={(e) => e.stopPropagation()} onclick={() => closeTab(tab.id)}>{@render xIcon()}</button>
               </div>
@@ -1067,6 +1192,64 @@
               </div>
             {/each}
 
+            <svg class="links" aria-hidden="true">
+              {#each links as l (l.id)}
+                {@const g = linkGeom(l)}
+                {#if g}<path d={g.d} class:paused={linksPaused} class:on={linkOpen?.id === l.id} />{/if}
+              {/each}
+              {#if linkDrag}<path class="pulling" d="M {linkDrag.sx} {linkDrag.sy} L {linkDrag.x} {linkDrag.y}" />{/if}
+            </svg>
+            {#each flights as f (f.key)}
+              <div class="flight" class:back={f.dir === "from"} style="offset-path: path('{f.d}')"></div>
+            {/each}
+            {#each tabs as tab (tab.id)}
+              {#if tab.kind === "agent" && tab.taskId && tab.alive && boxes[tab.id]}
+                {@const b = boxes[tab.id]}
+                <button
+                  class="port"
+                  class:on={isLinked(tab.taskId)}
+                  style="left:{(b.x + b.w) * zoom - 7}px;top:{(b.y + b.h / 2) * zoom - 7}px;z-index:{z(tab.id) + 1}"
+                  aria-label={t("link.port")}
+                  use:tip={t("link.port")}
+                  onpointerdown={(e) => startLink(e, tab.taskId ?? "", tab.id)}
+                ></button>
+              {/if}
+            {/each}
+            {#each links as l (l.id)}
+              {@const g = linkGeom(l)}
+              {#if g}
+                <button class="link-chip mono" class:on={linkOpen?.id === l.id} style="left:{g.mx}px;top:{g.my - 26}px" onpointerdown={(e) => e.stopPropagation()} onclick={() => openLinkLog(l.id)}>
+                  {at(l.to)} · {linkLabel(l)}
+                </button>
+                {#if linkOpen?.id === l.id}
+                  <div class="link-pop" style="left:{g.mx}px;top:{g.my + 22}px" role="dialog" aria-label={t("link.title")} onpointerdown={(e) => e.stopPropagation()}>
+                    <div class="lp-head">
+                      <strong>{at(l.from)} → {at(l.to)}</strong>
+                      <span>{linkLabel(l)}</span>
+                    </div>
+                    <div class="lp-list">
+                      {#if linkOpen.log === null}
+                        <span class="lp-empty"><span class="spin" aria-hidden="true"></span></span>
+                      {:else if linkOpen.log.length === 0}
+                        <p class="lp-empty">{t("link.empty", { lead: at(l.from) })}</p>
+                      {:else}
+                        {#each linkOpen.log as m, i (i)}
+                          <div class="lp-msg">
+                            <i>{m.dir === "to" ? `${at(l.from)} → ${at(l.to)}` : `${at(l.to)} → ${at(l.from)}`} · ~{m.tokens} tokens</i>
+                            <p class="mono">{m.text}</p>
+                          </div>
+                        {/each}
+                      {/if}
+                    </div>
+                    <div class="lp-actions">
+                      <button class="btn ghost" onclick={() => (linkOpen = null)}>{t("common.close")}</button>
+                      <button class="btn" onclick={() => removeLink(l.id)}>{t("link.remove")}</button>
+                    </div>
+                  </div>
+                {/if}
+              {/if}
+            {/each}
+
             {#if guides.x !== null}<div class="guide gx" style="left:{guides.x * zoom}px;top:{-pan.y}px"></div>{/if}
             {#if guides.y !== null}<div class="guide gy" style="top:{guides.y * zoom}px;left:{-pan.x}px"></div>{/if}
           {/if}
@@ -1122,6 +1305,10 @@
             <button onclick={addNote}>{@render plus(13)} {en ? "Note" : "Nota"}</button>
             <button onclick={addPreview} disabled={!tasks.length}>{@render plus(13)} {en ? "Preview" : "Prévia"}</button>
             <span class="sep"></span>
+            {#if links.length}
+              <button class="pause-links" class:on={linksPaused} onclick={togglePauseLinks} use:tip={t("link.pauseHint")}>{linksPaused ? `▶ ${t("link.resume")}` : `⏸ ${t("link.pause")}`}</button>
+              <span class="sep"></span>
+            {/if}
             <button class="zoom-btn" aria-label={t("cv.zoomOut")} use:tip={`${t("cv.zoomOut")} · Ctrl+${t("cv.wheel")}`} onclick={() => zoomTo(zoom / 1.2)} disabled={zoom <= ZOOM_MIN}>−</button>
             <button class="zoom-val mono" use:tip={`${t("cv.showAll")} · Ctrl+0`} onclick={showAll}>{Math.round(zoom * 100)}%</button>
             <button class="zoom-btn" aria-label={t("cv.zoomIn")} use:tip={`${t("cv.zoomIn")} · Ctrl+${t("cv.wheel")}`} onclick={() => zoomTo(zoom * 1.2)} disabled={zoom >= ZOOM_MAX}>+</button>
@@ -2066,6 +2253,196 @@
     width: 10px;
     height: 10px;
     color: var(--muted);
+  }
+  svg.links {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 1px;
+    height: 1px;
+    overflow: visible;
+    pointer-events: none;
+    z-index: 990;
+  }
+  svg.links path {
+    fill: none;
+    stroke: var(--mint);
+    stroke-width: 1.6;
+    opacity: 0.7;
+    transition: opacity 160ms var(--ease);
+  }
+  svg.links path.on {
+    opacity: 1;
+    stroke-width: 2.2;
+  }
+  svg.links path.paused {
+    stroke: #5b6472;
+    stroke-dasharray: 5 5;
+  }
+  svg.links path.pulling {
+    stroke-dasharray: 4 4;
+    opacity: 0.9;
+  }
+  .port {
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    padding: 0;
+    border: 2px solid var(--line-2);
+    border-radius: 50%;
+    background: var(--panel-2);
+    cursor: crosshair;
+    opacity: 0.55;
+    transition:
+      opacity 140ms var(--ease),
+      border-color 140ms var(--ease),
+      transform 140ms var(--ease);
+  }
+  .port:hover,
+  .port.on {
+    opacity: 1;
+    border-color: var(--mint);
+  }
+  .port:hover {
+    transform: scale(1.25);
+    background: var(--mint-bg);
+  }
+  .link-chip {
+    position: absolute;
+    z-index: 995;
+    transform: translate(-50%, -50%);
+    padding: 3px 10px;
+    border: 1px solid var(--line-2);
+    border-radius: 999px;
+    background: var(--panel-2);
+    color: var(--text-2);
+    font-size: 11px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      border-color 120ms var(--ease),
+      color 120ms var(--ease);
+  }
+  .link-chip:hover,
+  .link-chip.on {
+    border-color: var(--mint);
+    color: var(--text);
+  }
+  .link-pop {
+    position: absolute;
+    z-index: 996;
+    transform: translateX(-50%);
+    width: 400px;
+    max-width: 80vw;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    border: 1px solid var(--line-2);
+    border-radius: 12px;
+    background: var(--panel-2);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+    cursor: default;
+  }
+  .lp-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 12.5px;
+  }
+  .lp-head span {
+    color: var(--muted);
+  }
+  .lp-list {
+    max-height: 260px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .lp-msg {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--term);
+  }
+  .lp-msg i {
+    display: block;
+    margin-bottom: 3px;
+    font-style: normal;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .lp-msg p {
+    margin: 0;
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--text-2);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .lp-empty {
+    margin: 0;
+    padding: 8px 2px;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .lp-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .flight {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: 997;
+    width: 10px;
+    height: 10px;
+    margin: -5px 0 0 -5px;
+    border-radius: 50%;
+    background: var(--mint);
+    box-shadow: 0 0 12px 3px rgba(125, 211, 168, 0.6);
+    pointer-events: none;
+    offset-rotate: 0deg;
+    animation: flight 1.1s ease-in-out both;
+  }
+  .flight.back {
+    animation-direction: reverse;
+  }
+  @keyframes flight {
+    from {
+      offset-distance: 0%;
+      opacity: 0;
+    }
+    15%,
+    85% {
+      opacity: 1;
+    }
+    to {
+      offset-distance: 100%;
+      opacity: 0;
+    }
+  }
+  .who {
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: var(--mint-bg);
+    color: var(--mint);
+    font-size: 10.5px;
+    white-space: nowrap;
+  }
+  .lead-badge {
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--mint);
+    color: var(--mint-ink);
+    font-size: 10px;
+    font-weight: 650;
+    white-space: nowrap;
+  }
+  .toolbar .pause-links.on {
+    color: var(--amber);
   }
   .guide {
     position: absolute;

@@ -136,4 +136,17 @@ pub struct AppState {
     pub tasks: Vec<Task>,
     #[serde(default)]
     pub settings: Settings,
+    /// Agent links on the canvas: the `from` task (the lead) can message the `to` task.
+    #[serde(default)]
+    pub links: Vec<Link>,
+    /// The user's brake: while true, no message goes through any link.
+    #[serde(default)]
+    pub links_paused: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Link {
+    pub id: String,
+    pub from: String,
+    pub to: String,
 }

@@ -1,0 +1,597 @@
+//! Agent links, app side: reads the requests a lead's `raya` command leaves in its bus folder,
+//! types messages into the linked agents' terminals, notices when they finish, and hands the
+//! final answers back. No model is involved here: it is plumbing, it costs no tokens.
+
+use crate::{App, QUIET_AFTER};
+use raya_core::links::{self, Request};
+use raya_core::{Agent, Link, Location, Task};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, Manager};
+
+/// After this many messages without the user typing in the lead's terminal, sending stops.
+const MAX_SENDS_WITHOUT_USER: u32 = 15;
+/// Longest reply text the lead gets inline; the rest is saved to a file it can open.
+const MAX_REPLY_CHARS: usize = 1500;
+
+#[derive(Default)]
+pub struct Bus {
+    /// Task id -> where its bus folder is.
+    paths: HashMap<String, Paths>,
+    /// Target task -> the request it is working on for a lead.
+    owed: HashMap<String, Owed>,
+    /// Lead task -> things that happened to its requests, not yet handed over.
+    inbox: HashMap<String, Vec<Inbound>>,
+    waits: Vec<Wait>,
+    sends_since_user: HashMap<String, u32>,
+    /// Leads without a prompt hook (not Claude Code): the note to type into them once they are idle.
+    notices: HashMap<String, String>,
+    /// Link id -> messages and approximate tokens that went through it.
+    counts: HashMap<String, (u32, u64)>,
+    logs: HashMap<String, Vec<LogEntry>>,
+}
+
+#[derive(Clone)]
+struct Paths {
+    loc: Location,
+    /// Bus folder of this task, inside its world and as Windows sees it.
+    inside: String,
+    win: String,
+    turns_win: String,
+}
+
+struct Owed {
+    lead: String,
+    since: Instant,
+    told_needs_user: bool,
+}
+
+enum Inbound {
+    Answer { from: String, text: String, exact: bool, took: Duration },
+    NeedsUser { from: String },
+    Closed { from: String },
+}
+
+impl Inbound {
+    fn from(&self) -> &str {
+        match self {
+            Inbound::Answer { from, .. } | Inbound::NeedsUser { from } | Inbound::Closed { from } => from,
+        }
+    }
+}
+
+struct Wait {
+    lead: String,
+    req_id: String,
+    /// Targets this wait is about (empty: any linked agent).
+    names: Vec<String>,
+    deadline: Instant,
+}
+
+#[derive(Serialize, Clone)]
+pub struct LogEntry {
+    /// "to": lead → target. "from": target → lead.
+    pub dir: &'static str,
+    pub text: String,
+    pub tokens: u64,
+    pub at: u64,
+}
+
+#[derive(Serialize, Clone)]
+pub struct LinkView {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    pub msgs: u32,
+    pub tokens: u64,
+}
+
+#[derive(Serialize, Clone)]
+struct FlowEvent {
+    link_id: String,
+    dir: &'static str,
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn human(d: Duration) -> String {
+    let s = d.as_secs();
+    if s < 60 { format!("{s}s") } else { format!("{}m {:02}s", s / 60, s % 60) }
+}
+
+/// Called when a task's terminal starts: folders, the `raya` command, and where to look.
+pub fn prepare(app: &App, task: &Task, loc: &Location) {
+    let _ = links::prepare(loc, &task.id);
+    if let (Ok((inside, win)), Ok((_, turns_win))) = (links::bus_dir(loc, &task.id), links::turns_file(loc, &task.id)) {
+        let _ = std::fs::remove_file(&turns_win);
+        app.bus.lock().unwrap().paths.insert(task.id.clone(), Paths { loc: loc.clone(), inside, win, turns_win });
+    }
+}
+
+/// The user typed in this task's terminal: the lead's message budget starts over.
+pub fn user_typed(app: &App, task_id: &str) {
+    app.bus.lock().unwrap().sends_since_user.remove(task_id);
+}
+
+pub fn views(app: &App, links: &[Link]) -> Vec<LinkView> {
+    let bus = app.bus.lock().unwrap();
+    links
+        .iter()
+        .map(|l| {
+            let (msgs, tokens) = bus.counts.get(&l.id).copied().unwrap_or((0, 0));
+            LinkView { id: l.id.clone(), from: l.from.clone(), to: l.to.clone(), msgs, tokens }
+        })
+        .collect()
+}
+
+pub fn log(app: &App, link_id: &str) -> Vec<LogEntry> {
+    app.bus.lock().unwrap().logs.get(link_id).cloned().unwrap_or_default()
+}
+
+#[derive(Serialize, Clone)]
+pub struct LinksPayload {
+    pub links: Vec<LinkView>,
+    pub handles: HashMap<String, String>,
+}
+
+pub fn payload(app: &App) -> LinksPayload {
+    let (links, tasks) = {
+        let st = app.state.lock().unwrap();
+        (st.links.clone(), st.tasks.clone())
+    };
+    LinksPayload { links: views(app, &links), handles: links::handles(&tasks) }
+}
+
+pub fn emit_links(handle: &AppHandle) {
+    let app = handle.state::<App>();
+    let _ = handle.emit("links-changed", payload(&app));
+}
+
+/// Leaves the lead a one-line note about who it can reach; its next prompt picks it up.
+pub fn notify_lead(app: &App, lead: &str) {
+    let (targets, loc) = {
+        let st = app.state.lock().unwrap();
+        let handles = links::handles(&st.tasks);
+        let targets: Vec<(String, String)> = st
+            .links
+            .iter()
+            .filter(|l| l.from == lead)
+            .filter_map(|l| st.tasks.iter().find(|t| t.id == l.to))
+            .map(|t| (handles.get(&t.id).cloned().unwrap_or_default(), agent_name(t.agent).to_string()))
+            .collect();
+        let loc = st
+            .tasks
+            .iter()
+            .find(|t| t.id == lead)
+            .and_then(|t| st.projects.iter().find(|p| p.id == t.project_id))
+            .map(|p| p.location.clone());
+        (targets, loc)
+    };
+    let Some(loc) = loc else { return };
+    let agent = app.state.lock().unwrap().tasks.iter().find(|t| t.id == lead).map(|t| t.agent);
+    let text = links::lead_notice(&targets);
+    match agent {
+        // Claude Code: a hook adds the note to the user's next prompt, at no extra turn.
+        Some(Agent::Claude) => {
+            if let Ok((_, win)) = links::bus_dir(&loc, lead) {
+                let _ = std::fs::create_dir_all(&win);
+                let _ = std::fs::write(format!(r"{win}\notice"), text);
+            }
+        }
+        // The others have no such hook: the note is typed in once, when the agent is idle.
+        Some(Agent::Codex | Agent::Gemini | Agent::Opencode) => {
+            app.bus.lock().unwrap().notices.insert(lead.to_string(), format!("{text} (Just reply \"ok\"; no action needed now.)"));
+        }
+        _ => {}
+    }
+}
+
+/// Types one pending note into an idle lead (agents without a prompt hook).
+fn deliver_notices(app: &App) {
+    let pending: Vec<(String, String)> = app.bus.lock().unwrap().notices.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    for (lead, text) in pending {
+        let Some(term) = app.agent_terms.lock().unwrap().get(&lead).cloned() else { continue };
+        let quiet = app.activity.lock().unwrap().get(&lead).map(|a| a.last_output.elapsed() >= QUIET_AFTER * 2).unwrap_or(true);
+        if !quiet || links::screen_asks_user(&screen_text(app, &lead)) {
+            continue;
+        }
+        app.bus.lock().unwrap().notices.remove(&lead);
+        type_message(app, &term, &text);
+    }
+}
+
+/// One paste (several lines stay one message), then Enter.
+fn type_message(app: &App, term: &str, text: &str) -> bool {
+    let paste = format!("\x1b[200~{}\x1b[201~", text.replace("\r\n", "\n"));
+    if app.pty.write(term, paste.as_bytes()).is_err() {
+        return false;
+    }
+    let pty = app.pty.clone();
+    let term = term.to_string();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(350));
+        let _ = pty.write(&term, b"\r");
+    });
+    true
+}
+
+fn agent_name(a: Agent) -> &'static str {
+    match a {
+        Agent::Claude => "Claude Code",
+        Agent::Codex => "Codex",
+        Agent::Gemini => "Gemini CLI",
+        Agent::Opencode => "OpenCode",
+        Agent::Shell => "terminal",
+    }
+}
+
+fn write_reply(win: &str, id: &str, ok: bool, text: &str) {
+    let dir = format!(r"{win}\in");
+    let _ = std::fs::create_dir_all(&dir);
+    let tmp = format!(r"{dir}\{id}.tmp");
+    let body = format!("{}\n{}\n", if ok { "ok" } else { "error" }, text.trim_end());
+    if std::fs::write(&tmp, body).is_ok() {
+        let _ = std::fs::rename(&tmp, format!(r"{dir}\{id}.txt"));
+    }
+}
+
+/// One pass: new requests, finished targets, waits that can be answered. Runs every 700 ms.
+pub fn tick(handle: &AppHandle) {
+    let app = handle.state::<App>();
+    let (tasks, links_all, paused) = {
+        let st = app.state.lock().unwrap();
+        (st.tasks.clone(), st.links.clone(), st.links_paused)
+    };
+    let handles = links::handles(&tasks);
+    let task = |id: &str| tasks.iter().find(|t| t.id == id);
+    let mut changed = false;
+    deliver_notices(&app);
+
+    // 1. New requests from leads.
+    let leads: Vec<(String, Paths)> = app.bus.lock().unwrap().paths.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    for (lead, paths) in &leads {
+        let Ok(entries) = std::fs::read_dir(format!(r"{}\out", paths.win)) else { continue };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let Some(id) = name.strip_suffix(".req") else { continue };
+            let raw = std::fs::read_to_string(e.path()).unwrap_or_default();
+            let _ = std::fs::remove_file(e.path());
+            let req = links::parse_request(id, &raw);
+            changed |= handle_request(handle, &app, lead, paths, &req, &tasks, &links_all, &handles, paused);
+        }
+    }
+
+    // 2. Targets working on a request: finished? asking the user? closed?
+    let owed: Vec<(String, String, Instant)> =
+        app.bus.lock().unwrap().owed.iter().map(|(t, o)| (t.clone(), o.lead.clone(), o.since)).collect();
+    for (target, lead, since) in owed {
+        let Some(t) = task(&target) else {
+            app.bus.lock().unwrap().owed.remove(&target);
+            continue;
+        };
+        let paths = app.bus.lock().unwrap().paths.get(&target).cloned();
+        let open = app.agent_terms.lock().unwrap().contains_key(&target);
+        if !open {
+            let mut bus = app.bus.lock().unwrap();
+            bus.owed.remove(&target);
+            bus.inbox.entry(lead).or_default().push(Inbound::Closed { from: target.clone() });
+            continue;
+        }
+        let exact = paths.as_ref().map(|p| links::exact_answers(t.agent, &p.loc)).unwrap_or(false);
+        let mut finished: Option<(String, bool)> = None;
+        if exact {
+            if let Some(p) = &paths {
+                if let Ok(raw) = std::fs::read_to_string(&p.turns_win) {
+                    let _ = std::fs::remove_file(&p.turns_win);
+                    finished = Some((links::answer_from_turn(t.agent, &raw).unwrap_or_default(), true));
+                }
+            }
+        } else {
+            // Read from the screen: it reacted to the message and has been quiet since.
+            let quiet = app
+                .activity
+                .lock()
+                .unwrap()
+                .get(&target)
+                .map(|a| a.last_output > since + Duration::from_millis(800) && a.last_output.elapsed() >= QUIET_AFTER * 2)
+                .unwrap_or(false);
+            if quiet {
+                let screen = screen_text(&app, &target);
+                if !links::screen_asks_user(&screen) {
+                    finished = Some((screen_tail(&screen), false));
+                }
+            }
+        }
+        if let Some((text, exact)) = finished {
+            let mut bus = app.bus.lock().unwrap();
+            bus.owed.remove(&target);
+            bus.inbox.entry(lead).or_default().push(Inbound::Answer { from: target.clone(), text, exact, took: since.elapsed() });
+            continue;
+        }
+        // Waiting on the user (a permission or a question)? Tell the lead once.
+        let status = app.statuses.lock().unwrap().get(&target).cloned().unwrap_or_default();
+        let asks = status == "waiting" || links::screen_asks_user(&screen_text(&app, &target));
+        let mut bus = app.bus.lock().unwrap();
+        if let Some(o) = bus.owed.get_mut(&target) {
+            if asks && !o.told_needs_user {
+                o.told_needs_user = true;
+                bus.inbox.entry(lead).or_default().push(Inbound::NeedsUser { from: target.clone() });
+            } else if !asks {
+                o.told_needs_user = false;
+            }
+        }
+    }
+
+    // 3. Waits that can be answered now.
+    let waits: Vec<Wait> = std::mem::take(&mut app.bus.lock().unwrap().waits);
+    let mut keep = Vec::new();
+    for w in waits {
+        let Some(paths) = app.bus.lock().unwrap().paths.get(&w.lead).cloned() else { continue };
+        let mut bus = app.bus.lock().unwrap();
+        let wanted = |from: &str| w.names.is_empty() || w.names.iter().any(|n| n == from);
+        let inbox = bus.inbox.entry(w.lead.clone()).or_default();
+        let (ready, rest): (Vec<Inbound>, Vec<Inbound>) = std::mem::take(inbox).into_iter().partition(|i| wanted(i.from()));
+        *inbox = rest;
+        if !ready.is_empty() {
+            drop(bus);
+            let text = ready.iter().map(|i| describe(&app, &paths, &w.lead, i, &handles, &links_all)).collect::<Vec<_>>().join("\n\n");
+            write_reply(&paths.win, &w.req_id, true, &text);
+            changed = true;
+            continue;
+        }
+        let pending: Vec<(String, Instant)> = bus
+            .owed
+            .iter()
+            .filter(|(t, o)| o.lead == w.lead && wanted(t))
+            .map(|(t, o)| (t.clone(), o.since))
+            .collect();
+        drop(bus);
+        if pending.is_empty() {
+            let text = if w.names.is_empty() {
+                "Nothing pending: no linked agent is working on a request from you.".to_string()
+            } else {
+                format!("Nothing pending: {} is not working on a request from you.", at_names(&w.names, &handles))
+            };
+            write_reply(&paths.win, &w.req_id, true, &text);
+        } else if Instant::now() >= w.deadline {
+            let list = pending
+                .iter()
+                .map(|(t, s)| format!("@{} ({})", handles.get(t).cloned().unwrap_or_default(), human(s.elapsed())))
+                .collect::<Vec<_>>()
+                .join(", ");
+            write_reply(&paths.win, &w.req_id, true, &format!("Still working: {list}. Run `raya wait` again to keep waiting."));
+        } else {
+            keep.push(w);
+        }
+    }
+    app.bus.lock().unwrap().waits.extend(keep);
+
+    // Reports nobody is waiting for (a turn the user drove directly) are dropped.
+    let paths: Vec<(String, String)> = app.bus.lock().unwrap().paths.iter().map(|(k, p)| (k.clone(), p.turns_win.clone())).collect();
+    let owed: Vec<String> = app.bus.lock().unwrap().owed.keys().cloned().collect();
+    for (task_id, turns) in paths {
+        if !owed.contains(&task_id) {
+            let _ = std::fs::remove_file(turns);
+        }
+    }
+
+    if changed {
+        emit_links(handle);
+    }
+}
+
+fn at_names(ids: &[String], handles: &HashMap<String, String>) -> String {
+    ids.iter().map(|i| format!("@{}", handles.get(i).cloned().unwrap_or_default())).collect::<Vec<_>>().join(", ")
+}
+
+fn link_between<'a>(links: &'a [Link], from: &str, to: &str) -> Option<&'a Link> {
+    links.iter().find(|l| l.from == from && l.to == to)
+}
+
+fn count(app: &App, link_id: &str, dir: &'static str, text: &str) -> u64 {
+    let tokens = links::approx_tokens(text);
+    let mut bus = app.bus.lock().unwrap();
+    let c = bus.counts.entry(link_id.to_string()).or_insert((0, 0));
+    c.0 += 1;
+    c.1 += tokens;
+    let log = bus.logs.entry(link_id.to_string()).or_default();
+    let (shown, _) = links::clip(text, 600);
+    log.push(LogEntry { dir, text: shown, tokens, at: now_secs() });
+    if log.len() > 60 {
+        log.remove(0);
+    }
+    tokens
+}
+
+/// Turns an event into the text the lead reads (and counts it on the link).
+fn describe(app: &App, paths: &Paths, lead: &str, i: &Inbound, handles: &HashMap<String, String>, all: &[Link]) -> String {
+    let h = |id: &str| handles.get(id).cloned().unwrap_or_default();
+    let text = match i {
+        Inbound::Answer { from, text, exact, took } => {
+            let (short, cut) = links::clip(text, MAX_REPLY_CHARS);
+            let mut out = if *exact {
+                format!("@{} finished ({}):\n{}", h(from), human(*took), if short.is_empty() { "(no text)" } else { &short })
+            } else {
+                format!("@{} stopped ({}); approximate, read from its screen:\n{}", h(from), human(*took), short)
+            };
+            if cut {
+                let file = format!("answer-{}-{}.md", h(from), now_secs());
+                if std::fs::write(format!(r"{}\{}", paths.win, file), text).is_ok() {
+                    let sep = if matches!(paths.loc, Location::Wsl { .. }) { "/" } else { "\\" };
+                    out.push_str(&format!("\n[cut here; full answer in {}{sep}{file}]", paths.inside));
+                }
+            }
+            out
+        }
+        Inbound::NeedsUser { from } => {
+            format!("@{} is waiting for the user (a question or a permission in its terminal); it goes on once the user answers.", h(from))
+        }
+        Inbound::Closed { from } => format!("@{}'s terminal was closed before it answered.", h(from)),
+    };
+    if let Some(l) = link_between(all, lead, i.from()) {
+        count(app, &l.id, "from", &text);
+        flow(app, &l.id, "from");
+    }
+    text
+}
+
+fn flow(app: &App, link_id: &str, dir: &'static str) {
+    if let Some(h) = app.handle.lock().unwrap().as_ref() {
+        let _ = h.emit("link-flow", FlowEvent { link_id: link_id.to_string(), dir });
+    }
+}
+
+fn screen_text(app: &App, task_id: &str) -> String {
+    app.screens.lock().unwrap().get(task_id).map(|p| p.screen().contents()).unwrap_or_default()
+}
+
+/// The useful end of a screen: trailing blank lines dropped, at most 40 lines.
+fn screen_tail(screen: &str) -> String {
+    let lines: Vec<&str> = screen.lines().map(str::trim_end).collect();
+    let end = lines.iter().rposition(|l| !l.is_empty()).map(|i| i + 1).unwrap_or(0);
+    let start = end.saturating_sub(40);
+    lines[start..end].join("\n")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_request(
+    handle: &AppHandle,
+    app: &App,
+    lead: &str,
+    paths: &Paths,
+    req: &Request,
+    tasks: &[Task],
+    all: &[Link],
+    handles: &HashMap<String, String>,
+    paused: bool,
+) -> bool {
+    let reply = |ok: bool, text: &str| write_reply(&paths.win, &req.id, ok, text);
+    let targets: Vec<&Task> = all.iter().filter(|l| l.from == lead).filter_map(|l| tasks.iter().find(|t| t.id == l.to)).collect();
+    let h = |id: &str| handles.get(id).cloned().unwrap_or_default();
+    let linked_list = || {
+        if targets.is_empty() {
+            "none (the user links agents on the Raya canvas)".to_string()
+        } else {
+            targets.iter().map(|t| format!("@{}", h(&t.id))).collect::<Vec<_>>().join(", ")
+        }
+    };
+    let find = |name: &str| targets.iter().find(|t| h(&t.id) == name).copied();
+
+    match req.op.as_str() {
+        "list" => {
+            if targets.is_empty() {
+                reply(true, &format!("Linked agents: {}.", linked_list()));
+                return false;
+            }
+            let statuses = app.statuses.lock().unwrap().clone();
+            let owed = app.bus.lock().unwrap().owed.iter().map(|(k, v)| (k.clone(), v.lead.clone())).collect::<HashMap<_, _>>();
+            let open = app.agent_terms.lock().unwrap().clone();
+            let lines = targets
+                .iter()
+                .map(|t| {
+                    let state = if !open.contains_key(&t.id) {
+                        "not open".to_string()
+                    } else if owed.get(&t.id).map(String::as_str) == Some(lead) {
+                        "working on your request".to_string()
+                    } else {
+                        statuses.get(&t.id).cloned().unwrap_or_else(|| "idle".into())
+                    };
+                    format!("@{} ({}): {}", h(&t.id), agent_name(t.agent), state)
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            reply(true, &lines);
+            false
+        }
+        "wait" => {
+            let mut names = Vec::new();
+            for n in &req.to {
+                match find(n) {
+                    Some(t) => names.push(t.id.clone()),
+                    None => {
+                        reply(false, &format!("No linked agent named @{n}. Linked: {}.", linked_list()));
+                        return false;
+                    }
+                }
+            }
+            app.bus.lock().unwrap().waits.push(Wait {
+                lead: lead.to_string(),
+                req_id: req.id.clone(),
+                names,
+                deadline: Instant::now() + Duration::from_secs(req.max_secs.saturating_sub(3).max(2)),
+            });
+            false
+        }
+        "send" | "ask" => {
+            let name = req.to.first().cloned().unwrap_or_default();
+            let Some(target) = find(&name) else {
+                reply(false, &format!("No linked agent named @{name}. Linked: {}.", linked_list()));
+                return false;
+            };
+            if paused {
+                reply(false, "The user paused agent links in Raya. Nothing was sent.");
+                return false;
+            }
+            if req.text.trim().is_empty() {
+                reply(false, "Empty message: nothing was sent.");
+                return false;
+            }
+            let sent = app.bus.lock().unwrap().sends_since_user.get(lead).copied().unwrap_or(0);
+            if sent >= MAX_SENDS_WITHOUT_USER {
+                reply(false, &format!("Limit reached: {MAX_SENDS_WITHOUT_USER} messages without the user. Check with the user before sending more."));
+                return false;
+            }
+            let Some(term) = app.agent_terms.lock().unwrap().get(&target.id).cloned() else {
+                reply(false, &format!("@{name} is not open in Raya. Ask the user to open that task."));
+                return false;
+            };
+            if app.bus.lock().unwrap().owed.get(&target.id).is_some_and(|o| o.lead != lead) {
+                reply(false, &format!("@{name} is busy with another agent's request. Try again later."));
+                return false;
+            }
+            let status = app.statuses.lock().unwrap().get(&target.id).cloned().unwrap_or_default();
+            if status == "waiting" || links::screen_asks_user(&screen_text(app, &target.id)) {
+                reply(false, &format!("@{name} is waiting for the user (a question or a permission). Nothing was typed into it; try again later."));
+                return false;
+            }
+
+            let text = links::delivered_text(&h(lead), &req.text);
+            if let Some(p) = app.bus.lock().unwrap().paths.get(&target.id) {
+                let _ = std::fs::remove_file(&p.turns_win);
+            }
+            if !type_message(app, &term, &text) {
+                reply(false, &format!("Could not type into @{name}'s terminal."));
+                return false;
+            }
+            {
+                let mut bus = app.bus.lock().unwrap();
+                bus.owed.insert(target.id.clone(), Owed { lead: lead.to_string(), since: Instant::now(), told_needs_user: false });
+                *bus.sends_since_user.entry(lead.to_string()).or_insert(0) += 1;
+                bus.inbox.entry(lead.to_string()).or_default().retain(|i| i.from() != target.id);
+            }
+            if let Some(l) = link_between(all, lead, &target.id) {
+                count(app, &l.id, "to", &text);
+                flow(app, &l.id, "to");
+            }
+            if req.op == "ask" {
+                app.bus.lock().unwrap().waits.push(Wait {
+                    lead: lead.to_string(),
+                    req_id: req.id.clone(),
+                    names: vec![target.id.clone()],
+                    deadline: Instant::now() + Duration::from_secs(req.max_secs.saturating_sub(3).max(2)),
+                });
+            } else {
+                reply(true, &format!("Sent to @{name}. Run `raya wait` for the answer."));
+            }
+            let _ = handle;
+            true
+        }
+        _ => {
+            reply(false, "Unknown command. Run `raya --help`.");
+            false
+        }
+    }
+}
