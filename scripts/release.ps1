@@ -1,7 +1,10 @@
 # Builds the signed Windows release and, through WSL, the signed Linux release (AppImage,
 # .deb, .rpm), then writes the update feed (latest.json) with both.
 # Upload the files it prints to <site>/updates/ on the server.
-# Usage:  ./scripts/release.ps1 -Notes "What changed"   [-SkipLinux] [-Distro Ubuntu-22.04]
+# Usage:  ./scripts/release.ps1 -Notes "What changed"   [-LinuxDir <folder>] [-SkipLinux] [-Distro Ubuntu-22.04]
+#   -LinuxDir: the Linux packages GitHub Actions built for this version (the "raya-linux"
+#   artifact, unzipped). They are signed here, with the local key. Without it, the Linux
+#   packages are built in WSL (which needs the WebKitGTK libraries installed there).
 # Needs the signing key at %USERPROFILE%\.tauri\raya-updater.key (never commit it).
 param(
   [string]$Notes = "",
@@ -9,6 +12,7 @@ param(
   [string]$BaseUrl = "https://useraya.io/updates",
   # The WSL distro that builds the Linux packages (needs Rust, Node and the WebKitGTK libraries).
   [string]$Distro = "Ubuntu-22.04",
+  [string]$LinuxDir = "",
   [switch]$SkipLinux
 )
 $ErrorActionPreference = "Stop"
@@ -45,7 +49,27 @@ $latest = [ordered]@{
     }
   }
 }
-if (-not $SkipLinux) {
+if ($LinuxDir) {
+  # Packages built by GitHub Actions: sign them here and add them to the feed.
+  $files = @{
+    appimage = Get-ChildItem $LinuxDir -Recurse -Filter "Raya_${version}_amd64.AppImage" | Select-Object -First 1
+    deb      = Get-ChildItem $LinuxDir -Recurse -Filter "Raya_${version}_amd64.deb" | Select-Object -First 1
+    rpm      = Get-ChildItem $LinuxDir -Recurse -Filter "Raya-${version}-1.x86_64.rpm" | Select-Object -First 1
+  }
+  foreach ($k in @("appimage", "deb", "rpm")) {
+    $f = $files[$k]
+    if (-not $f) { throw "Linux $k for $version not found in $LinuxDir" }
+    Copy-Item $f.FullName $out -Force
+    $copy = Join-Path $out $f.Name
+    Push-Location $desktop
+    try { npx tauri signer sign $copy | Out-Null } finally { Pop-Location }
+    if ($LASTEXITCODE -ne 0) { throw "signing $($f.Name) failed" }
+    $entry = [ordered]@{ signature = (Get-Content "$copy.sig" -Raw).Trim(); url = "$BaseUrl/$($f.Name)" }
+    Remove-Item "$copy.sig"
+    $latest.platforms["linux-x86_64-$k"] = $entry
+    if ($k -eq "appimage") { $latest.platforms["linux-x86_64"] = $entry }
+  }
+} elseif (-not $SkipLinux) {
   $toWsl = { param($p) (wsl.exe -d $Distro -- wslpath -a ($p -replace '\\', '/')).Trim() }
   $script = & $toWsl (Join-Path $root "scripts\release-linux.sh")
   wsl.exe -d $Distro -- sh $script (& $toWsl $root) (& $toWsl $out) (& $toWsl $keyFile) $BaseUrl
