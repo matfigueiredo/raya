@@ -101,7 +101,8 @@
     <div class="field-group">
       <label class="label" for="prompt">{t("new.prompt")}</label>
       <!-- svelte-ignore a11y_autofocus -->
-      <textarea id="prompt" class="field" rows="4" autofocus bind:value={prompt} onkeydown={onKey} placeholder={t("new.promptPh")}></textarea>
+      <textarea id="prompt" aria-describedby="prompt-hint" class="field" rows="4" autofocus bind:value={prompt} onkeydown={onKey} placeholder={t("new.promptPh")}></textarea>
+      <p class="hint" id="prompt-hint">{t("new.promptHint")}</p>
     </div>
 
     <div class="field-group">

@@ -7,7 +7,7 @@ use std::process::{Command, Output};
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-fn hidden(mut cmd: Command) -> Command {
+pub(crate) fn hidden(mut cmd: Command) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

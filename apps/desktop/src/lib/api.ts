@@ -79,6 +79,8 @@ export const api = {
   taskPr: (taskId: string) => invoke<string>("task_pr", { taskId }),
   openVscode: (taskId: string) => invoke<void>("open_vscode", { taskId }),
   memoryMb: () => invoke<number>("memory_mb"),
+  portOpen: (port: number) => invoke<boolean>("port_open", { port }),
+  listeningPorts: () => invoke<number[]>("listening_ports"),
   availableAgents: (projectId: string) => invoke<Agent[]>("available_agents", { projectId }),
 };
 

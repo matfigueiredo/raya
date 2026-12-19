@@ -18,8 +18,15 @@
     focus?: boolean;
     /** Starts the process once the terminal knows its size. */
     start: (cols: number, rows: number, channel: Channel<unknown>) => Promise<void>;
+    /** Canvas zoom: the font grows and shrinks with the pane, so text stays sharp and selectable. */
+    scale?: number;
   }
-  let { termId, visible, focus = false, start }: Props = $props();
+  let { termId, visible, focus = false, start, scale = 1 }: Props = $props();
+  /** Rounded down, so a zoomed terminal never gets wider than its pane. */
+  const fontSize = (base: number, z: number) => Math.max(4, Math.floor(base * z * 4) / 4);
+  /** Font family + base size the terminal was last fitted with; the pane size it was fitted to, in canvas units. */
+  let fittedFont = "";
+  let fitted = { w: 0, h: 0 };
 
   let host: HTMLDivElement;
   let term: Terminal | undefined;
@@ -28,8 +35,10 @@
   function refit() {
     if (!term || !fit || !host || host.offsetParent === null || host.clientWidth < 20) return;
     try {
+      const before = `${term.cols}x${term.rows}`;
       fit.fit();
-      api.ptyResize(termId, term.cols, term.rows).catch(() => {});
+      fitted = { w: host.clientWidth / scale, h: host.clientHeight / scale };
+      if (`${term.cols}x${term.rows}` !== before) api.ptyResize(termId, term.cols, term.rows).catch(() => {});
     } catch {
       /* not laid out yet */
     }
@@ -47,17 +56,42 @@
   // Font settings apply live.
   $effect(() => {
     const family = termFontStack(settings.term_font);
-    const size = settings.term_font_size;
+    const base = settings.term_font_size;
+    const z = scale;
     if (!term) return;
+    const font = `${family}/${base}`;
+    if (font === fittedFont) {
+      // Only the canvas zoom changed: purely visual. Columns and rows stay as they are,
+      // so the running program is not resized (and does not redraw) at every zoom step.
+      applyZoomFont(base, z);
+      return;
+    }
+    fittedFont = font;
     term.options.fontFamily = family;
-    term.options.fontSize = size;
+    term.options.fontSize = fontSize(base, z);
     requestAnimationFrame(refit);
   });
+
+  function applyZoomFont(base: number, z: number) {
+    if (!term) return;
+    let size = fontSize(base, z);
+    if (term.options.fontSize !== size) term.options.fontSize = size;
+    // Cell sizes snap to device pixels; step down if the grid ended up larger than the pane.
+    const screen = host?.querySelector<HTMLElement>(".xterm-screen");
+    for (let i = 0; screen && i < 6 && size > 4; i++) {
+      const cs = getComputedStyle(host);
+      const roomW = host.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      const roomH = host.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+      if (screen.offsetWidth <= roomW + 0.5 && screen.offsetHeight <= roomH + 0.5) break;
+      size -= 0.25;
+      term.options.fontSize = size;
+    }
+  }
 
   onMount(() => {
     term = new Terminal({
       fontFamily: termFontStack(settings.term_font),
-      fontSize: settings.term_font_size,
+      fontSize: fontSize(settings.term_font_size, scale),
       lineHeight: 1.2,
       cursorBlink: true,
       scrollback: 5000,
@@ -143,15 +177,26 @@
       term?.write(`\r\n\x1b[31m${t("term.failed", { e: errorText(e) })}\x1b[0m\r\n`);
     });
 
-    let pending = 0;
+    fittedFont = `${termFontStack(settings.term_font)}/${settings.term_font_size}`;
+    let pending: ReturnType<typeof setTimeout> | undefined;
     const ro = new ResizeObserver(() => {
-      cancelAnimationFrame(pending);
-      pending = requestAnimationFrame(refit);
+      // The pane changes pixel size when the canvas zooms; refit only when its own size
+      // (in canvas units) changed, and once the move or animation settles.
+      const w = host.clientWidth / scale;
+      const h = host.clientHeight / scale;
+      const slack = 2 / scale + 1;
+      if (fitted.w && Math.abs(w - fitted.w) < slack && Math.abs(h - fitted.h) < slack) {
+        applyZoomFont(settings.term_font_size, scale);
+        return;
+      }
+      clearTimeout(pending);
+      pending = setTimeout(refit, 70);
     });
     ro.observe(host);
 
     return () => {
       ro.disconnect();
+      clearTimeout(pending);
       api.ptyKill(termId).catch(() => {});
       term?.dispose();
     };
@@ -164,7 +209,7 @@
   .term {
     position: absolute;
     inset: 0;
-    padding: 10px 0 6px 14px;
+    padding: calc(10px * var(--z, 1)) 0 calc(6px * var(--z, 1)) calc(14px * var(--z, 1));
     background: #0b0d10;
   }
   .term :global(.xterm-viewport) {

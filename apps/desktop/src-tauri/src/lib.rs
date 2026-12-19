@@ -385,6 +385,31 @@ async fn update_install(
 }
 
 #[tauri::command]
+async fn port_open(port: u16) -> bool {
+    tauri::async_runtime::spawn_blocking(move || raya_core::ports::port_open(port)).await.unwrap_or(false)
+}
+
+/// Dev-server ports listening on Windows and in the WSL distros the projects use.
+#[tauri::command]
+async fn listening_ports(app: State<'_, App>) -> CmdResult<Vec<u16>> {
+    let distros: Vec<String> = {
+        let st = app.state.lock().unwrap();
+        let mut d: Vec<String> = st
+            .projects
+            .iter()
+            .filter_map(|p| match &p.location {
+                Location::Wsl { distro, .. } => Some(distro.clone()),
+                Location::Windows { .. } => None,
+            })
+            .collect();
+        d.sort();
+        d.dedup();
+        d
+    };
+    tauri::async_runtime::spawn_blocking(move || raya_core::ports::listening_ports(&distros)).await.map_err(err)
+}
+
+#[tauri::command]
 async fn memory_mb() -> CmdResult<u64> {
     Ok(memory::app_memory_bytes() / (1024 * 1024))
 }
@@ -503,7 +528,9 @@ pub fn run() {
             save_settings,
             update_check,
             update_install,
-            memory_mb
+            memory_mb,
+            port_open,
+            listening_ports
         ])
         .build(tauri::generate_context!())
         .expect("error while building Raya")

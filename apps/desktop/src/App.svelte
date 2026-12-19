@@ -40,8 +40,13 @@
   }
   interface Preview extends Box {
     id: string;
-    port: number;
+    url: string;
+    /** The task's own port, shown as a hint when nothing answers. */
+    taskPort: number;
     nonce: number;
+    state: "checking" | "up" | "down";
+    editing: boolean;
+    draft: string;
   }
 
   const win = getCurrentWindow();
@@ -97,6 +102,16 @@
   let pan = $state({ x: 0, y: 0 });
   let order = $state<string[]>([]);
   let dragging = $state(false);
+  let stageH = $state(600);
+  /** Canvas zoom. Boxes keep their size in canvas units; the screen shows them × zoom. */
+  let zoom = $state(1);
+  const ZOOM_MIN = 0.4;
+  const ZOOM_MAX = 1.6;
+  /** Alignment guides shown while dragging on the canvas (layer coordinates). */
+  let guides = $state<{ x: number | null; y: number | null }>({ x: null, y: null });
+  /** Size and place before a double-click maximized a box. */
+  const beforeMax: Record<string, Box> = {};
+  let openPorts = $state<number[] | null>(null);
   /** Width of the canvas area (the window minus the sidebar; the right panel is hidden in canvas mode). */
   const canvasW = () => Math.max(480, innerWidth - (sideOpen ? 272 : 0));
 
@@ -143,7 +158,7 @@
   const CANVAS_KEY = "raya.canvas.v1";
   function saveCanvas() {
     try {
-      localStorage.setItem(CANVAS_KEY, JSON.stringify({ notes, pan }));
+      localStorage.setItem(CANVAS_KEY, JSON.stringify({ notes, pan, zoom }));
     } catch {
       /* storage off */
     }
@@ -155,6 +170,7 @@
       const data = JSON.parse(raw);
       notes = Array.isArray(data.notes) ? data.notes : [];
       pan = data.pan ?? { x: 0, y: 0 };
+      zoom = typeof data.zoom === "number" ? Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, data.zoom)) : 1;
     } catch {
       /* ignore */
     }
@@ -162,14 +178,16 @@
 
   function freeSpot(w: number, h: number): Box {
     const taken = [...Object.values(boxes), ...notes, ...previews];
-    const cols = Math.max(1, Math.floor((canvasW() - 32) / (w + 28)));
+    const cols = Math.max(1, Math.floor((canvasW() / zoom - 32) / (w + 28)));
+    const ox = (32 - pan.x) / zoom;
+    const oy = (32 - pan.y) / zoom;
     for (let i = 0; i < 60; i++) {
-      const x = 32 + (i % cols) * (w + 28) - pan.x;
-      const y = 32 + Math.floor(i / cols) * (h + 28) - pan.y;
+      const x = ox + (i % cols) * (w + 28);
+      const y = oy + Math.floor(i / cols) * (h + 28);
       const hit = taken.some((b) => x < b.x + b.w && x + w > b.x && y < b.y + b.h && y + h > b.y);
       if (!hit) return { x, y, w, h };
     }
-    return { x: 40 - pan.x, y: 40 - pan.y, w, h };
+    return { x: (40 - pan.x) / zoom, y: (40 - pan.y) / zoom, w, h };
   }
 
   function ensureBox(id: string) {
@@ -204,7 +222,46 @@
     if (mode === "tabs") return "";
     const b = boxes[id];
     if (!b) return "";
-    return `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px;z-index:${z(id)}`;
+    return scaled(b) + `;z-index:${z(id)}`;
+  }
+
+  /** A canvas box's place on screen at the current zoom. */
+  function scaled(b: Box): string {
+    return `left:${b.x * zoom}px;top:${b.y * zoom}px;width:${b.w * zoom}px;height:${b.h * zoom}px`;
+  }
+
+  /** Zooms keeping the canvas point under (cx, cy) (stage coordinates) in place. */
+  function zoomTo(next: number, cx = canvasW() / 2, cy = stageH / 2) {
+    // Not rounded: small wheel and pinch steps must add up.
+    const z2 = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, next));
+    if (Math.abs(z2 - zoom) < 0.0005) return;
+    const px = (cx - pan.x) / zoom;
+    const py = (cy - pan.y) / zoom;
+    zoom = z2;
+    pan = { x: Math.round(cx - px * z2), y: Math.round(cy - py * z2) };
+    saveCanvas();
+  }
+
+  /** Ctrl + wheel zooms around the cursor; the wheel alone over empty canvas pans it. */
+  function canvasWheel(node: HTMLElement) {
+    const onWheel = (e: WheelEvent) => {
+      if (mode !== "canvas") return;
+      if (e.ctrlKey) {
+        // Capture phase + stop: a terminal under the cursor would scroll (or send arrow keys) instead.
+        e.preventDefault();
+        e.stopPropagation();
+        const r = node.getBoundingClientRect();
+        zoomTo(zoom * Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
+        return;
+      }
+      const el = e.target as HTMLElement;
+      if (!el.classList.contains("stage") && !el.classList.contains("layer")) return;
+      e.preventDefault();
+      pan = { x: pan.x - e.deltaX, y: pan.y - e.deltaY };
+      saveCanvas();
+    };
+    node.addEventListener("wheel", onWheel, { passive: false, capture: true });
+    return { destroy: () => node.removeEventListener("wheel", onWheel, { capture: true }) };
   }
 
   /** Drag to move or resize (from the bottom-right corner) any box on the canvas. */
@@ -213,24 +270,108 @@
     e.preventDefault();
     e.stopPropagation();
     bringToFront(id);
-    const start = { ...get() };
+    // Geometry only: notes and previews carry other fields that may change during the drag.
+    const g = get();
+    const start: Box = { x: g.x, y: g.y, w: g.w, h: g.h };
     const sx = e.clientX;
     const sy = e.clientY;
     dragging = true;
+    let moved = false;
+    const others = canvasBoxes().filter((o) => o.id !== id);
     const move = (ev: PointerEvent) => {
-      const dx = ev.clientX - sx;
-      const dy = ev.clientY - sy;
-      if (edge === "move") set({ ...start, x: start.x + dx, y: start.y + dy });
-      else set({ ...start, w: Math.max(260, start.w + dx), h: Math.max(160, start.h + dy) });
+      // A click (or the two clicks of a double-click) is not a drag.
+      if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return;
+      if (!moved) {
+        moved = true;
+        delete beforeMax[id];
+      }
+      const dx = (ev.clientX - sx) / zoom;
+      const dy = (ev.clientY - sy) / zoom;
+      const free = ev.altKey; // Alt: move freely, no snapping
+      if (edge === "move") {
+        let x = start.x + dx;
+        let y = start.y + dy;
+        const fx = free ? null : snapTo(x, start.w, others.flatMap((o) => [o.x, o.x + o.w, o.x + o.w + GAP, o.x - GAP]));
+        const fy = free ? null : snapTo(y, start.h, others.flatMap((o) => [o.y, o.y + o.h, o.y + o.h + GAP, o.y - GAP]));
+        if (fx) x = fx.pos;
+        if (fy) y = fy.pos;
+        guides = { x: fx?.line ?? null, y: fy?.line ?? null };
+        set({ ...start, x, y });
+      } else {
+        let w = Math.max(260, start.w + dx);
+        let h = Math.max(160, start.h + dy);
+        const fx = free ? null : snapTo(start.x + w, 0, others.flatMap((o) => [o.x, o.x + o.w, o.x - GAP]));
+        const fy = free ? null : snapTo(start.y + h, 0, others.flatMap((o) => [o.y, o.y + o.h, o.y - GAP]));
+        if (fx && fx.pos - start.x >= 260) w = fx.pos - start.x;
+        if (fy && fy.pos - start.y >= 160) h = fy.pos - start.y;
+        guides = { x: fx?.line ?? null, y: fy?.line ?? null };
+        set({ ...start, w, h });
+      }
     };
     const up = () => {
       dragging = false;
+      guides = { x: null, y: null };
       removeEventListener("pointermove", move);
       removeEventListener("pointerup", up);
       saveCanvas();
     };
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
+  }
+
+  const SNAP = 8;
+  const GAP = 16;
+  /** Snaps a box edge (start at `pos`, `size` long) to the nearest line within SNAP px, start or end. */
+  function snapTo(pos: number, size: number, lines: number[]) {
+    let best: { d: number; pos: number; line: number } | null = null;
+    for (const line of lines) {
+      for (const p of size ? [line, line - size] : [line]) {
+        const dist = Math.abs(pos - p);
+        if (dist <= SNAP / zoom && (!best || dist < best.d)) best = { d: dist, pos: p, line };
+      }
+    }
+    return best;
+  }
+
+  /** Every box on the canvas, with its id. */
+  function canvasBoxes(): (Box & { id: string })[] {
+    return [
+      ...tabs.filter((tb) => boxes[tb.id]).map((tb) => ({ id: tb.id, ...boxes[tb.id] })),
+      ...notes.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: n.h })),
+      ...previews.map((p) => ({ id: p.id, x: p.x, y: p.y, w: p.w, h: p.h })),
+    ];
+  }
+
+  /** Double-click a header: fill the visible canvas; again: back to where it was. */
+  function toggleMax(id: string, get: () => Box, set: (b: Box) => void) {
+    if (mode !== "canvas") return;
+    bringToFront(id);
+    animateLayout();
+    if (beforeMax[id]) {
+      set(beforeMax[id]);
+      delete beforeMax[id];
+    } else {
+      const g = get();
+      beforeMax[id] = { x: g.x, y: g.y, w: g.w, h: g.h };
+      set({ x: (16 - pan.x) / zoom, y: (16 - pan.y) / zoom, w: (canvasW() - 32) / zoom, h: Math.max(200, stageH - 96) / zoom });
+    }
+    saveCanvas();
+  }
+
+  /** Ctrl+0: bring every box into view. */
+  function showAll() {
+    const all = canvasBoxes();
+    if (!all.length) return;
+    const minX = Math.min(...all.map((b) => b.x));
+    const minY = Math.min(...all.map((b) => b.y));
+    const width = Math.max(...all.map((b) => b.x + b.w)) - minX;
+    const height = Math.max(...all.map((b) => b.y + b.h)) - minY;
+    // Fit everything (never above 100%), leaving room for the toolbar at the bottom.
+    const z2 = Math.max(ZOOM_MIN, Math.min(1, (canvasW() - 64) / width, (stageH - 120) / height));
+    animateLayout();
+    zoom = Math.round(z2 * 100) / 100;
+    pan = { x: Math.round((canvasW() - width * zoom) / 2 - minX * zoom), y: Math.round(32 - minY * zoom) };
+    saveCanvas();
   }
 
   function startPan(e: PointerEvent) {
@@ -265,15 +406,103 @@
     if (!task) return;
     const b = freeSpot(460, 340);
     const id = `prev-${Date.now().toString(36)}`;
-    previews.push({ id, port: task.port, nonce: 0, ...b });
+    const url = `http://localhost:${task.port}/`;
+    previews.push({ id, url, taskPort: task.port, nonce: 0, state: "checking", editing: false, draft: "", ...b });
     bringToFront(id);
+    checkPreview(id);
+  }
+
+  /** "3000", ":3000/x", "localhost:3000" or a full URL → a full URL. */
+  function normalizeUrl(input: string): string | null {
+    let s = input.trim();
+    if (!s) return null;
+    if (/^\d+(\/.*)?$/.test(s)) s = `localhost:${s}`;
+    else if (s.startsWith(":")) s = `localhost${s}`;
+    if (!/^https?:\/\//i.test(s)) s = `http://${s}`;
+    try {
+      return new URL(s).toString();
+    } catch {
+      return null;
+    }
+  }
+
+  function localPort(url: string): number | null {
+    try {
+      const u = new URL(url);
+      if (!["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)) return null;
+      return Number(u.port || (u.protocol === "https:" ? 443 : 80));
+    } catch {
+      return null;
+    }
+  }
+
+  /** Address as shown and edited: plain http is implied, https stays visible so an edit keeps it. */
+  const shortUrl = (url: string) => url.replace(/^http:\/\//, "").replace(/\/$/, "");
+
+  /** Loads the page only when something answers; otherwise says so and keeps trying every 3 s. */
+  const pvTimers: Record<string, ReturnType<typeof setTimeout>> = {};
+  function retryPreview(id: string) {
+    clearTimeout(pvTimers[id]);
+    pvTimers[id] = setTimeout(() => checkPreview(id), 3000);
+  }
+  async function checkPreview(id: string) {
+    clearTimeout(pvTimers[id]);
+    delete pvTimers[id];
+    const pv = previews.find((p) => p.id === id);
+    if (!pv) return;
+    if (mode !== "canvas") return retryPreview(id); // previews are hidden in tabs mode
+    const port = localPort(pv.url);
+    if (isPreview || port === null) {
+      pv.state = "up";
+      return;
+    }
+    const url = pv.url;
+    if (pv.state !== "down") pv.state = "checking";
+    const open = await api.portOpen(port).catch(() => false);
+    const now = previews.find((p) => p.id === id);
+    if (!now || now.url !== url) return;
+    if (open) {
+      if (now.state !== "up") now.nonce += 1;
+      now.state = "up";
+    } else {
+      now.state = "down";
+      retryPreview(id);
+    }
+  }
+
+  async function editPreviewUrl(pv: Preview) {
+    pv.draft = shortUrl(pv.url);
+    pv.editing = true;
+    openPorts = null;
+    openPorts = isPreview ? [3000, 3101, 5173] : await api.listeningPorts().catch(() => []);
+  }
+
+  function setPreviewUrl(pv: Preview, input: string) {
+    const url = normalizeUrl(input);
+    pv.editing = false;
+    if (!url) return;
+    pv.url = url;
+    pv.state = "checking";
+    pv.nonce += 1;
+    checkPreview(pv.id);
+  }
+
+  /** `autofocus` does nothing when another element (the clicked button) still has focus. */
+  function focusNow(node: HTMLInputElement) {
+    node.focus();
+    node.select();
+  }
+
+  function reloadPreview(pv: Preview) {
+    pv.nonce += 1;
+    checkPreview(pv.id);
   }
 
   function arrange() {
     const ids = tabs.map((tb) => tb.id);
     const count = ids.length + notes.length + previews.length;
     // Fit the grid to the visible canvas: as many columns as fit at 420 px or wider.
-    const room = canvasW() - 64;
+    const room = canvasW() / zoom - 64;
     const cols = Math.max(1, Math.min(count, Math.floor((room + 24) / (420 + 24))));
     const w = Math.floor((room - (cols - 1) * 24) / cols);
     const h = Math.round(Math.min(380, Math.max(260, w * 0.62)));
@@ -453,6 +682,13 @@
     act("mode", mode === "tabs" ? t("pal.toCanvas") : t("pal.toTabs"), () => setMode(mode === "tabs" ? "canvas" : "tabs"), "Ctrl+Shift+L");
     act("sidebar", sideOpen ? t("side.hide") : t("side.show"), toggleSide, "Ctrl+Shift+B");
     act("panel", panelOpen ? t("panel.hide") : t("panel.show"), togglePanel, "Ctrl+Shift+J");
+    if (mode === "canvas") {
+      act("note", t("cv.newNote"), addNote);
+      act("preview", t("cv.newPreview"), addPreview);
+      act("show-all", t("cv.showAll"), showAll, "Ctrl+0");
+      act("zoom-100", t("cv.zoom100"), () => zoomTo(1));
+      act("arrange", t("cv.arrange"), arrange);
+    }
     act("settings", t("side.settings"), () => (showSettings = true), "Ctrl+,");
     act("updates", t("pal.checkUpdates"), () => {
       showSettings = true;
@@ -470,11 +706,17 @@
     return items;
   });
 
+  /** While Ctrl is down, preview pages stop taking the mouse so Ctrl+wheel zooms over them too. */
+  let ctrlHeld = $state(false);
+
   function onKey(e: KeyboardEvent) {
+    ctrlHeld = e.ctrlKey;
     if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
       // Inside a terminal Ctrl+K belongs to the shell (kill-line); Ctrl+Shift+K works everywhere.
       if ((e.target as HTMLElement | null)?.closest?.(".xterm")) return;
       showPalette = !showPalette;
+    } else if (e.ctrlKey && !e.shiftKey && e.key === "0" && mode === "canvas") {
+      showAll();
     } else if (e.ctrlKey && !e.shiftKey && e.key === ",") {
       showSettings = true;
     } else if (e.ctrlKey && e.shiftKey) {
@@ -505,7 +747,7 @@
           openTask(tasks[1]);
           openShell();
           notes = [{ id: "n1", text: "Plano\n- webhook de pagamento\n- testes\n- revisar antes do merge", x: 0, y: 0, w: 250, h: 190 }];
-          previews = [{ id: "p1", port: 3101, nonce: 0, x: 0, y: 0, w: 420, h: 300 }];
+          previews = [{ id: "p1", url: "http://localhost:3101/", taskPort: 3101, nonce: 0, state: "up", editing: false, draft: "", x: 0, y: 0, w: 420, h: 300 }];
           setMode("canvas");
           arrange();
         }
@@ -544,7 +786,7 @@
   });
 </script>
 
-<svelte:window onkeydowncapture={onKey} />
+<svelte:window onkeydowncapture={onKey} onkeyup={(e) => (ctrlHeld = e.ctrlKey)} onblur={() => (ctrlHeld = false)} />
 
 {#snippet logo(size: number)}
   <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
@@ -717,9 +959,12 @@
         class:is-canvas={mode === "canvas"}
         class:switching
         class:dragging
+        class:ctrl={ctrlHeld}
         role="presentation"
         onpointerdown={startPan}
-        style={mode === "canvas" ? `background-position:${pan.x}px ${pan.y}px` : ""}
+        bind:clientHeight={stageH}
+        use:canvasWheel
+        style={mode === "canvas" ? `background-position:${pan.x}px ${pan.y}px;background-size:${22 * zoom}px ${22 * zoom}px;--z:${zoom}` : ""}
       >
         <div class="layer" style={mode === "canvas" ? `transform:translate(${pan.x}px,${pan.y}px)` : ""}>
           {#each tabs as tab (tab.id)}
@@ -732,14 +977,14 @@
               role="presentation"
               onpointerdown={() => mode === "canvas" && selectTab(tab)}
             >
-              <div class="card-head" role="presentation" onpointerdown={(e) => startDrag(e, tab.id, () => boxes[tab.id], (b) => (boxes[tab.id] = b))}>
+              <div class="card-head" role="presentation" onpointerdown={(e) => startDrag(e, tab.id, () => boxes[tab.id], (b) => (boxes[tab.id] = b))} ondblclick={() => toggleMax(tab.id, () => boxes[tab.id], (b) => (boxes[tab.id] = b))}>
                 {#if tab.kind === "agent"}<span class="dot {st}"></span>{:else}<span class="mono prompt-ico">&gt;_</span>{/if}
                 <span class="card-title">{tab.title}</span>
                 {#if st && tab.kind === "agent"}<span class="card-sub">{t(`status.${st}`)}</span>{/if}
                 <button class="tab-x" aria-label={t("tabs.close")} onpointerdown={(e) => e.stopPropagation()} onclick={() => closeTab(tab.id)}>{@render xIcon()}</button>
               </div>
               <div class="pane-body">
-                <TerminalView termId={tab.id} visible={mode === "canvas" || tab.id === activeTabId} focus={tab.id === activeTabId} start={tab.start} />
+                <TerminalView termId={tab.id} visible={mode === "canvas" || tab.id === activeTabId} focus={tab.id === activeTabId} start={tab.start} scale={mode === "canvas" ? zoom : 1} />
               </div>
               <div class="resize" role="presentation" onpointerdown={(e) => startDrag(e, tab.id, () => boxes[tab.id], (b) => (boxes[tab.id] = b), "se")}></div>
             </div>
@@ -747,8 +992,8 @@
 
           {#if mode === "canvas"}
             {#each notes as note (note.id)}
-              <div class="note" style="left:{note.x}px;top:{note.y}px;width:{note.w}px;height:{note.h}px;z-index:{z(note.id)}" in:fly={{ y: 10, duration: d(220), easing: cubicOut }}>
-                <div class="note-head" role="presentation" onpointerdown={(e) => startDrag(e, note.id, () => note, (b) => Object.assign(note, b))}>
+              <div class="note" style="{scaled(note)};z-index:{z(note.id)};--z:{zoom}" in:fly={{ y: 10, duration: d(220), easing: cubicOut }}>
+                <div class="note-head" role="presentation" onpointerdown={(e) => startDrag(e, note.id, () => note, (b) => Object.assign(note, b))} ondblclick={() => toggleMax(note.id, () => note, (b) => Object.assign(note, b))}>
                   <span>{en ? "NOTE" : "NOTA"}</span>
                   <button class="tab-x" aria-label={t("tabs.close")} onpointerdown={(e) => e.stopPropagation()} onclick={() => ((notes = notes.filter((n) => n.id !== note.id)), saveCanvas())}>{@render xIcon()}</button>
                 </div>
@@ -758,24 +1003,72 @@
             {/each}
 
             {#each previews as pv (pv.id)}
-              <div class="pv" style="left:{pv.x}px;top:{pv.y}px;width:{pv.w}px;height:{pv.h}px;z-index:{z(pv.id)}" in:fly={{ y: 10, duration: d(220), easing: cubicOut }}>
-                <div class="card-head" role="presentation" onpointerdown={(e) => startDrag(e, pv.id, () => pv, (b) => Object.assign(pv, b))}>
-                  <span class="url mono">localhost:{pv.port}</span>
-                  <button class="tab-x" aria-label="Reload" onpointerdown={(e) => e.stopPropagation()} onclick={() => (pv.nonce += 1)}>
+              <div class="pv" style="{scaled(pv)};z-index:{z(pv.id)}" in:fly={{ y: 10, duration: d(220), easing: cubicOut }}>
+                <div class="card-head" role="presentation" onpointerdown={(e) => startDrag(e, pv.id, () => pv, (b) => Object.assign(pv, b))} ondblclick={(e) => !(e.target as HTMLElement).closest(".url, .url-input") && toggleMax(pv.id, () => pv, (b) => Object.assign(pv, b))}>
+                  {#if pv.editing}
+                    <input
+                      class="url-input mono"
+                      bind:value={pv.draft}
+                      use:focusNow
+                      spellcheck="false"
+                      aria-label={t("cv.address")}
+                      onpointerdown={(e) => e.stopPropagation()}
+                      onkeydown={(e) => {
+                        if (e.key === "Enter") setPreviewUrl(pv, pv.draft);
+                        else if (e.key === "Escape") pv.editing = false;
+                      }}
+                      onblur={() => (pv.editing = false)}
+                    />
+                  {:else}
+                    <button class="url mono" use:tip={t("cv.editAddress")} onpointerdown={(e) => e.stopPropagation()} onclick={() => editPreviewUrl(pv)}>{shortUrl(pv.url)}</button>
+                  {/if}
+                  <button class="tab-x" aria-label={t("cv.reload")} use:tip={t("cv.reload")} onpointerdown={(e) => e.stopPropagation()} onclick={() => reloadPreview(pv)}>
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5" /></svg>
                   </button>
                   <button class="tab-x" aria-label={t("tabs.close")} onpointerdown={(e) => e.stopPropagation()} onclick={() => (previews = previews.filter((p) => p.id !== pv.id))}>{@render xIcon()}</button>
                 </div>
-                {#key pv.nonce}
-                  {#if isPreview}
-                    <div class="pv-fake"><b>{en ? "Order #1042" : "Pedido #1042"}</b><span>{en ? "Payment confirmed" : "Pagamento confirmado"}</span><i></i></div>
-                  {:else}
-                    <iframe title="localhost:{pv.port}" src="http://localhost:{pv.port}/"></iframe>
-                  {/if}
-                {/key}
+                {#if pv.editing}
+                  <div class="ports" role="presentation" onpointerdown={(e) => e.preventDefault()}>
+                    {#if openPorts === null}
+                      <span class="ports-note">{t("cv.lookingPorts")}</span>
+                    {:else if openPorts.length === 0}
+                      <span class="ports-note">{t("cv.noPorts")}</span>
+                    {:else}
+                      <span class="ports-note">{t("cv.openPorts")}</span>
+                      {#each openPorts as port (port)}
+                        <button class="port-chip mono" class:mine={port === pv.taskPort} onclick={() => setPreviewUrl(pv, String(port))}>{port}</button>
+                      {/each}
+                    {/if}
+                  </div>
+                {/if}
+                {#if pv.state === "down"}
+                  <div class="pv-empty">
+                    <strong>{t("cv.nothingAt", { url: shortUrl(pv.url) })}</strong>
+                    <p>{t("cv.nothingHint", { port: pv.taskPort })}</p>
+                    <div class="pv-empty-actions">
+                      <button class="btn" onclick={() => editPreviewUrl(pv)}>{t("cv.otherAddress")}</button>
+                      <span class="pv-wait"><span class="spin" aria-hidden="true"></span>{t("cv.retrying")}</span>
+                    </div>
+                  </div>
+                {:else if pv.state === "checking"}
+                  <div class="pv-empty"><span class="spin" aria-hidden="true"></span></div>
+                {:else}
+                  {#key pv.nonce}
+                    {#if isPreview}
+                      <div class="pv-fake"><b>{en ? "Order #1042" : "Pedido #1042"}</b><span>{en ? "Payment confirmed" : "Pagamento confirmado"}</span><i></i></div>
+                    {:else}
+                      <div class="pv-frame">
+                        <iframe title={shortUrl(pv.url)} src={pv.url} sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads" style="width:{100 / zoom}%;height:{100 / zoom}%;transform:scale({zoom})"></iframe>
+                      </div>
+                    {/if}
+                  {/key}
+                {/if}
                 <div class="resize" role="presentation" onpointerdown={(e) => startDrag(e, pv.id, () => pv, (b) => Object.assign(pv, b), "se")}></div>
               </div>
             {/each}
+
+            {#if guides.x !== null}<div class="guide gx" style="left:{guides.x * zoom}px;top:{-pan.y}px"></div>{/if}
+            {#if guides.y !== null}<div class="guide gy" style="top:{guides.y * zoom}px;left:{-pan.x}px"></div>{/if}
           {/if}
         </div>
 
@@ -829,7 +1122,9 @@
             <button onclick={addNote}>{@render plus(13)} {en ? "Note" : "Nota"}</button>
             <button onclick={addPreview} disabled={!tasks.length}>{@render plus(13)} {en ? "Preview" : "Prévia"}</button>
             <span class="sep"></span>
-            <button onclick={arrange}>{en ? "Arrange" : "Organizar"}</button>
+            <button class="zoom-btn" aria-label={t("cv.zoomOut")} use:tip={`${t("cv.zoomOut")} · Ctrl+${t("cv.wheel")}`} onclick={() => zoomTo(zoom / 1.2)} disabled={zoom <= ZOOM_MIN}>−</button>
+            <button class="zoom-val mono" use:tip={`${t("cv.showAll")} · Ctrl+0`} onclick={showAll}>{Math.round(zoom * 100)}%</button>
+            <button class="zoom-btn" aria-label={t("cv.zoomIn")} use:tip={`${t("cv.zoomIn")} · Ctrl+${t("cv.wheel")}`} onclick={() => zoomTo(zoom * 1.2)} disabled={zoom >= ZOOM_MAX}>+</button>
           </div>
         {/if}
       </div>
@@ -1645,7 +1940,7 @@
     border: 0;
     background: transparent;
     color: #f3e7c8;
-    font-size: 13px;
+    font-size: calc(13px * var(--z, 1));
     line-height: 1.55;
     resize: none;
     outline: none;
@@ -1663,14 +1958,166 @@
   }
   .pv .url {
     flex: 1;
+    min-width: 0;
+    padding: 3px 6px;
+    margin-left: -6px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
     color: var(--mint);
     font-size: 11.5px;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: text;
+    transition:
+      border-color 120ms var(--ease),
+      background-color 120ms var(--ease);
+  }
+  .pv .url:hover {
+    border-color: var(--line-2);
+    background: var(--bg);
+  }
+  .url-input {
+    flex: 1;
+    min-width: 0;
+    height: 24px;
+    margin-left: -6px;
+    padding: 0 6px;
+    border: 1px solid var(--mint);
+    border-radius: 6px;
+    outline: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 11.5px;
+    box-shadow: 0 0 0 3px rgba(125, 211, 168, 0.15);
+  }
+  .ports {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel-2);
+  }
+  .ports-note {
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+  .port-chip {
+    padding: 2px 8px;
+    border: 1px solid var(--line-2);
+    border-radius: 999px;
+    background: var(--bg);
+    color: var(--text-2);
+    font-size: 11.5px;
+    cursor: pointer;
+    transition:
+      border-color 120ms var(--ease),
+      color 120ms var(--ease);
+  }
+  .port-chip:hover {
+    border-color: var(--mint);
+    color: var(--text);
+  }
+  .port-chip.mine {
+    border-color: var(--mint-bg);
+    color: var(--mint);
+  }
+  .pv-empty {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 20px 24px;
+    background: var(--term);
+    color: var(--muted);
+    text-align: center;
+  }
+  .pv-empty strong {
+    color: var(--text);
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+  .pv-empty p {
+    margin: 0;
+    max-width: 340px;
+    font-size: 12.5px;
+    line-height: 1.55;
+  }
+  .pv-empty-actions {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-top: 6px;
+  }
+  .pv-wait {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 11.5px;
+  }
+  .pv-wait .spin,
+  .pv-empty > .spin {
+    width: 10px;
+    height: 10px;
+    color: var(--muted);
+  }
+  .guide {
+    position: absolute;
+    z-index: 998;
+    pointer-events: none;
+    background: var(--mint);
+    opacity: 0.7;
+  }
+  .guide.gx {
+    width: 1px;
+    height: 100vh;
+  }
+  .guide.gy {
+    height: 1px;
+    width: 100vw;
+  }
+  /* Headers and other plain UI follow the canvas zoom (terminals scale their font instead). */
+  .stage.is-canvas .card-head,
+  .stage.is-canvas .note-head,
+  .stage.is-canvas .ports,
+  .stage.is-canvas .pv-empty > * {
+    zoom: var(--z, 1);
+  }
+  .stage.ctrl .pv-frame iframe,
+  .stage.dragging .pv-frame iframe {
+    pointer-events: none;
+  }
+  .pv-frame {
+    position: relative;
+    flex: 1;
+    overflow: hidden;
   }
   .pv iframe {
-    flex: 1;
-    width: 100%;
+    position: absolute;
+    top: 0;
+    left: 0;
     border: 0;
     background: #fff;
+    transform-origin: 0 0;
+  }
+  .toolbar .zoom-btn {
+    width: 28px;
+    padding: 0;
+    justify-content: center;
+    font-size: 15px;
+  }
+  .toolbar .zoom-val {
+    min-width: 52px;
+    padding: 0 6px;
+    justify-content: center;
+    font-size: 11.5px;
+    color: var(--text-2);
   }
   .pv-fake {
     flex: 1;
