@@ -39,6 +39,16 @@
     onClose();
   }
 
+  // Checking uses the saved address, so save first.
+  async function checkNow() {
+    try {
+      await saveSettings({ ...draft });
+    } catch {
+      /* keep going */
+    }
+    checkForUpdate(false);
+  }
+
   const agents: Agent[] = ["claude", "codex", "gemini", "opencode", "shell"];
 </script>
 
@@ -102,11 +112,18 @@
     {#if updater.available}
       <button type="button" class="btn primary" onclick={installUpdate}>{t("upd.update")} {updater.available.version}</button>
     {:else}
-      <button type="button" class="btn" disabled={updater.phase === "checking"} onclick={() => checkForUpdate(false)}>
+      <button type="button" class="btn" disabled={updater.phase === "checking"} onclick={checkNow}>
         {updater.phase === "checking" ? t("set.checking") : t("set.check")}
       </button>
     {/if}
   </div>
+
+  <details class="advanced">
+    <summary>{t("set.advanced")}</summary>
+    <label class="label" for="uurl">{t("set.updateUrl")}</label>
+    <input id="uurl" class="field mono" bind:value={draft.update_url} placeholder={t("set.updateUrlPh")} spellcheck="false" />
+    <p class="hint">{t("set.updateUrlHint")}</p>
+  </details>
 
   <div class="actions">
     <button type="button" class="btn ghost" onclick={cancel}>{t("common.cancel")}</button>
@@ -202,6 +219,30 @@
   }
   .err {
     color: var(--red);
+  }
+  .advanced summary {
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 12px;
+    list-style: none;
+  }
+  .advanced summary::before {
+    content: "›";
+    display: inline-block;
+    margin-right: 6px;
+    transition: transform 160ms var(--ease);
+  }
+  .advanced[open] summary::before {
+    transform: rotate(90deg);
+  }
+  .advanced[open] summary {
+    margin-bottom: 10px;
+  }
+  .hint {
+    margin: 6px 0 0;
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--muted);
   }
   .actions {
     display: flex;

@@ -105,6 +105,8 @@ pub struct Settings {
     pub default_agent: Agent,
     pub install_deps: bool,
     pub notifications: bool,
+    /// Where to look for updates. Empty: the address built into the app.
+    pub update_url: String,
 }
 
 impl Default for Settings {
@@ -117,6 +119,7 @@ impl Default for Settings {
             default_agent: Agent::Claude,
             install_deps: true,
             notifications: true,
+            update_url: String::new(),
         }
     }
 }

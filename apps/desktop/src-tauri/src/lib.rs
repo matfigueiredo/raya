@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_updater::UpdaterExt;
 
 type CmdResult<T> = Result<T, String>;
 
@@ -338,6 +339,61 @@ async fn open_vscode(app: State<'_, App>, task_id: String) -> CmdResult<()> {
     tasks::open_in_vscode(&project.location, &task.worktree).map_err(err)
 }
 
+// ---------- Updates ----------
+// The check runs in Rust so the feed address can come from the user's settings.
+
+#[derive(Default)]
+struct PendingUpdate(Mutex<Option<tauri_plugin_updater::Update>>);
+
+#[derive(Serialize)]
+struct UpdateInfo {
+    version: String,
+    notes: String,
+}
+
+#[tauri::command]
+async fn update_check(handle: AppHandle, pending: State<'_, PendingUpdate>) -> CmdResult<Option<UpdateInfo>> {
+    let url = handle.state::<App>().state.lock().unwrap().settings.update_url.trim().to_string();
+    let mut builder = handle.updater_builder();
+    if !url.is_empty() {
+        let parsed: tauri::Url = url.parse().map_err(|_| "endereço de atualização inválido".to_string())?;
+        // Plain http is only accepted for a test server on this machine; updates are signed either way.
+        let local = matches!(parsed.host_str(), Some("localhost") | Some("127.0.0.1"));
+        if parsed.scheme() != "https" && !(parsed.scheme() == "http" && local) {
+            return Err("use um endereço https (http só vale para localhost)".into());
+        }
+        builder = builder.endpoints(vec![parsed]).map_err(err)?;
+    }
+    let update = builder.build().map_err(err)?.check().await.map_err(err)?;
+    let info = update.as_ref().map(|u| UpdateInfo { version: u.version.clone(), notes: u.body.clone().unwrap_or_default() });
+    *pending.0.lock().unwrap() = update;
+    Ok(info)
+}
+
+#[tauri::command]
+async fn update_install(
+    handle: AppHandle,
+    pending: State<'_, PendingUpdate>,
+    on_event: Channel<serde_json::Value>,
+) -> CmdResult<()> {
+    let update = pending.0.lock().unwrap().take().ok_or("nenhuma atualização para instalar")?;
+    let mut got: u64 = 0;
+    let progress = on_event.clone();
+    update
+        .download_and_install(
+            move |chunk, total| {
+                got += chunk as u64;
+                let _ = progress.send(serde_json::json!({ "got": got, "total": total }));
+            },
+            move || {
+                let _ = on_event.send(serde_json::json!({ "finished": true }));
+            },
+        )
+        .await
+        .map_err(err)?;
+    handle.restart();
+}
+
 #[tauri::command]
 async fn memory_mb() -> CmdResult<u64> {
     Ok(memory::app_memory_bytes() / (1024 * 1024))
@@ -421,7 +477,6 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let store = Store::new(&dir);
@@ -434,6 +489,7 @@ pub fn run() {
                 statuses: Mutex::new(HashMap::new()),
                 activity: Mutex::new(HashMap::new()),
             });
+            app.manage(PendingUpdate::default());
             start_status_watcher(app.handle().clone());
             Ok(())
         })
@@ -455,6 +511,8 @@ pub fn run() {
             open_vscode,
             available_agents,
             save_settings,
+            update_check,
+            update_install,
             memory_mb
         ])
         .build(tauri::generate_context!())

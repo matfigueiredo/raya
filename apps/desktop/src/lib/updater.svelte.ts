@@ -1,6 +1,5 @@
 // In-app updates: checks the signed update feed, downloads with progress, installs and restarts.
-import { check, type Update } from "@tauri-apps/plugin-updater";
-import { relaunch } from "@tauri-apps/plugin-process";
+import { invoke, Channel } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { isPreview } from "./preview";
 
@@ -13,7 +12,6 @@ export const updater = $state<{
   dismissed: boolean;
 }>({ current: "", available: null, phase: "idle", progress: 0, error: "", dismissed: false });
 
-let pending: Update | null = null;
 
 export async function initUpdater() {
   if (isPreview) {
@@ -34,10 +32,9 @@ export async function checkForUpdate(quiet = false) {
   updater.phase = "checking";
   updater.error = "";
   try {
-    const u = await check();
+    const u = await invoke<{ version: string; notes: string } | null>("update_check");
     if (u) {
-      pending = u;
-      updater.available = { version: u.version, notes: u.body ?? "" };
+      updater.available = { version: u.version, notes: u.notes };
       updater.dismissed = false;
       updater.phase = "idle";
     } else {
@@ -51,20 +48,17 @@ export async function checkForUpdate(quiet = false) {
 }
 
 export async function installUpdate() {
-  if (!pending) return;
-  let total = 0;
-  let got = 0;
+  if (!updater.available) return;
   updater.phase = "downloading";
   updater.progress = 0;
+  const ch = new Channel<{ got?: number; total?: number | null; finished?: boolean }>();
+  ch.onmessage = (m) => {
+    if (m.finished) updater.phase = "installing";
+    else if (m.total) updater.progress = Math.min(1, (m.got ?? 0) / m.total);
+  };
   try {
-    await pending.downloadAndInstall((ev) => {
-      if (ev.event === "Started") total = ev.data.contentLength ?? 0;
-      else if (ev.event === "Progress") {
-        got += ev.data.chunkLength;
-        updater.progress = total ? Math.min(1, got / total) : 0;
-      } else if (ev.event === "Finished") updater.phase = "installing";
-    });
-    await relaunch();
+    // The app restarts by itself once the new version is installed.
+    await invoke("update_install", { onEvent: ch });
   } catch (e) {
     updater.phase = "error";
     updater.error = String(e);
