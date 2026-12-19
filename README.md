@@ -3,7 +3,7 @@
 Run several AI coding agents in parallel on **Windows and WSL**: each task gets its own git worktree, branch,
 port and terminal, and the app tells you which agent is working, which one is waiting for you and which one is done.
 
-Built in Rust with Tauri. Pre-release (v0): built for daily use by its author first.
+Built in Rust with Tauri. Download it at [useraya.io](https://useraya.io).
 
 ![Raya v0](docs/img/app-v0.png)
 
@@ -46,3 +46,7 @@ Tests: `cargo test --workspace`. The WSL end-to-end check needs a WSL distro wit
 `cargo test -p raya-core --test wsl_smoke -- --ignored --nocapture`.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE).
