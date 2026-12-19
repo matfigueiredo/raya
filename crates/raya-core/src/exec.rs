@@ -1,0 +1,145 @@
+//! Running commands on either side: plain Windows processes, or inside a WSL distro.
+
+use crate::model::Location;
+use anyhow::{anyhow, Result};
+use std::process::{Command, Output};
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn hidden(mut cmd: Command) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+fn finish(out: Output, what: &str) -> Result<String> {
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
+    } else {
+        let mut err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if err.is_empty() {
+            err = decode_wsl_text(&out.stdout).trim().to_string();
+        }
+        Err(anyhow!("{what} failed: {err}"))
+    }
+}
+
+/// Runs `program args` with `cwd` as working folder, on the side `loc` points to.
+pub fn run(loc: &Location, program: &str, args: &[&str]) -> Result<String> {
+    let what = format!("{program} {}", args.join(" "));
+    let out = match loc {
+        Location::Windows { path } => {
+            let mut cmd = hidden(Command::new(program));
+            cmd.args(args).current_dir(path);
+            cmd.output()?
+        }
+        Location::Wsl { distro, path } => {
+            let mut cmd = hidden(Command::new("wsl.exe"));
+            cmd.args(["-d", distro, "--cd", path, "--exec", program]).args(args);
+            cmd.output()?
+        }
+    };
+    finish(out, &what)
+}
+
+/// Runs a small `sh -c` script inside a WSL distro. Extra values arrive as "$1", "$2"...
+pub fn wsl_sh(distro: &str, script: &str, args: &[&str]) -> Result<String> {
+    let mut cmd = hidden(Command::new("wsl.exe"));
+    cmd.args(["-d", distro, "--exec", "sh", "-c", script, "raya"]).args(args);
+    finish(cmd.output()?, "wsl sh")
+}
+
+/// `wsl.exe` prints its own messages in UTF-16LE; Linux programs print UTF-8.
+pub fn decode_wsl_text(bytes: &[u8]) -> String {
+    let looks_utf16 = bytes.len() >= 2 && bytes.iter().skip(1).step_by(2).take(16).all(|b| *b == 0);
+    if looks_utf16 {
+        let units: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(bytes).to_string()
+    }
+}
+
+/// Installed WSL distros, default first.
+pub fn wsl_distros() -> Vec<String> {
+    let Ok(out) = hidden(Command::new("wsl.exe")).args(["-l", "-q"]).output() else {
+        return vec![];
+    };
+    decode_wsl_text(&out.stdout)
+        .lines()
+        .map(|l| l.trim().trim_matches('\u{feff}').to_string())
+        .filter(|l| !l.is_empty() && !l.starts_with("docker-desktop"))
+        .collect()
+}
+
+pub fn wsl_home(distro: &str) -> Result<String> {
+    wsl_sh(distro, "printf %s \"$HOME\"", &[])
+}
+
+/// The Windows view of a Linux path: `\\wsl.localhost\<distro>\home\...`.
+pub fn wsl_unc(distro: &str, linux_path: &str) -> String {
+    format!(r"\\wsl.localhost\{}{}", distro, linux_path.replace('/', "\\"))
+}
+
+/// Turns a folder the user picked into a Location. `\\wsl.localhost\Distro\...` and
+/// `\\wsl$\Distro\...` become WSL locations; anything else is a Windows folder.
+pub fn location_from_picked(path: &str) -> Location {
+    let p = path.trim_end_matches(['\\', '/']);
+    let lower = p.to_ascii_lowercase();
+    for prefix in [r"\\wsl.localhost\", r"\\wsl$\"] {
+        if lower.starts_with(prefix) {
+            let rest = &p[prefix.len()..];
+            let (distro, tail) = rest.split_once('\\').unwrap_or((rest, ""));
+            let linux = format!("/{}", tail.replace('\\', "/"));
+            return Location::Wsl { distro: distro.to_string(), path: linux };
+        }
+    }
+    Location::Windows { path: p.to_string() }
+}
+
+pub fn user_home_windows() -> String {
+    std::env::var("USERPROFILE").unwrap_or_else(|_| r"C:\Users\Public".into())
+}
+
+/// Finds a program on the Windows PATH.
+pub fn which_windows(program: &str) -> Option<String> {
+    let path = std::env::var("PATH").ok()?;
+    let exts = ["", ".exe", ".cmd", ".bat"];
+    for dir in std::env::split_paths(&path) {
+        for ext in exts {
+            let candidate = dir.join(format!("{program}{ext}"));
+            if candidate.is_file() {
+                return Some(candidate.to_string_lossy().to_string());
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picks_wsl_paths() {
+        assert_eq!(
+            location_from_picked(r"\\wsl.localhost\Ubuntu-22.04\home\m\app\"),
+            Location::Wsl { distro: "Ubuntu-22.04".into(), path: "/home/m/app".into() }
+        );
+        assert_eq!(
+            location_from_picked(r"\\wsl$\Ubuntu\srv"),
+            Location::Wsl { distro: "Ubuntu".into(), path: "/srv".into() }
+        );
+        assert_eq!(location_from_picked(r"C:\code\app"), Location::Windows { path: r"C:\code\app".into() });
+    }
+
+    #[test]
+    fn decodes_utf16() {
+        let bytes: Vec<u8> = "Ubuntu\r\n".encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        assert_eq!(decode_wsl_text(&bytes), "Ubuntu\r\n");
+    }
+}

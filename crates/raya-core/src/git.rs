@@ -1,0 +1,115 @@
+//! Git through the user's own `git` (Windows git for Windows projects, Linux git inside WSL).
+
+use crate::exec::run;
+use crate::model::Location;
+use anyhow::{anyhow, Result};
+use serde::Serialize;
+
+pub struct RepoInfo {
+    pub toplevel: String,
+    pub branch: String,
+}
+
+pub fn repo_info(loc: &Location) -> Result<RepoInfo> {
+    let toplevel = run(loc, "git", &["rev-parse", "--show-toplevel"])
+        .map_err(|_| anyhow!("esta pasta não é um repositório git"))?;
+    let branch = run(loc, "git", &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_else(|_| "main".into());
+    // Windows git prints forward slashes; keep the Windows style for Windows projects.
+    let toplevel = match loc {
+        Location::Windows { .. } => toplevel.replace('/', "\\"),
+        Location::Wsl { .. } => toplevel,
+    };
+    Ok(RepoInfo { toplevel, branch })
+}
+
+pub fn worktree_add(repo: &Location, branch: &str, worktree: &str, base: &str) -> Result<()> {
+    run(repo, "git", &["worktree", "add", "-b", branch, worktree, base])?;
+    Ok(())
+}
+
+pub fn worktree_remove(repo: &Location, worktree: &str) -> Result<()> {
+    run(repo, "git", &["worktree", "remove", "--force", worktree])?;
+    let _ = run(repo, "git", &["worktree", "prune"]);
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FileChange {
+    pub path: String,
+    pub added: Option<u32>,
+    pub removed: Option<u32>,
+    /// "changed", "new" (untracked) or "binary".
+    pub kind: String,
+}
+
+fn merge_base(wt: &Location, base: &str) -> String {
+    run(wt, "git", &["merge-base", base, "HEAD"]).unwrap_or_else(|_| base.to_string())
+}
+
+/// Everything the task changed compared with where it started: commits plus uncommitted work.
+pub fn changes(wt: &Location, base: &str) -> Result<Vec<FileChange>> {
+    let mb = merge_base(wt, base);
+    let mut files = Vec::new();
+    for line in run(wt, "git", &["diff", "--numstat", &mb])?.lines() {
+        let mut parts = line.splitn(3, '\t');
+        let (a, r, p) = (parts.next(), parts.next(), parts.next());
+        if let (Some(a), Some(r), Some(p)) = (a, r, p) {
+            let binary = a == "-";
+            files.push(FileChange {
+                path: p.to_string(),
+                added: a.parse().ok(),
+                removed: r.parse().ok(),
+                kind: if binary { "binary".into() } else { "changed".into() },
+            });
+        }
+    }
+    for line in run(wt, "git", &["status", "--porcelain=v1", "-uall"])?.lines() {
+        if let Some(p) = line.strip_prefix("?? ") {
+            files.push(FileChange { path: p.trim_matches('"').to_string(), added: None, removed: None, kind: "new".into() });
+        }
+    }
+    Ok(files)
+}
+
+pub fn diff(wt: &Location, base: &str) -> Result<String> {
+    let mb = merge_base(wt, base);
+    let mut text = run(wt, "git", &["diff", "--no-color", &mb])?;
+    const LIMIT: usize = 400_000;
+    if text.len() > LIMIT {
+        let mut cut = LIMIT;
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        text.truncate(cut);
+        text.push_str("\n\n… diff cortado: grande demais para mostrar aqui.\n");
+    }
+    Ok(text)
+}
+
+pub fn is_dirty(loc: &Location) -> Result<bool> {
+    Ok(!run(loc, "git", &["status", "--porcelain"])?.trim().is_empty())
+}
+
+/// Merges the task branch into the base branch in the main checkout.
+pub fn merge_into_base(repo: &Location, wt: &Location, base: &str, branch: &str) -> Result<String> {
+    if is_dirty(wt)? {
+        return Err(anyhow!(
+            "a tarefa tem mudanças sem commit. Peça ao agente para fazer o commit (ou faça você) e tente de novo"
+        ));
+    }
+    let current = run(repo, "git", &["rev-parse", "--abbrev-ref", "HEAD"])?;
+    if current != base {
+        return Err(anyhow!("a pasta principal está na branch {current}; troque para {base} antes de juntar"));
+    }
+    if is_dirty(repo)? {
+        return Err(anyhow!("a pasta principal tem mudanças sem commit; resolva antes de juntar"));
+    }
+    run(repo, "git", &["merge", "--no-edit", branch])
+}
+
+/// Pushes the branch and opens a pull request with the GitHub CLI.
+pub fn open_pr(wt: &Location, branch: &str, base: &str) -> Result<String> {
+    run(wt, "git", &["push", "-u", "origin", branch])?;
+    run(wt, "gh", &["pr", "create", "--fill", "--base", base, "--head", branch])
+        .map_err(|e| anyhow!("o push foi feito, mas não deu para abrir o PR com o gh: {e}"))
+}

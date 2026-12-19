@@ -1,0 +1,364 @@
+mod memory;
+
+use raya_core::exec;
+use raya_core::git::{self, FileChange};
+use raya_core::store::Store;
+use raya_core::tasks::{self, Launch, NewTask};
+use raya_core::{AppState, Location, Project, Task};
+use raya_pty::{PtyManager, SpawnSpec};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::Duration;
+use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_notification::NotificationExt;
+
+type CmdResult<T> = Result<T, String>;
+
+fn err<E: std::fmt::Display>(e: E) -> String {
+    e.to_string()
+}
+
+struct App {
+    store: Store,
+    state: Mutex<AppState>,
+    pty: PtyManager,
+    /// task id -> status file Windows can read.
+    watched: Mutex<HashMap<String, String>>,
+    /// task id -> last status seen.
+    statuses: Mutex<HashMap<String, String>>,
+}
+
+impl App {
+    fn save(&self, state: &AppState) -> CmdResult<()> {
+        self.store.save(state).map_err(err)
+    }
+
+    fn project_and_task(&self, task_id: &str) -> CmdResult<(Project, Task)> {
+        let st = self.state.lock().unwrap();
+        let task = st.tasks.iter().find(|t| t.id == task_id).cloned().ok_or("tarefa não encontrada")?;
+        let project = st.projects.iter().find(|p| p.id == task.project_id).cloned().ok_or("projeto não encontrado")?;
+        Ok((project, task))
+    }
+}
+
+#[derive(Serialize)]
+struct StateView {
+    projects: Vec<Project>,
+    tasks: Vec<Task>,
+    statuses: HashMap<String, String>,
+    distros: Vec<String>,
+}
+
+#[derive(Serialize, Clone)]
+struct StatusEvent {
+    task_id: String,
+    status: String,
+}
+
+#[derive(Serialize, Clone)]
+struct ExitEvent {
+    id: String,
+    code: Option<u32>,
+}
+
+#[tauri::command]
+async fn get_state(app: State<'_, App>) -> CmdResult<StateView> {
+    let st = app.state.lock().unwrap().clone();
+    Ok(StateView {
+        projects: st.projects,
+        tasks: st.tasks,
+        statuses: app.statuses.lock().unwrap().clone(),
+        distros: exec::wsl_distros(),
+    })
+}
+
+#[tauri::command]
+async fn add_project(app: State<'_, App>, path: String, distro: Option<String>) -> CmdResult<Project> {
+    let path = path.trim().to_string();
+    // A Linux path typed by hand ("/home/me/app" or "~/app") belongs to the chosen WSL distro.
+    let picked = if path.starts_with('/') || path.starts_with('~') {
+        let distro = distro.or_else(|| exec::wsl_distros().into_iter().next()).ok_or("nenhuma distro WSL encontrada")?;
+        let linux = if let Some(rest) = path.strip_prefix('~') {
+            format!("{}{}", exec::wsl_home(&distro).map_err(err)?, rest)
+        } else {
+            path.clone()
+        };
+        Location::Wsl { distro, path: linux }
+    } else {
+        exec::location_from_picked(&path)
+    };
+    let info = git::repo_info(&picked).map_err(err)?;
+    let location = picked.with_path(info.toplevel.clone());
+    let name = info.toplevel.rsplit(['/', '\\']).next().unwrap_or("projeto").to_string();
+    let mut st = app.state.lock().unwrap();
+    if st.projects.iter().any(|p| p.location == location) {
+        return Err("esse projeto já está na lista".into());
+    }
+    let project = Project { id: uuid::Uuid::new_v4().to_string(), name, location, base_branch: info.branch };
+    st.projects.push(project.clone());
+    app.save(&st)?;
+    Ok(project)
+}
+
+#[tauri::command]
+async fn remove_project(app: State<'_, App>, project_id: String) -> CmdResult<()> {
+    let mut st = app.state.lock().unwrap();
+    if st.tasks.iter().any(|t| t.project_id == project_id) {
+        return Err("apague as tarefas do projeto antes de removê-lo".into());
+    }
+    st.projects.retain(|p| p.id != project_id);
+    app.save(&st)
+}
+
+#[tauri::command]
+async fn create_task(app: State<'_, App>, input: NewTask) -> CmdResult<Task> {
+    let (snapshot, project) = {
+        let st = app.state.lock().unwrap();
+        let p = st.projects.iter().find(|p| p.id == input.project_id).cloned().ok_or("projeto não encontrado")?;
+        (st.clone(), p)
+    };
+    let task = tasks::create_task(&snapshot, &project, &input).map_err(err)?;
+    let mut st = app.state.lock().unwrap();
+    st.tasks.push(task.clone());
+    app.save(&st)?;
+    Ok(task)
+}
+
+#[tauri::command]
+async fn delete_task(app: State<'_, App>, task_id: String) -> CmdResult<()> {
+    let (project, task) = app.project_and_task(&task_id)?;
+    app.watched.lock().unwrap().remove(&task_id);
+    tasks::remove_task(&project, &task).map_err(err)?;
+    let mut st = app.state.lock().unwrap();
+    st.tasks.retain(|t| t.id != task_id);
+    app.save(&st)
+}
+
+fn spawn_terminal(
+    handle: &AppHandle,
+    app: &App,
+    term_id: &str,
+    launch: Launch,
+    cols: u16,
+    rows: u16,
+    on_data: Channel<InvokeResponseBody>,
+    task_id: Option<String>,
+) -> CmdResult<()> {
+    let spec = SpawnSpec { program: launch.program, args: launch.args, cwd: launch.cwd, env: launch.env, cols, rows };
+    let h = handle.clone();
+    let id = term_id.to_string();
+    app.pty
+        .spawn(
+            term_id,
+            spec,
+            move |bytes| {
+                let _ = on_data.send(InvokeResponseBody::Raw(bytes));
+            },
+            move |code| {
+                let _ = h.emit("pty-exit", ExitEvent { id, code });
+                if let Some(task_id) = task_id {
+                    let state = h.state::<App>();
+                    state.watched.lock().unwrap().remove(&task_id);
+                    state.statuses.lock().unwrap().insert(task_id.clone(), "idle".into());
+                    let _ = h.emit("task-status", StatusEvent { task_id, status: "idle".into() });
+                }
+            },
+        )
+        .map_err(err)
+}
+
+#[tauri::command]
+async fn open_task_terminal(
+    handle: AppHandle,
+    app: State<'_, App>,
+    task_id: String,
+    term_id: String,
+    cols: u16,
+    rows: u16,
+    on_data: Channel<InvokeResponseBody>,
+) -> CmdResult<()> {
+    let (project, task) = app.project_and_task(&task_id)?;
+    let launch = tasks::task_launch(&project, &task, task.started).map_err(err)?;
+    spawn_terminal(&handle, &app, &term_id, launch, cols, rows, on_data, Some(task_id.clone()))?;
+    if let Ok(file) = tasks::status_file(&project.location, &task.id) {
+        app.watched.lock().unwrap().insert(task_id.clone(), file);
+    }
+    let mut st = app.state.lock().unwrap();
+    if let Some(t) = st.tasks.iter_mut().find(|t| t.id == task_id) {
+        t.started = true;
+    }
+    app.save(&st)
+}
+
+#[tauri::command]
+async fn open_shell(
+    handle: AppHandle,
+    app: State<'_, App>,
+    project_id: String,
+    task_id: Option<String>,
+    term_id: String,
+    cols: u16,
+    rows: u16,
+    on_data: Channel<InvokeResponseBody>,
+) -> CmdResult<()> {
+    let (location, folder) = {
+        let st = app.state.lock().unwrap();
+        let p = st.projects.iter().find(|p| p.id == project_id).ok_or("projeto não encontrado")?;
+        let folder = task_id
+            .as_ref()
+            .and_then(|id| st.tasks.iter().find(|t| &t.id == id))
+            .map(|t| t.worktree.clone())
+            .unwrap_or_else(|| p.location.path().to_string());
+        (p.location.clone(), folder)
+    };
+    let launch = tasks::shell_launch(&location, &folder);
+    spawn_terminal(&handle, &app, &term_id, launch, cols, rows, on_data, None)
+}
+
+#[tauri::command]
+fn pty_write(app: State<'_, App>, id: String, data: String) -> CmdResult<()> {
+    app.pty.write(&id, data.as_bytes()).map_err(err)
+}
+
+#[tauri::command]
+fn pty_resize(app: State<'_, App>, id: String, cols: u16, rows: u16) -> CmdResult<()> {
+    app.pty.resize(&id, cols, rows).map_err(err)
+}
+
+#[tauri::command]
+fn pty_kill(app: State<'_, App>, id: String) -> CmdResult<()> {
+    app.pty.kill(&id).map_err(err)
+}
+
+fn task_location(project: &Project, task: &Task) -> Location {
+    project.location.with_path(task.worktree.clone())
+}
+
+#[tauri::command]
+async fn task_changes(app: State<'_, App>, task_id: String) -> CmdResult<Vec<FileChange>> {
+    let (project, task) = app.project_and_task(&task_id)?;
+    git::changes(&task_location(&project, &task), &project.base_branch).map_err(err)
+}
+
+#[tauri::command]
+async fn task_diff(app: State<'_, App>, task_id: String) -> CmdResult<String> {
+    let (project, task) = app.project_and_task(&task_id)?;
+    git::diff(&task_location(&project, &task), &project.base_branch).map_err(err)
+}
+
+#[tauri::command]
+async fn task_merge(app: State<'_, App>, task_id: String) -> CmdResult<String> {
+    let (project, task) = app.project_and_task(&task_id)?;
+    git::merge_into_base(&project.location, &task_location(&project, &task), &project.base_branch, &task.branch)
+        .map_err(err)
+}
+
+#[tauri::command]
+async fn task_pr(app: State<'_, App>, task_id: String) -> CmdResult<String> {
+    let (project, task) = app.project_and_task(&task_id)?;
+    git::open_pr(&task_location(&project, &task), &task.branch, &project.base_branch).map_err(err)
+}
+
+#[tauri::command]
+async fn open_vscode(app: State<'_, App>, task_id: String) -> CmdResult<()> {
+    let (project, task) = app.project_and_task(&task_id)?;
+    tasks::open_in_vscode(&project.location, &task.worktree).map_err(err)
+}
+
+#[tauri::command]
+async fn memory_mb() -> CmdResult<u64> {
+    Ok(memory::app_memory_bytes() / (1024 * 1024))
+}
+
+/// Reads each running task's status file and tells the UI (and Windows) when it changes.
+fn start_status_watcher(handle: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(700));
+        let app = handle.state::<App>();
+        let watched: Vec<(String, String)> =
+            app.watched.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        for (task_id, file) in watched {
+            let Ok(raw) = std::fs::read_to_string(&file) else { continue };
+            let status = raw.trim().to_string();
+            if status.is_empty() {
+                continue;
+            }
+            let changed = {
+                let mut map = app.statuses.lock().unwrap();
+                let prev = map.insert(task_id.clone(), status.clone());
+                prev.as_deref() != Some(status.as_str())
+            };
+            if !changed {
+                continue;
+            }
+            let _ = handle.emit("task-status", StatusEvent { task_id: task_id.clone(), status: status.clone() });
+            if status == "waiting" || status == "done" {
+                let focused = handle
+                    .get_webview_window("main")
+                    .and_then(|w| w.is_focused().ok())
+                    .unwrap_or(false);
+                if !focused {
+                    let title = app
+                        .state
+                        .lock()
+                        .unwrap()
+                        .tasks
+                        .iter()
+                        .find(|t| t.id == task_id)
+                        .map(|t| t.title.clone())
+                        .unwrap_or_default();
+                    let body = if status == "waiting" { "está esperando você" } else { "terminou" };
+                    let _ = handle.notification().builder().title("Raya").body(format!("{title} {body}")).show();
+                }
+            }
+        }
+    });
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            let store = Store::new(&dir);
+            let state = store.load();
+            app.manage(App {
+                store,
+                state: Mutex::new(state),
+                pty: PtyManager::new(),
+                watched: Mutex::new(HashMap::new()),
+                statuses: Mutex::new(HashMap::new()),
+            });
+            start_status_watcher(app.handle().clone());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_state,
+            add_project,
+            remove_project,
+            create_task,
+            delete_task,
+            open_task_terminal,
+            open_shell,
+            pty_write,
+            pty_resize,
+            pty_kill,
+            task_changes,
+            task_diff,
+            task_merge,
+            task_pr,
+            open_vscode,
+            memory_mb
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building Raya")
+        .run(|handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                handle.state::<App>().pty.kill_all();
+            }
+        });
+}

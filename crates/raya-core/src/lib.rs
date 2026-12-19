@@ -1,0 +1,9 @@
+//! Raya's core: projects, tasks, worktrees and the bridge to WSL. No UI code here.
+
+pub mod exec;
+pub mod git;
+pub mod model;
+pub mod store;
+pub mod tasks;
+
+pub use model::*;

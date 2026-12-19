@@ -1,0 +1,25 @@
+[package]
+name = "raya-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Raya: run coding agents in parallel on Windows and WSL"
+
+[lib]
+name = "raya_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+raya-core = { path = "../../../crates/raya-core" }
+raya-pty = { path = "../../../crates/raya-pty" }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
+sysinfo = "0.40"

@@ -1,0 +1,99 @@
+import { invoke, Channel } from "@tauri-apps/api/core";
+
+export type Location =
+  | { kind: "windows"; path: string }
+  | { kind: "wsl"; distro: string; path: string };
+
+export type Agent = "claude" | "codex" | "shell";
+export type Status = "working" | "waiting" | "done" | "idle";
+
+export interface Project {
+  id: string;
+  name: string;
+  location: Location;
+  base_branch: string;
+}
+
+export interface Task {
+  id: string;
+  project_id: string;
+  title: string;
+  prompt: string;
+  branch: string;
+  worktree: string;
+  agent: Agent;
+  port: number;
+  install_deps: boolean;
+  created_at: number;
+  started: boolean;
+}
+
+export interface StateView {
+  projects: Project[];
+  tasks: Task[];
+  statuses: Record<string, Status>;
+  distros: string[];
+}
+
+export interface FileChange {
+  path: string;
+  added: number | null;
+  removed: number | null;
+  kind: "changed" | "new" | "binary";
+}
+
+export interface NewTaskInput {
+  project_id: string;
+  prompt: string;
+  agent: Agent;
+  branch: string | null;
+  install_deps: boolean;
+}
+
+export const api = {
+  getState: () => invoke<StateView>("get_state"),
+  addProject: (path: string, distro: string | null) => invoke<Project>("add_project", { path, distro }),
+  removeProject: (projectId: string) => invoke<void>("remove_project", { projectId }),
+  createTask: (input: NewTaskInput) => invoke<Task>("create_task", { input }),
+  deleteTask: (taskId: string) => invoke<void>("delete_task", { taskId }),
+  openTaskTerminal: (taskId: string, termId: string, cols: number, rows: number, onData: Channel<unknown>) =>
+    invoke<void>("open_task_terminal", { taskId, termId, cols, rows, onData }),
+  openShell: (
+    projectId: string,
+    taskId: string | null,
+    termId: string,
+    cols: number,
+    rows: number,
+    onData: Channel<unknown>,
+  ) => invoke<void>("open_shell", { projectId, taskId, termId, cols, rows, onData }),
+  ptyWrite: (id: string, data: string) => invoke<void>("pty_write", { id, data }),
+  ptyResize: (id: string, cols: number, rows: number) => invoke<void>("pty_resize", { id, cols, rows }),
+  ptyKill: (id: string) => invoke<void>("pty_kill", { id }),
+  taskChanges: (taskId: string) => invoke<FileChange[]>("task_changes", { taskId }),
+  taskDiff: (taskId: string) => invoke<string>("task_diff", { taskId }),
+  taskMerge: (taskId: string) => invoke<string>("task_merge", { taskId }),
+  taskPr: (taskId: string) => invoke<string>("task_pr", { taskId }),
+  openVscode: (taskId: string) => invoke<void>("open_vscode", { taskId }),
+  memoryMb: () => invoke<number>("memory_mb"),
+};
+
+export function locationLabel(loc: Location): string {
+  return loc.kind === "wsl" ? `WSL · ${loc.distro}` : "Windows";
+}
+
+export const agentLabel: Record<Agent, string> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  shell: "Terminal",
+};
+
+export const statusLabel: Record<Status, string> = {
+  working: "trabalhando",
+  waiting: "esperando você",
+  done: "pronto",
+  idle: "parado",
+};
+
+export function errorText(e: unknown): string {
+  return typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
+}

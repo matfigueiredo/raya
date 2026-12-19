@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="meta.title">Raya: run coding agents in parallel on Windows and WSL</title>
+<meta name="description" data-i18n-content="meta.description" content="Raya is a light desktop app for running several coding agents at once on Windows and WSL. Each task gets its own git worktree, branch and terminal. Pre-release.">
+<meta name="theme-color" content="#0E1013">
+<meta property="og:title" content="Raya">
+<meta property="og:description" data-i18n-content="meta.description" content="Raya is a light desktop app for running several coding agents at once on Windows and WSL. Each task gets its own git worktree, branch and terminal. Pre-release.">
+<link rel="icon" type="image/svg+xml" href="assets/raya-logo-cor.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main" data-i18n="nav.skip">Skip to content</a>
+
+<header class="nav" id="top">
+  <div class="wrap nav__inner">
+    <a class="brand" href="#top" aria-label="Raya">
+      <img src="assets/raya-icone.svg" width="28" height="28" alt="">
+      <span>Raya</span>
+    </a>
+    <nav class="nav__links" aria-label="Main" data-i18n-aria="nav.label">
+      <a href="#how" data-i18n="nav.how">How it works</a>
+      <a href="#features" data-i18n="nav.features">Features</a>
+      <a href="#wsl">WSL</a>
+    </nav>
+    <div class="nav__end">
+      <div class="lang" role="group" aria-label="Language" data-i18n-aria="lang.label">
+        <button type="button" data-lang="en" aria-pressed="true" aria-label="English">EN</button>
+        <button type="button" data-lang="pt" aria-pressed="false" aria-label="Português (Brasil)">PT</button>
+      </div>
+      <!-- TODO: project link -->
+      <a class="btn btn--ghost btn--sm nav__follow" href="#" data-i18n="cta.follow">Follow the project</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+
+<!-- Hero -->
+<section class="hero">
+  <div class="wrap">
+    <div class="hero__copy">
+      <h1 data-i18n="hero.title">Run coding agents in parallel on Windows and WSL.</h1>
+      <p class="lead" data-i18n="hero.sub">Each task gets its own git worktree, branch and terminal. Put Claude Code on three tasks, keep working on a fourth, and review every change when it’s ready.</p>
+      <div class="hero__actions">
+        <p class="soon"><span class="dot dot--work" aria-hidden="true"></span><span data-i18n="cta.soon">Coming soon for Windows &amp; Linux</span></p>
+        <!-- TODO: project link -->
+        <a class="btn btn--primary" href="#" data-i18n="cta.follow">Follow the project</a>
+        <a class="btn btn--ghost" href="#how" data-i18n="cta.how">See how it works</a>
+      </div>
+      <p class="hero__meta" data-i18n="hero.meta">Pre-release · Written in Rust</p>
+    </div>
+  </div>
+
+  <div class="wrap wrap--wide">
+    <figure class="shot">
+      <div class="app" data-mode="tabs">
+        <div class="app__title">
+          <div class="app__brand" aria-hidden="true"><img src="assets/raya-icone.svg" width="16" height="16" alt="">Raya</div>
+          <div class="seg" role="group" aria-label="View mode" data-i18n-aria="app.modeLabel"><button type="button" class="seg__btn" data-mode="tabs" aria-pressed="true" data-i18n="app.tabs">Tabs</button><button type="button" class="seg__btn" data-mode="canvas" aria-pressed="false" data-i18n="app.canvas">Canvas</button></div>
+          <div class="app__search" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg><span data-i18n="app.search">Search tasks, projects or commands</span><kbd>Ctrl K</kbd></div>
+          <div class="app__win" aria-hidden="true"><i class="w-min"></i><i class="w-max"></i><i class="w-close"></i></div>
+        </div>
+
+        <div class="app__body" aria-hidden="true">
+         <div class="app__tabsview">
+          <div class="app__side">
+            <div class="side__head" data-i18n="app.projects">Projects</div>
+            <div class="proj proj--open"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg><b>shop-web</b><span class="tag tag--wsl">WSL · Ubuntu</span></div>
+            <div class="tasks">
+              <div class="task task--active"><span class="dot dot--work dot--ring"></span><div><b>checkout-webhook</b><small data-i18n="app.t1">Claude Code · editing 3 files</small></div></div>
+              <div class="task"><span class="dot dot--wait"></span><div><b>login-loop <em class="pill--wait" data-i18n="app.waiting">waiting for you</em></b><small data-i18n="app.t2">Claude Code · asked for permission</small></div></div>
+              <div class="task"><span class="dot dot--done"></span><div><b>api-types</b><small><span data-i18n="app.t3">Claude Code · done</span> · <span class="add">+212</span> <span class="del">−88</span></small></div></div>
+            </div>
+            <div class="proj"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg><b>docs-site</b><span class="dot dot--wait"></span><span class="tag tag--win">Windows</span></div>
+            <div class="proj"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg><b>mobile-api</b><span class="tag tag--wsl">WSL · Ubuntu</span></div>
+            <div class="side__new"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg><span data-i18n="app.newtask">New task</span><kbd>Ctrl N</kbd></div>
+          </div>
+
+          <div class="app__main">
+            <div class="tabs">
+              <span class="tab tab--on"><span class="dot dot--work"></span>checkout-webhook · Claude</span>
+              <span class="tab"><span class="dot dot--wait"></span>login-loop · Claude</span>
+              <span class="tab"><span class="dot dot--done"></span>api-types · Claude</span>
+              <span class="tab"><span class="mono">&gt;_</span>bash · ubuntu</span>
+            </div>
+            <div class="ctx mono">
+              <span class="hi">feat/checkout-webhook</span>
+              <span>~/raya/shop-web/checkout-webhook</span>
+              <span><span data-i18n="app.port">port</span> <span class="hi">3101</span></span>
+              <span class="ctx__wsl">WSL · Ubuntu-24.04</span>
+            </div>
+            <div class="term mono">
+              <div><span class="ok">dev@ubuntu</span><span class="mut">:~/raya/shop-web/checkout-webhook$</span> claude</div>
+              <div class="prompt" data-i18n="app.prompt">&gt; Handle the payment gateway webhook and show the order status on the confirmation page.</div>
+              <div class="step"><span class="ok">●</span> <span data-i18n="app.read">Reading</span> src/checkout/PaymentStep.tsx</div>
+              <div class="step"><span class="ok">●</span> <span data-i18n="app.read">Reading</span> src/api/payments.ts</div>
+              <div class="step"><span class="ok">●</span> <span data-i18n="app.edit">Editing</span> src/api/payments.ts <span class="add">+48</span> <span class="del">−6</span></div>
+              <div class="step"><span class="ok">●</span> <span data-i18n="app.run">Running</span> npm test -- payments</div>
+              <div class="step step--out" data-i18n="app.tests">14 tests passed</div>
+              <div class="step"><span class="ok">●</span> <span data-i18n="app.edit">Editing</span> src/checkout/PaymentStep.tsx <span class="add">+73</span> <span class="del">−12</span></div>
+              <div class="step"><span class="spin">◐</span> <span data-i18n="app.create">Creating</span> src/checkout/OrderStatus.tsx<span class="caret"></span></div>
+            </div>
+            <div class="input"><span data-i18n="app.input">Message the agent for this task…</span><small data-i18n="app.enter">Enter sends · Shift Enter new line</small></div>
+          </div>
+
+          <div class="app__changes">
+            <div class="ch__h" data-i18n="app.changes">Changes · 3 files</div>
+            <div class="files mono">
+              <div><span>api/payments.ts</span><span><span class="add">+48</span> <span class="del">−6</span></span></div>
+              <div><span>checkout/PaymentStep.tsx</span><span><span class="add">+73</span> <span class="del">−12</span></span></div>
+              <div><span>checkout/OrderStatus.tsx</span><span class="add" data-i18n="app.new">new</span></div>
+            </div>
+            <div class="ch__btns">
+              <span class="mbtn" data-i18n="app.diff">View diff</span>
+              <span class="mbtn" data-i18n="app.vscode">Open in VS Code</span>
+              <span class="mbtn mbtn--pri" data-i18n="app.merge">Merge into main</span>
+              <span class="mbtn" data-i18n="app.pr">Open PR</span>
+            </div>
+            <div class="ch__h" data-i18n="app.env">Task environment</div>
+            <dl class="env">
+              <div><dt data-i18n="app.devserver">Dev server</dt><dd class="add">● localhost:3101</dd></div>
+              <div><dt>.env</dt><dd data-i18n="app.envcopy">copied from main</dd></div>
+              <div><dt data-i18n="app.db">Database</dt><dd class="mono">shop_checkout_webhook</dd></div>
+              <div><dt data-i18n="app.disk">Disk</dt><dd data-i18n="app.diskv">Linux (fast)</dd></div>
+            </dl>
+            <div class="waitcard">
+              <b><span class="dot dot--wait"></span><span data-i18n="app.wtitle">login-loop is waiting for you</span></b>
+              <p data-i18n="app.wbody">Claude wants to run <code>npm run db:migrate</code>.</p>
+              <div><span class="mbtn mbtn--amber" data-i18n="app.wopen">Open task</span><span class="mbtn mbtn--line" data-i18n="app.wlater">Later</span></div>
+            </div>
+          </div>
+
+         </div>
+
+         <!-- Canvas (Tela livre) view -->
+         <div class="app__canvas">
+          <div class="cvs-rail">
+            <span class="rail__p rail__p--on">sw</span>
+            <span class="rail__p">ds<i></i></span>
+            <span class="rail__p">ma</span>
+          </div>
+          <div class="cvs-viewport">
+           <div class="stage">
+            <svg class="stage__links fade-late" width="1160" height="530" viewBox="0 0 1160 530">
+              <path d="M510 92 L 650 92" stroke-dasharray="6 5"/>
+              <path d="M510 236 C 580 236, 580 336, 650 336"/>
+              <path d="M150 330 L 150 298"/>
+              <circle cx="650" cy="92" r="4"/><circle cx="650" cy="336" r="4"/><circle cx="150" cy="298" r="4"/>
+            </svg>
+            <span class="link-label fade-late" style="left:516px;top:64px" data-i18n="cv.l1">reviews when done</span>
+            <span class="link-label fade-late" style="left:548px;top:272px" data-i18n="cv.l2">port 3101</span>
+            <span class="link-label fade-late" style="left:162px;top:304px" data-i18n="cv.l3">context</span>
+
+            <section class="card card--term card--main" data-from="0" style="left:40px;top:28px;width:470px;height:270px">
+              <div class="card__bar"><span class="dot dot--work"></span><b>checkout-webhook</b><small>Claude Code · WSL</small><em class="ok" data-i18n="st.work">working</em></div>
+              <div class="card__term mono">
+                <div><span class="ok">●</span> <span data-i18n="app.edit">Editing</span> src/api/payments.ts <span class="add">+48</span> <span class="del">−6</span></div>
+                <div><span class="ok">●</span> <span data-i18n="app.run">Running</span> npm test -- payments</div>
+                <div class="step--out" data-i18n="app.tests">14 tests passed</div>
+                <div><span class="ok">●</span> <span data-i18n="app.edit">Editing</span> src/checkout/PaymentStep.tsx</div>
+                <div><span class="spin">◐</span> <span data-i18n="app.create">Creating</span> src/checkout/OrderStatus.tsx …</div>
+              </div>
+              <div class="card__input" data-i18n="cv.input">Message the agent…</div>
+            </section>
+
+            <section class="card card--term" data-from="3" style="left:650px;top:20px;width:350px;height:156px">
+              <div class="card__bar"><span class="dot dot--idle"></span><b data-i18n="cv.rev">reviewer</b><small>Claude Code · WSL</small><em data-i18n="cv.hold">on hold</em></div>
+              <div class="card__term mono mut">
+                <div data-i18n="cv.rev1">Role: review the checkout-webhook diff</div>
+                <div data-i18n="cv.rev2">Starts when the linked task is done.</div>
+                <div class="hi" data-i18n="cv.rev3">Checklist: tests · webhook security · copy</div>
+              </div>
+            </section>
+
+            <section class="card card--prev" data-from="ctx" style="left:650px;top:226px;width:350px;height:224px">
+              <div class="card__bar"><b data-i18n="cv.preview">Preview</b><span class="url mono">localhost:3101/checkout/done</span></div>
+              <div class="page">
+                <div class="page__h" data-i18n="cv.order">Order #1042</div>
+                <span class="page__ok" data-i18n="cv.paid">Payment confirmed</span>
+                <i style="width:82%"></i><i style="width:64%"></i><i style="width:72%"></i>
+                <span class="page__btn" data-i18n="cv.track">Track order</span>
+              </div>
+            </section>
+
+            <section class="card card--note" data-from="1" style="left:40px;top:330px;width:250px;height:164px">
+              <b data-i18n="cv.plan">Plan: payment webhook</b>
+              <ul>
+                <li class="done" data-i18n="cv.p1">Webhook route</li>
+                <li class="done" data-i18n="cv.p2">Payment tests</li>
+                <li data-i18n="cv.p3">Order status page</li>
+                <li data-i18n="cv.p4">Payment approved message</li>
+              </ul>
+            </section>
+
+            <section class="card card--term card--mini" data-from="2" style="left:320px;top:340px;width:220px;height:100px">
+              <div class="card__bar"><span class="dot dot--done"></span><b>api-types</b><em class="ok" data-i18n="st.done">done</em></div>
+              <div class="card__mini"><span><span data-i18n="cv.files7">7 files</span> · <span class="add">+212</span> <span class="del">−88</span></span><small data-i18n="cv.clickdiff">Click to review the diff</small></div>
+            </section>
+           </div>
+
+           <div class="cvs-toolbar fade-late">
+             <span class="tb tb--on">+ Terminal</span>
+             <span class="tb" data-i18n="cv.addnote">+ Note</span>
+             <span class="tb" data-i18n="cv.addprev">+ Preview</span>
+             <span class="tb tb--x" data-i18n="cv.connect">Connect</span>
+             <span class="tb__sep tb--x"></span>
+             <span class="tb tb--x" data-i18n="cv.arrange">Arrange in tabs</span>
+             <span class="tb tb--zoom">100%</span>
+           </div>
+           <div class="cvs-minimap fade-late">
+             <i style="left:8%;top:10%;width:40%;height:44%" class="mm--on"></i>
+             <i style="left:53%;top:8%;width:32%;height:26%"></i>
+             <i style="left:53%;top:42%;width:32%;height:40%" class="mm--light"></i>
+             <i style="left:8%;top:62%;width:22%;height:30%" class="mm--note"></i>
+             <i style="left:31%;top:64%;width:19%;height:18%"></i>
+             <span></span>
+           </div>
+          </div>
+         </div>
+        </div>
+
+        <div class="app__status" aria-hidden="true">
+          <span><span class="ok">●</span> <span data-i18n="app.s1">WSL Ubuntu-24.04 connected</span></span>
+          <span data-i18n="app.s2">2 agents running</span>
+          <span class="amber" data-i18n="app.s3">1 waiting for you</span>
+          <span class="app__mem" data-i18n="app.s4">Raya using 68 MB</span>
+        </div>
+        <div class="demo-click" aria-hidden="true"></div>
+        <svg class="demo-cursor" aria-hidden="true" width="22" height="24" viewBox="0 0 22 24"><path d="M3 2.5v17.2l4.6-4.3 3 6.6 3.1-1.4-3-6.5 6.3-.2z" fill="#F4F5F7" stroke="#0B0D10" stroke-width="1.4" stroke-linejoin="round"/></svg>
+      </div>
+      <figcaption data-i18n="hero.caption">Design preview of the main window switching between Tabs and Canvas. Raya is in development; the projects and numbers on screen are examples.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- Problem -->
+<section class="sec problem">
+  <div class="wrap split">
+    <h2 data-i18n="problem.title">There are good tools for this on a Mac. On Windows, you make do.</h2>
+    <div class="prose">
+      <p data-i18n="problem.p1">Orca, Conductor and Maestri made it normal to run several agents side by side on macOS. On Windows and WSL, what exists is slow or arrives later as an afterthought.</p>
+      <p data-i18n="problem.p2">In practice that means four terminal windows, worktrees made by hand, two dev servers fighting over port 3000 and a repo under <code>/mnt/c</code> that takes forever to install.</p>
+      <p data-i18n="problem.p3">Raya is built for that side first.</p>
+    </div>
+  </div>
+</section>
+
+<!-- How it works -->
+<section class="sec" id="how">
+  <div class="wrap">
+    <h2 class="sec__title" data-i18n="how.title">From task to merge in four steps</h2>
+    <ol class="steps">
+      <li>
+        <span class="steps__n mono">1</span>
+        <h3 data-i18n="how.s1t">Create a task</h3>
+        <p data-i18n="how.s1p">Name it and pick the project. Raya creates a git worktree and a branch just for it.</p>
+        <code class="steps__d">feat/checkout-webhook</code>
+      </li>
+      <li>
+        <span class="steps__n mono">2</span>
+        <h3 data-i18n="how.s2t">It gets its own environment</h3>
+        <p data-i18n="how.s2p">A port for the dev server, a copy of your <code>.env</code> and, if you want, a database of its own.</p>
+        <code class="steps__d">localhost:3101 · .env</code>
+      </li>
+      <li>
+        <span class="steps__n mono">3</span>
+        <h3 data-i18n="how.s3t">The agent works</h3>
+        <p data-i18n="how.s3p">Claude Code runs in an interactive terminal inside the worktree. Type to it when you need to, or move on to the next task.</p>
+        <code class="steps__d"><span class="dot dot--work"></span><span data-i18n="st.work">working</span></code>
+      </li>
+      <li>
+        <span class="steps__n mono">4</span>
+        <h3 data-i18n="how.s4t">You review and merge</h3>
+        <p data-i18n="how.s4p">Read the diff, open it in VS Code, then merge into main or open a pull request.</p>
+        <code class="steps__d"><span class="add">+121</span> <span class="del">−18</span> · <span data-i18n="how.files">3 files</span></code>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<!-- Features -->
+<section class="sec" id="features">
+  <div class="wrap">
+    <h2 class="sec__title" data-i18n="feat.title">Everything a task needs, in one window</h2>
+    <div class="bento">
+
+      <article class="tile tile--canvas">
+        <div class="tile__text">
+          <h3 data-i18n="feat.canvas.t">Use tabs to focus, or a canvas to spread out</h3>
+          <p data-i18n="feat.canvas.p">Two views over the same work. Tabs keep one agent in front of you. Canvas lets you lay out terminals, notes and a live preview freely, the way you’d spread papers on a desk.</p>
+        </div>
+        <div class="canvas" aria-hidden="true">
+          <div class="cv cv--term"><div class="cv__bar"><span class="dot dot--work"></span>checkout-webhook</div><div class="cv__lines mono"><i style="width:80%"></i><i style="width:62%"></i><i style="width:71%"></i><i class="ok" style="width:40%"></i></div></div>
+          <div class="cv cv--term cv--b"><div class="cv__bar"><span class="dot dot--wait"></span>login-loop</div><div class="cv__lines mono"><i style="width:70%"></i><i style="width:55%"></i><i class="amb" style="width:48%"></i></div></div>
+          <div class="cv cv--note"><b data-i18n="feat.canvas.note">Note</b><span data-i18n="feat.canvas.notep">Check the webhook retry before merging</span></div>
+          <div class="cv cv--prev"><div class="cv__bar mono">localhost:3101</div><div class="cv__page"><i></i><i></i><i></i><span></span></div></div>
+        </div>
+      </article>
+
+      <article class="tile tile--status">
+        <div class="tile__text">
+          <h3 data-i18n="feat.status.t">You hear about it when an agent stops</h3>
+          <p data-i18n="feat.status.p">Every task shows whether it’s working, waiting for you or done. When an agent needs an answer, Windows tells you, even with Raya in the background.</p>
+        </div>
+        <div class="toast" aria-hidden="true">
+          <div class="toast__app"><img src="assets/raya-icone.svg" width="14" height="14" alt="">Raya</div>
+          <b data-i18n="app.wtitle">login-loop is waiting for you</b>
+          <p data-i18n="app.wbody">Claude wants to run <code>npm run db:migrate</code>.</p>
+        </div>
+        <ul class="legend">
+          <li><span class="dot dot--work"></span><span data-i18n="st.work">working</span></li>
+          <li><span class="dot dot--wait"></span><span data-i18n="st.wait">waiting for you</span></li>
+          <li><span class="dot dot--done"></span><span data-i18n="st.done">done</span></li>
+        </ul>
+      </article>
+
+      <article class="tile tile--env">
+        <div class="tile__text">
+          <h3 data-i18n="feat.env.t">Tasks don’t step on each other</h3>
+          <p data-i18n="feat.env.p">Each task has its own worktree and branch, its own port for the dev server and its own copy of <code>.env</code>. Need separate data too? Give it a database of its own.</p>
+        </div>
+        <dl class="env env--lg" aria-label="Example task environment" data-i18n-aria="feat.env.aria">
+          <div><dt data-i18n="feat.env.branch">Branch</dt><dd class="mono">feat/checkout-webhook</dd></div>
+          <div><dt data-i18n="app.devserver">Dev server</dt><dd class="mono add">localhost:3101</dd></div>
+          <div><dt>.env</dt><dd data-i18n="app.envcopy">copied from main</dd></div>
+          <div><dt data-i18n="app.db">Database</dt><dd class="mono">shop_checkout_webhook</dd></div>
+        </dl>
+      </article>
+
+      <article class="tile tile--changes">
+        <div class="tile__text">
+          <h3 data-i18n="feat.changes.t">Review before anything touches main</h3>
+          <p data-i18n="feat.changes.p">The changes panel lists what the agent touched. See the diff, open the worktree in VS Code, merge, or open a pull request.</p>
+        </div>
+        <div class="diff mono" aria-hidden="true">
+          <div class="diff__h">src/api/payments.ts</div>
+          <div class="diff__l"><span>41</span>  const event = parseEvent(req.body)</div>
+          <div class="diff__l diff__l--del"><span>42</span>- if (!event) return</div>
+          <div class="diff__l diff__l--add"><span>42</span>+ if (!event) return res.status(400).end()</div>
+          <div class="diff__l diff__l--add"><span>43</span>+ await orders.markPaid(event.orderId)</div>
+          <div class="diff__l"><span>44</span>  res.status(200).end()</div>
+        </div>
+      </article>
+    </div>
+
+    <ul class="minor">
+      <li>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg>
+        <div><h3 data-i18n="feat.term.t">Real terminals</h3><p data-i18n="feat.term.p">The agent runs in an interactive terminal you can type into. Open a plain shell next to it whenever you need one.</p></div>
+      </li>
+      <li>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><circle cx="16" cy="16" r="3"/><path d="M10.5 10.5l3 3"/></svg>
+        <div><h3 data-i18n="feat.agents.t">Claude Code first, Codex next</h3><p data-i18n="feat.agents.p">Raya starts with Claude Code. Codex support is the next agent on the list.</p></div>
+      </li>
+      <li>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg>
+        <div><h3 data-i18n="feat.list.t">Every project in one list</h3><p data-i18n="feat.list.p">Projects and their tasks sit in the sidebar with a status dot each, so you can tell at a glance who’s waiting on you.</p></div>
+      </li>
+    </ul>
+  </div>
+</section>
+
+<!-- WSL -->
+<section class="sec wsl" id="wsl">
+  <div class="wrap split split--wsl">
+    <div>
+      <h2 data-i18n="wsl.title">On WSL, Raya works inside Linux</h2>
+      <div class="prose">
+        <p data-i18n="wsl.p1">When a project lives in WSL, Raya runs the agent inside Linux and keeps its worktrees on the Linux disk. Installs, builds and tests stay on the fast side.</p>
+        <p data-i18n="wsl.p2">Going through <code>/mnt/c</code> means every file read crosses from Linux to Windows, which is why big installs there crawl. Raya keeps the work off that path. Native Windows projects work too.</p>
+      </div>
+    </div>
+    <div class="paths" aria-label="Where worktrees live" data-i18n-aria="wsl.aria">
+      <div class="path path--good">
+        <span class="path__label" data-i18n="wsl.linux">Linux disk · where Raya puts worktrees</span>
+        <code>~/raya/shop-web/checkout-webhook</code>
+      </div>
+      <div class="path path--slow">
+        <span class="path__label" data-i18n="wsl.mnt">Windows disk seen from WSL · slow for this</span>
+        <code>/mnt/c/Users/you/shop-web</code>
+      </div>
+      <div class="path__foot mono"><span class="ok">●</span> <span data-i18n="app.s1">WSL Ubuntu-24.04 connected</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- Light -->
+<section class="sec light">
+  <div class="wrap split">
+    <h2 data-i18n="light.title">Light enough to leave open all day</h2>
+    <div>
+      <div class="prose">
+        <p data-i18n="light.p1">Raya is written in Rust with Tauri. It draws its interface with the WebView that already ships with Windows, instead of carrying its own copy of Chromium the way Electron apps do.</p>
+        <p data-i18n="light.p2">Our target is under 100 MB of RAM while idle. We haven’t measured it on a release build yet, and we’ll publish the numbers when we do.</p>
+      </div>
+      <dl class="spec">
+        <div><dt data-i18n="light.core">Core</dt><dd>Rust</dd></div>
+        <div><dt data-i18n="light.ui">Interface</dt><dd data-i18n="light.uiv">Tauri + system WebView</dd></div>
+        <div><dt data-i18n="light.mem">Memory target</dt><dd data-i18n="light.memv">under 100 MB idle (goal)</dd></div>
+        <div><dt data-i18n="light.plat">Platforms</dt><dd data-i18n="light.platv">Windows and WSL first · Linux next · Mac later</dd></div>
+      </dl>
+    </div>
+  </div>
+</section>
+
+<!-- Closing call to action -->
+<section class="sec end" id="soon">
+  <div class="wrap">
+    <div class="end__box">
+      <img src="assets/raya-logo-cor.svg" width="64" height="64" alt="">
+      <h2 data-i18n="end.title">Coming soon for Windows and Linux</h2>
+      <p data-i18n="end.p">Raya is in development. Follow the project to hear when the first build is out.</p>
+      <div class="hero__actions hero__actions--center">
+        <!-- TODO: project link -->
+        <a class="btn btn--primary" href="#" data-i18n="cta.follow">Follow the project</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap foot__inner">
+    <a class="brand" href="#top" aria-label="Raya">
+      <img src="assets/raya-icone.svg" width="22" height="22" alt="">
+      <span>Raya</span>
+    </a>
+    <p data-i18n="foot.tag">Parallel coding agents for Windows and WSL. Pre-release.</p>
+    <div class="lang" role="group" aria-label="Language" data-i18n-aria="lang.label">
+      <button type="button" data-lang="en" aria-pressed="true" aria-label="English">EN</button>
+      <button type="button" data-lang="pt" aria-pressed="false" aria-label="Português (Brasil)">PT</button>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

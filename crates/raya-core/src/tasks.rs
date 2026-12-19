@@ -1,0 +1,339 @@
+//! Creating and removing tasks, and working out how to start their terminals.
+
+use crate::exec::{self, user_home_windows, which_windows, wsl_home, wsl_unc};
+use crate::git;
+use crate::model::{Agent, AppState, Location, Project, Task};
+use anyhow::{anyhow, Result};
+use serde::Deserialize;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// What a terminal should run. Mirrors `raya_pty::SpawnSpec` without the size.
+#[derive(Debug, Clone)]
+pub struct Launch {
+    pub program: String,
+    pub args: Vec<String>,
+    pub cwd: Option<String>,
+    pub env: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct NewTask {
+    pub project_id: String,
+    /// What the agent should do. The first line (shortened) becomes the task title.
+    pub prompt: String,
+    pub agent: Agent,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub install_deps: bool,
+}
+
+pub fn slugify(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.to_lowercase().chars() {
+        let c = match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+            'é' | 'ê' | 'è' => 'e',
+            'í' | 'î' => 'i',
+            'ó' | 'ô' | 'õ' | 'ö' => 'o',
+            'ú' | 'ü' => 'u',
+            'ç' => 'c',
+            c => c,
+        };
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    let out = out.trim_matches('-').to_string();
+    let mut words = String::new();
+    for w in out.split('-') {
+        if words.len() + w.len() + 1 > 40 {
+            break;
+        }
+        if !words.is_empty() {
+            words.push('-');
+        }
+        words.push_str(w);
+    }
+    if words.is_empty() { "tarefa".into() } else { words }
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+pub fn allocate_port(state: &AppState) -> u16 {
+    (3100..4000).find(|p| !state.tasks.iter().any(|t| t.port == *p)).unwrap_or(3999)
+}
+
+/// Raya's own folder on the project's side: `~/.raya` in WSL, `%USERPROFILE%\.raya` on Windows.
+/// Returns (path as seen inside that world, same path as Windows can open it).
+fn raya_dir(loc: &Location) -> Result<(String, String)> {
+    match loc {
+        Location::Windows { .. } => {
+            let p = format!(r"{}\.raya", user_home_windows());
+            Ok((p.clone(), p))
+        }
+        Location::Wsl { distro, .. } => {
+            let inside = format!("{}/.raya", wsl_home(distro)?);
+            let unc = wsl_unc(distro, &inside);
+            Ok((inside, unc))
+        }
+    }
+}
+
+fn join(loc: &Location, a: &str, b: &str) -> String {
+    match loc {
+        Location::Windows { .. } => format!(r"{a}\{b}"),
+        Location::Wsl { .. } => format!("{a}/{b}"),
+    }
+}
+
+/// The file the agent's hooks write the task status into, as Windows can read it.
+pub fn status_file(loc: &Location, task_id: &str) -> Result<String> {
+    let (_, win) = raya_dir(loc)?;
+    Ok(format!(r"{win}\status\{task_id}"))
+}
+
+/// Windows can open this path to look at a file in the task's folder.
+pub fn windows_view(loc: &Location, path: &str) -> String {
+    match loc {
+        Location::Windows { .. } => path.to_string(),
+        Location::Wsl { distro, .. } => wsl_unc(distro, path),
+    }
+}
+
+pub fn title_from_prompt(prompt: &str) -> String {
+    let first = prompt.trim().lines().next().unwrap_or("").trim();
+    let mut title: String = first.chars().take(60).collect();
+    if first.chars().count() > 60 {
+        title = title.trim_end().to_string() + "…";
+    }
+    if title.is_empty() { "Nova tarefa".into() } else { title }
+}
+
+pub fn create_task(state: &AppState, project: &Project, input: &NewTask) -> Result<Task> {
+    let title = title_from_prompt(&input.prompt);
+    let slug = slugify(&title.replace('…', ""));
+    let branch = input
+        .branch
+        .clone()
+        .filter(|b| !b.trim().is_empty())
+        .unwrap_or_else(|| format!("raya/{slug}"));
+    let project_slug = slugify(&project.name);
+
+    let worktree = match &project.location {
+        Location::Windows { .. } => format!(r"{}\raya\{}\{}", user_home_windows(), project_slug, slug),
+        Location::Wsl { distro, .. } => format!("{}/raya/{}/{}", wsl_home(distro)?, project_slug, slug),
+    };
+    if state.tasks.iter().any(|t| t.worktree == worktree) {
+        return Err(anyhow!("já existe uma tarefa com esse nome neste projeto"));
+    }
+
+    // Make sure the parent folder exists, then let git create the worktree.
+    let win_view = windows_view(&project.location, &worktree);
+    if let Some(parent) = Path::new(&win_view).parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    git::worktree_add(&project.location, &branch, &worktree, &project.base_branch)?;
+    copy_env_files(&project.location, &worktree);
+
+    Ok(Task {
+        id: uuid::Uuid::new_v4().to_string(),
+        project_id: project.id.clone(),
+        title,
+        prompt: input.prompt.trim().to_string(),
+        branch,
+        worktree,
+        agent: input.agent,
+        port: allocate_port(state),
+        install_deps: input.install_deps,
+        created_at: now(),
+        started: false,
+    })
+}
+
+/// Copies `.env*` files from the main checkout into the new worktree (never overwrites).
+fn copy_env_files(repo: &Location, worktree: &str) {
+    match repo {
+        Location::Windows { path } => {
+            if let Ok(entries) = std::fs::read_dir(path) {
+                for e in entries.flatten() {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if name.starts_with(".env") && e.path().is_file() {
+                        let dest = Path::new(worktree).join(&name);
+                        if !dest.exists() {
+                            let _ = std::fs::copy(e.path(), dest);
+                        }
+                    }
+                }
+            }
+        }
+        Location::Wsl { distro, path } => {
+            let script = r#"cd "$1" && for f in .env*; do [ -f "$f" ] && [ ! -e "$2/$f" ] && cp "$f" "$2/$f"; done; true"#;
+            let _ = exec::wsl_sh(distro, script, &[path, worktree]);
+        }
+    }
+}
+
+pub fn remove_task(project: &Project, task: &Task) -> Result<()> {
+    git::worktree_remove(&project.location, &task.worktree)
+}
+
+/// Writes the Claude Code settings file whose hooks report this task's status.
+/// Returns the path to hand to `claude --settings`, in the task's own world.
+fn claude_settings(loc: &Location, task_id: &str) -> Result<String> {
+    let (inside, win) = raya_dir(loc)?;
+    std::fs::create_dir_all(format!(r"{win}\status"))?;
+    std::fs::create_dir_all(format!(r"{win}\settings"))?;
+    let status_inside = join(loc, &join(loc, &inside, "status"), task_id);
+
+    let hook = |state: &str| -> String {
+        match loc {
+            Location::Wsl { .. } => format!("printf {state} > '{status_inside}'"),
+            Location::Windows { .. } => format!(
+                "powershell -NoProfile -Command \"Set-Content -NoNewline -Path '{status_inside}' -Value {state}\""
+            ),
+        }
+    };
+    let entry = |state: &str| serde_json::json!([{ "hooks": [{ "type": "command", "command": hook(state) }] }]);
+    let settings = serde_json::json!({
+        "hooks": {
+            "UserPromptSubmit": entry("working"),
+            "PostToolUse": entry("working"),
+            "Notification": entry("waiting"),
+            "Stop": entry("done"),
+        }
+    });
+    std::fs::write(format!(r"{win}\settings\{task_id}.json"), serde_json::to_vec_pretty(&settings)?)?;
+    // Start every run from a clean slate.
+    let _ = std::fs::remove_file(format!(r"{win}\status\{task_id}"));
+    Ok(join(loc, &join(loc, &inside, "settings"), &format!("{task_id}.json")))
+}
+
+fn install_command(loc: &Location, worktree: &str) -> Option<&'static str> {
+    let has = |f: &str| Path::new(&windows_view(loc, &join(loc, worktree, f))).exists();
+    if !has("package.json") {
+        return None;
+    }
+    Some(if has("pnpm-lock.yaml") {
+        "pnpm install"
+    } else if has("yarn.lock") {
+        "yarn install"
+    } else if has("bun.lockb") || has("bun.lock") {
+        "bun install"
+    } else {
+        "npm install"
+    })
+}
+
+/// Single-quotes a value for bash (WSL) or PowerShell (Windows).
+fn quote(loc: &Location, s: &str) -> String {
+    match loc {
+        Location::Wsl { .. } => format!("'{}'", s.replace('\'', r"'\''")),
+        Location::Windows { .. } => format!("'{}'", s.replace('\'', "''")),
+    }
+}
+
+fn windows_shell() -> String {
+    which_windows("pwsh").unwrap_or_else(|| "powershell.exe".into())
+}
+
+/// How to start a task's terminal: optional install, then the agent, then a normal shell.
+pub fn task_launch(project: &Project, task: &Task, resume: bool) -> Result<Launch> {
+    let loc = &project.location;
+    // The first run gets the task description as its opening message.
+    let prompt = if resume || task.prompt.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", quote(loc, &task.prompt))
+    };
+    let agent_cmd = match task.agent {
+        Agent::Claude => {
+            let settings = claude_settings(loc, &task.id)?;
+            let cont = if resume { "--continue " } else { "" };
+            Some(format!("claude {cont}--settings {}{prompt}", quote(loc, &settings)))
+        }
+        Agent::Codex => Some(if resume { "codex resume --last".to_string() } else { format!("codex{prompt}") }),
+        Agent::Shell => None,
+    };
+    let install = if task.install_deps && !resume { install_command(loc, &task.worktree) } else { None };
+    let steps: Vec<String> = install.map(String::from).into_iter().chain(agent_cmd).collect();
+
+    let env = vec![("PORT".to_string(), task.port.to_string()), ("RAYA_TASK_ID".to_string(), task.id.clone())];
+
+    Ok(match loc {
+        Location::Wsl { distro, .. } => {
+            let mut script = steps.join("; ");
+            if !script.is_empty() {
+                script.push_str("; ");
+            }
+            script.push_str(r#"exec "${SHELL:-bash}" -l"#);
+            let mut env = env;
+            let wslenv = std::env::var("WSLENV").unwrap_or_default();
+            let extra = "PORT/u:RAYA_TASK_ID/u";
+            env.push(("WSLENV".into(), if wslenv.is_empty() { extra.into() } else { format!("{wslenv}:{extra}") }));
+            Launch {
+                program: "wsl.exe".into(),
+                args: vec!["-d".into(), distro.clone(), "--cd".into(), task.worktree.clone(), "--exec".into(), "bash".into(), "-lic".into(), script],
+                cwd: None,
+                env,
+            }
+        }
+        Location::Windows { .. } => {
+            let mut args = vec!["-NoLogo".to_string(), "-NoExit".to_string()];
+            if !steps.is_empty() {
+                args.push("-Command".into());
+                args.push(steps.join("; "));
+            }
+            Launch { program: windows_shell(), args, cwd: Some(task.worktree.clone()), env }
+        }
+    })
+}
+
+/// A plain shell in a folder, on the project's side.
+pub fn shell_launch(loc: &Location, folder: &str) -> Launch {
+    match loc {
+        Location::Wsl { distro, .. } => Launch {
+            program: "wsl.exe".into(),
+            args: vec!["-d".into(), distro.clone(), "--cd".into(), folder.to_string()],
+            cwd: None,
+            env: vec![],
+        },
+        Location::Windows { .. } => Launch {
+            program: windows_shell(),
+            args: vec!["-NoLogo".into()],
+            cwd: Some(folder.to_string()),
+            env: vec![],
+        },
+    }
+}
+
+/// Opens a folder in VS Code (inside WSL this opens VS Code connected to WSL).
+pub fn open_in_vscode(loc: &Location, folder: &str) -> Result<()> {
+    match loc {
+        Location::Windows { .. } => {
+            let code = which_windows("code").ok_or_else(|| anyhow!("o comando `code` não está no PATH"))?;
+            exec::run(&loc.with_path(folder.into()), &code, &["."])?;
+        }
+        Location::Wsl { .. } => {
+            exec::run(&loc.with_path(folder.into()), "code", &["."])?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slugs() {
+        assert_eq!(slugify("Adicionar Pix no checkout!"), "adicionar-pix-no-checkout");
+        assert_eq!(slugify("  Ação & Reação  "), "acao-reacao");
+        assert_eq!(slugify("***"), "tarefa");
+    }
+}
