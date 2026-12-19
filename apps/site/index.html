@@ -297,11 +297,29 @@
           <h3 data-i18n="feat.canvas.t">Use tabs to focus, or a canvas to spread out</h3>
           <p data-i18n="feat.canvas.p">Two views over the same work. Tabs keep one agent in front of you. Canvas lets you lay out terminals, notes and a live preview freely, the way you’d spread papers on a desk.</p>
         </div>
-        <div class="canvas" aria-hidden="true">
-          <div class="cv cv--term"><div class="cv__bar"><span class="dot dot--work"></span>checkout-webhook</div><div class="cv__lines mono"><i style="width:80%"></i><i style="width:62%"></i><i style="width:71%"></i><i class="ok" style="width:40%"></i></div></div>
-          <div class="cv cv--term cv--b"><div class="cv__bar"><span class="dot dot--wait"></span>login-loop</div><div class="cv__lines mono"><i style="width:70%"></i><i style="width:55%"></i><i class="amb" style="width:48%"></i></div></div>
-          <div class="cv cv--note"><b data-i18n="feat.canvas.note">Note</b><span data-i18n="feat.canvas.notep">Check the webhook retry before merging</span></div>
-          <div class="cv cv--prev"><div class="cv__bar mono">localhost:3101</div><div class="cv__page"><i></i><i></i><i></i><span></span></div></div>
+        <div class="views" aria-hidden="true">
+          <div class="view">
+            <div class="view__lbl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M9 5v5"/></svg><span data-i18n="feat.canvas.tabs">Tabs</span></div>
+            <div class="vt">
+              <div class="vt__tabs"><span class="on"><i class="dot dot--work"></i>checkout</span><span><i class="dot dot--wait"></i>login</span><span><i class="dot dot--done"></i>api</span></div>
+              <div class="vt__body mono">
+                <p><b class="g">●</b> webhook.ts <em class="g">+48</em> <em class="r">−6</em></p>
+                <p><b class="g">●</b> Done.tsx <em class="g">+73</em> <em class="r">−12</em></p>
+                <p><b class="a">◐</b> npm test</p>
+                <p class="cur">&gt; <span></span></p>
+              </div>
+            </div>
+          </div>
+          <div class="view">
+            <div class="view__lbl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="14" y="9" width="7" height="11" rx="1.5"/><rect x="3" y="15" width="8" height="5" rx="1.5"/></svg><span data-i18n="feat.canvas.free">Canvas</span></div>
+            <div class="vc">
+              <svg class="vc__links" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M47 26 C 56 26, 56 62, 62 62"/><path d="M47 18 C 54 18, 56 14, 62 14" class="dash"/><path d="M22 44 L 22 60" class="dash"/></svg>
+              <div class="vc__card vc--main"><div class="vc__bar"><i class="dot dot--work"></i>checkout</div><div class="vc__txt mono"><p><b class="g">●</b> webhook.ts</p><p><b class="a">◐</b> npm test</p></div></div>
+              <div class="vc__card vc--wait"><div class="vc__bar"><i class="dot dot--wait"></i>login</div></div>
+              <div class="vc__note"><b data-i18n="feat.canvas.note">Note</b><span data-i18n="feat.canvas.notep">Check the webhook retry before merging</span></div>
+              <div class="vc__card vc--prev"><div class="vc__bar mono">localhost:3101</div><div class="vc__page"><b>#1042</b><span>✓</span><i></i></div></div>
+            </div>
+          </div>
         </div>
       </article>
 
