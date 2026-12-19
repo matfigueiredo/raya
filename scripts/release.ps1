@@ -44,3 +44,14 @@ $latest = [ordered]@{
 $latest | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $out "latest.json") -Encoding utf8NoBOM
 Write-Host "Release files in $out :"
 Get-ChildItem $out | ForEach-Object { Write-Host "  $($_.Name)" }
+
+# Keep the site's version line and asset links in step with this release
+# (the ?v= query makes Cloudflare and browsers fetch the new files).
+$site = Join-Path $root "apps\site"
+foreach ($f in @("index.html", "assets\site.js")) {
+  $p = Join-Path $site $f
+  $s = [IO.File]::ReadAllText($p)
+  $s = $s -replace 'v\d+\.\d+\.\d+ ·', "v$version ·" -replace '(site\.(?:css|js))\?v=[\d.]+', "`$1?v=$version"
+  [IO.File]::WriteAllText($p, $s)
+}
+Write-Host "Site version line updated to v$version (apps\site). Upload index.html and assets\site.js too."
