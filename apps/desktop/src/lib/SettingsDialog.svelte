@@ -3,6 +3,7 @@
   import { agentLabel, errorText, type Agent } from "./api";
   import { settings, saveSettings, applySettings, termFonts, uiFonts, termFontStack, type Settings } from "./settings.svelte";
   import { t } from "./i18n.svelte";
+  import { updater, checkForUpdate, installUpdate } from "./updater.svelte";
 
   interface Props {
     onClose: () => void;
@@ -89,6 +90,24 @@
     </div>
   </div>
 
+  <div class="updates">
+    <div>
+      <strong>{t("set.updates")}</strong>
+      <span>
+        {t("set.version", { v: updater.current || "—" })}
+        {#if updater.phase === "uptodate"} · {t("set.upToDate")}{/if}
+        {#if updater.phase === "error"} · <span class="err">{t("set.updateError")}</span>{/if}
+      </span>
+    </div>
+    {#if updater.available}
+      <button type="button" class="btn primary" onclick={installUpdate}>{t("upd.update")} {updater.available.version}</button>
+    {:else}
+      <button type="button" class="btn" disabled={updater.phase === "checking"} onclick={() => checkForUpdate(false)}>
+        {updater.phase === "checking" ? t("set.checking") : t("set.check")}
+      </button>
+    {/if}
+  </div>
+
   <div class="actions">
     <button type="button" class="btn ghost" onclick={cancel}>{t("common.cancel")}</button>
     <button type="button" class="btn primary" onclick={save}>OK</button>
@@ -155,6 +174,34 @@
     display: block;
     color: var(--muted);
     font-size: 11.5px;
+  }
+  .updates {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+  .updates > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .updates strong {
+    color: var(--text-2);
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .updates .btn {
+    height: 34px;
+    flex-shrink: 0;
+  }
+  .err {
+    color: var(--red);
   }
   .actions {
     display: flex;

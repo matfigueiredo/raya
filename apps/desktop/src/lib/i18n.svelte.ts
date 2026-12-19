@@ -134,6 +134,18 @@ const pt = {
   "set.preview": "Assim fica o terminal",
   "set.saved": "Configurações salvas.",
   "set.system": "Fonte do sistema",
+  "set.updates": "Atualizações",
+  "set.version": "Versão {v}",
+  "set.check": "Verificar agora",
+  "set.checking": "Procurando…",
+  "set.upToDate": "Você está na versão mais recente.",
+  "set.updateError": "Não deu para verificar agora.",
+  "upd.available": "Raya {v} disponível",
+  "upd.update": "Atualizar",
+  "upd.later": "Depois",
+  "upd.downloading": "Baixando {p}%",
+  "upd.installing": "Instalando… a Raya vai reabrir",
+  "upd.failed": "A atualização falhou",
 };
 
 type Key = keyof typeof pt;
@@ -271,6 +283,18 @@ const en: Record<Key, string> = {
   "set.preview": "Terminal preview",
   "set.saved": "Settings saved.",
   "set.system": "System font",
+  "set.updates": "Updates",
+  "set.version": "Version {v}",
+  "set.check": "Check now",
+  "set.checking": "Checking…",
+  "set.upToDate": "You're on the latest version.",
+  "set.updateError": "Couldn't check right now.",
+  "upd.available": "Raya {v} is available",
+  "upd.update": "Update",
+  "upd.later": "Later",
+  "upd.downloading": "Downloading {p}%",
+  "upd.installing": "Installing… Raya will reopen",
+  "upd.failed": "The update failed",
 };
 
 export const i18n = $state<{ lang: Lang }>({ lang: navigator.language.toLowerCase().startsWith("pt") ? "pt" : "en" });

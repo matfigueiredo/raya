@@ -16,6 +16,7 @@
   import { i18n, t } from "./lib/i18n.svelte";
   import { loadSettings } from "./lib/settings.svelte";
   import { tip } from "./lib/tip";
+  import { updater, initUpdater, installUpdate } from "./lib/updater.svelte";
 
   interface Tab {
     id: string;
@@ -419,6 +420,7 @@
 
   onMount(() => {
     loadCanvas();
+    initUpdater();
     load()
       .then(() => {
         if (!isPreview || !tasks[0]) return;
@@ -826,6 +828,31 @@
     {#if waitingCount > 0}<span class="warn">{t("bar.waiting", { n: waitingCount })}</span>{/if}
     <span class="mem" use:tip={t("bar.memHint")}>{memory === null ? "" : t("bar.mem", { n: memory })}</span>
   </footer>
+
+  {#if updater.available && !updater.dismissed}
+    <div class="update" role="status" transition:fly={{ y: 16, duration: d(260), easing: cubicOut }}>
+      <div class="upd-icon">{@render logo(22)}</div>
+      <div class="upd-text">
+        <strong>{t("upd.available", { v: updater.available.version })}</strong>
+        {#if updater.phase === "downloading"}
+          <span>{t("upd.downloading", { p: Math.round(updater.progress * 100) })}</span>
+          <div class="upd-bar"><i style="width:{updater.progress * 100}%"></i></div>
+        {:else if updater.phase === "installing"}
+          <span>{t("upd.installing")}</span>
+        {:else if updater.phase === "error"}
+          <span class="upd-err">{t("upd.failed")}</span>
+        {:else if updater.available.notes}
+          <span class="upd-notes">{updater.available.notes}</span>
+        {/if}
+      </div>
+      {#if updater.phase !== "downloading" && updater.phase !== "installing"}
+        <div class="upd-actions">
+          <button class="btn ghost" onclick={() => (updater.dismissed = true)}>{t("upd.later")}</button>
+          <button class="btn primary" onclick={installUpdate}>{t("upd.update")}</button>
+        </div>
+      {/if}
+    </div>
+  {/if}
 
   {#if toast}
     {#key toast.n}
@@ -1809,6 +1836,77 @@
   }
   .mem {
     margin-left: auto;
+  }
+  .update {
+    position: fixed;
+    right: 18px;
+    bottom: 42px;
+    z-index: 70;
+    width: 380px;
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 14px;
+    border: 1px solid var(--line-2);
+    border-radius: 14px;
+    background: rgba(22, 25, 30, 0.96);
+    backdrop-filter: blur(12px);
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+  }
+  .upd-icon {
+    width: 38px;
+    height: 38px;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    border-radius: 10px;
+    background: var(--panel);
+    border: 1px solid var(--line-2);
+  }
+  .upd-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .upd-text strong {
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .upd-notes {
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .upd-err {
+    color: var(--red);
+  }
+  .upd-bar {
+    height: 4px;
+    margin-top: 6px;
+    border-radius: 2px;
+    background: #2a2f37;
+    overflow: hidden;
+  }
+  .upd-bar i {
+    display: block;
+    height: 100%;
+    background: var(--mint);
+    transition: width 200ms var(--ease);
+  }
+  .upd-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .upd-actions .btn {
+    height: 30px;
+    padding: 0 12px;
   }
   .toast {
     position: fixed;
