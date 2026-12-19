@@ -66,20 +66,21 @@ case "$format" in
     chmod +x "$tmp/Raya.AppImage"
     mv "$tmp/Raya.AppImage" "$bin/raya-app"
     curl -fsSL -o "$icons/raya.png" "https://useraya.io/assets/raya-128.png" || true
+    # AppImages mount themselves with FUSE 2; without it, they can run unpacked instead.
+    run="$bin/raya-app"
+    if ! ldconfig -p 2>/dev/null | grep -q 'libfuse.so.2'; then
+      run="env APPIMAGE_EXTRACT_AND_RUN=1 $bin/raya-app"
+    fi
     cat > "$apps/raya.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Raya
 Comment=Run several coding agents in parallel
-Exec=$bin/raya-app
+Exec=$run
 Icon=raya
 Categories=Development;
 Terminal=false
 EOF
-    if ! ldconfig -p 2>/dev/null | grep -q 'libfuse.so.2'; then
-      say ""
-      say "Note: AppImages need FUSE 2. If Raya does not open, install it (for example libfuse2)."
-    fi
     say "Installed in $bin/raya-app"
     ;;
   *) fail "unknown RAYA_FORMAT: $format (use deb, rpm or appimage)" ;;
