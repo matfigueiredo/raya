@@ -1,17 +1,20 @@
 use serde::{Deserialize, Serialize};
 
-/// Where a project lives: on the Windows disk, or inside a WSL distro.
+/// Where a project lives: on the Windows disk, inside a WSL distro, or (in the Linux app)
+/// on this machine's own disk.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Location {
     Windows { path: String },
     Wsl { distro: String, path: String },
+    /// A folder on the machine Raya runs on, when that machine is Linux (or another Unix).
+    Local { path: String },
 }
 
 impl Location {
     pub fn path(&self) -> &str {
         match self {
-            Location::Windows { path } | Location::Wsl { path, .. } => path,
+            Location::Windows { path } | Location::Wsl { path, .. } | Location::Local { path } => path,
         }
     }
 
@@ -19,6 +22,7 @@ impl Location {
         match self {
             Location::Windows { .. } => Location::Windows { path },
             Location::Wsl { distro, .. } => Location::Wsl { distro: distro.clone(), path },
+            Location::Local { .. } => Location::Local { path },
         }
     }
 
@@ -26,7 +30,13 @@ impl Location {
         match self {
             Location::Windows { .. } => "Windows".into(),
             Location::Wsl { distro, .. } => format!("WSL · {distro}"),
+            Location::Local { .. } => if cfg!(target_os = "macos") { "macOS".into() } else { "Linux".into() },
         }
+    }
+
+    /// Runs commands through a POSIX shell (WSL and Linux), not PowerShell.
+    pub fn is_unix(&self) -> bool {
+        !matches!(self, Location::Windows { .. })
     }
 }
 
@@ -101,7 +111,7 @@ pub struct Task {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
-    /// "auto" follows Windows; or "pt" / "en".
+    /// "auto" follows the system; or "pt" / "en".
     pub language: String,
     pub ui_font: String,
     pub term_font: String,

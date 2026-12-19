@@ -184,7 +184,7 @@
             {#each branches as b (b)}<option value={b}>{b}</option>{/each}
           </select>
         {/if}
-        <p class="hint">{project.location.kind === "wsl" ? t("new.branchHintWsl") : t("new.branchHintWin")}</p>
+        <p class="hint">{project.location.kind === "wsl" ? t("new.branchHintWsl") : project.location.kind === "local" ? t("new.branchHintLocal") : t("new.branchHintWin")}</p>
       </div>
     {:else}
       <p class="hint plain">{t("new.plainHint")}</p>

@@ -1,4 +1,5 @@
-//! Running commands on either side: plain Windows processes, or inside a WSL distro.
+//! Running commands on the project's side: plain processes on this machine (Windows or
+//! Linux), or inside a WSL distro.
 
 use crate::model::Location;
 use anyhow::{anyhow, Result};
@@ -7,6 +8,7 @@ use std::process::{Command, Output};
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+#[cfg_attr(not(windows), allow(unused_mut))]
 pub(crate) fn hidden(mut cmd: Command) -> Command {
     #[cfg(windows)]
     {
@@ -40,7 +42,7 @@ fn clip(text: &str, max: usize) -> String {
 /// Whether the folder behind `loc` exists (inside WSL for WSL locations).
 pub fn folder_exists(loc: &Location) -> bool {
     match loc {
-        Location::Windows { path } => std::path::Path::new(path).is_dir(),
+        Location::Windows { path } | Location::Local { path } => std::path::Path::new(path).is_dir(),
         Location::Wsl { distro, path } => wsl_sh(distro, r#"test -d "$1""#, &[path]).is_ok(),
     }
 }
@@ -49,7 +51,7 @@ pub fn folder_exists(loc: &Location) -> bool {
 pub fn run(loc: &Location, program: &str, args: &[&str]) -> Result<String> {
     let what = format!("{program} {}", args.join(" "));
     let out = match loc {
-        Location::Windows { path } => {
+        Location::Windows { path } | Location::Local { path } => {
             let mut cmd = hidden(Command::new(program));
             cmd.args(args).current_dir(path);
             cmd.output()?
@@ -61,6 +63,20 @@ pub fn run(loc: &Location, program: &str, args: &[&str]) -> Result<String> {
         }
     };
     finish(out, &what)
+}
+
+/// Runs a small `sh -c` script on a POSIX side (a WSL distro, or this Linux machine).
+/// Extra values arrive as "$1", "$2"...
+pub fn sh(loc: &Location, script: &str, args: &[&str]) -> Result<String> {
+    match loc {
+        Location::Wsl { distro, .. } => wsl_sh(distro, script, args),
+        Location::Local { .. } => {
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", script, "raya"]).args(args);
+            finish(cmd.output()?, "sh")
+        }
+        Location::Windows { .. } => Err(anyhow!("sh scripts do not run on Windows projects")),
+    }
 }
 
 /// Runs a small `sh -c` script inside a WSL distro. Extra values arrive as "$1", "$2"...
@@ -103,8 +119,12 @@ pub fn wsl_unc(distro: &str, linux_path: &str) -> String {
 }
 
 /// Turns a folder the user picked into a Location. `\\wsl.localhost\Distro\...` and
-/// `\\wsl$\Distro\...` become WSL locations; anything else is a Windows folder.
+/// `\\wsl$\Distro\...` become WSL locations; anything else is a folder on this machine.
 pub fn location_from_picked(path: &str) -> Location {
+    if !cfg!(windows) {
+        let p = path.trim_end_matches('/');
+        return Location::Local { path: if p.is_empty() { "/".into() } else { p.to_string() } };
+    }
     let p = path.trim_end_matches(['\\', '/']);
     let lower = p.to_ascii_lowercase();
     for prefix in [r"\\wsl.localhost\", r"\\wsl$\"] {
@@ -120,6 +140,32 @@ pub fn location_from_picked(path: &str) -> Location {
 
 pub fn user_home_windows() -> String {
     std::env::var("USERPROFILE").unwrap_or_else(|_| r"C:\Users\Public".into())
+}
+
+/// The user's home folder on a Linux (or other Unix) machine.
+pub fn local_home() -> String {
+    std::env::var("HOME").ok().filter(|h| !h.is_empty()).unwrap_or_else(|| "/tmp".into())
+}
+
+/// A path on the machine Raya runs on: `base` plus `rel` (written with `/`), using this
+/// system's separator. Windows paths, and `\\wsl.localhost\...` paths, get `\`.
+pub fn host_path(base: &str, rel: &str) -> String {
+    let sep = std::path::MAIN_SEPARATOR;
+    let rel = rel.trim_start_matches('/').replace('/', &sep.to_string());
+    format!("{}{sep}{rel}", base.trim_end_matches(sep))
+}
+
+/// The shell that runs a Local task's terminal. The user's own shell when it reads POSIX
+/// scripts (bash, zsh, sh, dash), so PATH set up in its rc files (nvm, ~/.local/bin) is there;
+/// otherwise (fish, nushell...) bash.
+pub fn local_shell() -> String {
+    let shell = std::env::var("SHELL").unwrap_or_default();
+    let name = shell.rsplit('/').next().unwrap_or("");
+    if matches!(name, "bash" | "zsh" | "sh" | "dash" | "ksh") && std::path::Path::new(&shell).exists() {
+        shell
+    } else {
+        "bash".into()
+    }
 }
 
 /// Finds a program on the Windows PATH.
@@ -142,6 +188,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(windows)]
     fn picks_wsl_paths() {
         assert_eq!(
             location_from_picked(r"\\wsl.localhost\Ubuntu-22.04\home\m\app\"),
@@ -152,6 +199,19 @@ mod tests {
             Location::Wsl { distro: "Ubuntu".into(), path: "/srv".into() }
         );
         assert_eq!(location_from_picked(r"C:\code\app"), Location::Windows { path: r"C:\code\app".into() });
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn picks_local_paths() {
+        assert_eq!(location_from_picked("/home/m/app/"), Location::Local { path: "/home/m/app".into() });
+        assert_eq!(host_path("/home/m/.raya", "bus/turns"), "/home/m/.raya/bus/turns");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn joins_host_paths() {
+        assert_eq!(host_path(r"C:\Users\m\.raya", "bus/turns"), r"C:\Users\m\.raya\bus\turns");
     }
 
     #[test]

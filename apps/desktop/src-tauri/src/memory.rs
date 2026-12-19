@@ -1,4 +1,5 @@
-//! How much memory Raya really uses: our own process plus the WebView2 processes it started.
+//! How much memory Raya really uses: our own process plus the web view processes it started
+//! (WebView2 on Windows, WebKitGTK on Linux).
 //! Terminal children (wsl.exe, shells, agents) are left out on purpose: they are the user's work.
 //! On Windows each process counts its *private working set*, the same "Memory" column Task Manager shows;
 //! summing plain working sets would count memory the WebView2 processes share several times.
@@ -43,10 +44,15 @@ pub fn app_memory_bytes() -> u64 {
         .iter()
         .filter(|(pid, p)| {
             **pid == me
-                || (p.name().to_string_lossy().to_ascii_lowercase().starts_with("msedgewebview2") && descends_from_me(**pid))
+                || (is_webview(&p.name().to_string_lossy()) && descends_from_me(**pid))
         })
         .map(|(pid, p)| private_bytes(pid.as_u32()).unwrap_or_else(|| p.memory()))
         .sum()
+}
+
+fn is_webview(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.starts_with("msedgewebview2") || n.starts_with("webkit")
 }
 
 #[cfg(windows)]
@@ -67,7 +73,16 @@ fn private_bytes(pid: u32) -> Option<u64> {
     }
 }
 
-#[cfg(not(windows))]
+/// Linux: the process's proportional share of memory (PSS), so libraries the web view
+/// processes share are not counted once per process.
+#[cfg(target_os = "linux")]
+fn private_bytes(pid: u32) -> Option<u64> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).ok()?;
+    let kb: u64 = text.lines().find_map(|l| l.strip_prefix("Pss:"))?.trim().trim_end_matches("kB").trim().parse().ok()?;
+    Some(kb * 1024)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn private_bytes(_pid: u32) -> Option<u64> {
     None
 }

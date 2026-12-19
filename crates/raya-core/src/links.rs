@@ -1,6 +1,6 @@
 //! Links between agents: a lead agent sends requests to the agents it is linked to and gets
 //! their final answers back. Everything travels through small files under `~/.raya/bus`, which
-//! works the same inside WSL and on Windows, with no network port to open.
+//! works the same inside WSL, on Windows and on Linux, with no network port to open.
 //!
 //! Per task:
 //!   bus/<task>/out/<id>.req   written by the `raya` command (a request)
@@ -8,7 +8,7 @@
 //!   bus/<task>/notice         a one-time note the lead's next prompt picks up (Claude Code hook)
 //!   bus/turns/<task>.json     written by the agent's own hook when it finishes a turn
 
-use crate::exec;
+use crate::exec::{self, host_path};
 use crate::model::{Agent, Location, Task};
 use crate::tasks::{join, raya_dir, slugify};
 use anyhow::Result;
@@ -43,34 +43,44 @@ pub fn handles(tasks: &[Task]) -> HashMap<String, String> {
     out
 }
 
-/// A task's bus folder: (path inside the task's world, path Windows can open).
+/// A task's bus folder: (path inside the task's world, path the app can open).
 pub fn bus_dir(loc: &Location, task_id: &str) -> Result<(String, String)> {
-    let (inside, win) = raya_dir(loc)?;
-    Ok((join(loc, &join(loc, &inside, "bus"), task_id), format!(r"{win}\bus\{task_id}")))
+    let (inside, host) = raya_dir(loc)?;
+    Ok((join(loc, &join(loc, &inside, "bus"), task_id), host_path(&host, &format!("bus/{task_id}"))))
 }
 
-/// Where an agent's hook drops its end-of-turn report: (inside, Windows view).
+/// Where an agent's hook drops its end-of-turn report: (inside, as the app can open it).
 pub fn turns_file(loc: &Location, task_id: &str) -> Result<(String, String)> {
-    let (inside, win) = raya_dir(loc)?;
+    let (inside, host) = raya_dir(loc)?;
     let dir = join(loc, &join(loc, &inside, "bus"), "turns");
-    Ok((join(loc, &dir, &format!("{task_id}.json")), format!(r"{win}\bus\turns\{task_id}.json")))
+    Ok((join(loc, &dir, &format!("{task_id}.json")), host_path(&host, &format!("bus/turns/{task_id}.json"))))
 }
 
-/// Folders and the `raya` command for one side (WSL distro or Windows). Cheap enough to run
-/// at every terminal start, so an update of the app updates the command too.
+/// Folders and the `raya` command for one side (WSL distro, Windows or Linux). Cheap enough
+/// to run at every terminal start, so an update of the app updates the command too.
 pub fn prepare(loc: &Location, task_id: &str) -> Result<()> {
-    let (_, win) = raya_dir(loc)?;
-    for d in ["bin".to_string(), r"bus\turns".to_string(), format!(r"bus\{task_id}\out"), format!(r"bus\{task_id}\in")] {
-        std::fs::create_dir_all(format!(r"{win}\{d}"))?;
+    let (_, host) = raya_dir(loc)?;
+    for d in ["bin".to_string(), "bus/turns".to_string(), format!("bus/{task_id}/out"), format!("bus/{task_id}/in")] {
+        std::fs::create_dir_all(host_path(&host, &d))?;
     }
-    std::fs::write(format!(r"{win}\bin\raya"), CLI_SH.replace("\r\n", "\n"))?;
-    if let Location::Windows { .. } = loc {
-        // PowerShell and cmd cannot run the sh script: this runs it with Git Bash.
-        std::fs::write(format!(r"{win}\bin\raya.cmd"), CLI_CMD)?;
-    }
-    if let Location::Wsl { distro, .. } = loc {
-        let (inside, _) = raya_dir(loc)?;
-        exec::wsl_sh(distro, r#"chmod +x "$1/bin/raya""#, &[&inside])?;
+    let cli = host_path(&host, "bin/raya");
+    std::fs::write(&cli, CLI_SH.replace("\r\n", "\n"))?;
+    match loc {
+        Location::Windows { .. } => {
+            // PowerShell and cmd cannot run the sh script: this runs it with Git Bash.
+            std::fs::write(host_path(&host, "bin/raya.cmd"), CLI_CMD)?;
+        }
+        Location::Wsl { distro, .. } => {
+            let (inside, _) = raya_dir(loc)?;
+            exec::wsl_sh(distro, r#"chmod +x "$1/bin/raya""#, &[&inside])?;
+        }
+        Location::Local { .. } => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755))?;
+            }
+        }
     }
     Ok(())
 }
@@ -190,7 +200,7 @@ pub fn answer_from_turn(agent: Agent, json: &str) -> Option<String> {
 pub fn exact_answers(agent: Agent, loc: &Location) -> bool {
     match agent {
         Agent::Claude => true,
-        Agent::Codex => matches!(loc, Location::Wsl { .. }),
+        Agent::Codex => loc.is_unix(),
         _ => false,
     }
 }

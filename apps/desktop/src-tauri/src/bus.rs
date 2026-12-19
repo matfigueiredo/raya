@@ -178,7 +178,7 @@ pub fn notify_lead(app: &App, lead: &str) {
         Some(Agent::Claude) => {
             if let Ok((_, win)) = links::bus_dir(&loc, lead) {
                 let _ = std::fs::create_dir_all(&win);
-                let _ = std::fs::write(format!(r"{win}\notice"), text);
+                let _ = std::fs::write(raya_core::exec::host_path(&win, "notice"), text);
             }
         }
         // The others have no such hook: the note is typed in once, when the agent is idle.
@@ -229,12 +229,12 @@ fn agent_name(a: Agent) -> &'static str {
 }
 
 fn write_reply(win: &str, id: &str, ok: bool, text: &str) {
-    let dir = format!(r"{win}\in");
+    let dir = raya_core::exec::host_path(win, "in");
     let _ = std::fs::create_dir_all(&dir);
-    let tmp = format!(r"{dir}\{id}.tmp");
+    let tmp = raya_core::exec::host_path(&dir, &format!("{id}.tmp"));
     let body = format!("{}\n{}\n", if ok { "ok" } else { "error" }, text.trim_end());
     if std::fs::write(&tmp, body).is_ok() {
-        let _ = std::fs::rename(&tmp, format!(r"{dir}\{id}.txt"));
+        let _ = std::fs::rename(&tmp, raya_core::exec::host_path(&dir, &format!("{id}.txt")));
     }
 }
 
@@ -253,7 +253,7 @@ pub fn tick(handle: &AppHandle) {
     // 1. New requests from leads.
     let leads: Vec<(String, Paths)> = app.bus.lock().unwrap().paths.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     for (lead, paths) in &leads {
-        let Ok(entries) = std::fs::read_dir(format!(r"{}\out", paths.win)) else { continue };
+        let Ok(entries) = std::fs::read_dir(raya_core::exec::host_path(&paths.win, "out")) else { continue };
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
             let Some(id) = name.strip_suffix(".req") else { continue };
@@ -419,8 +419,8 @@ fn describe(app: &App, paths: &Paths, lead: &str, i: &Inbound, handles: &HashMap
             };
             if cut {
                 let file = format!("answer-{}-{}.md", h(from), now_secs());
-                if std::fs::write(format!(r"{}\{}", paths.win, file), text).is_ok() {
-                    let sep = if matches!(paths.loc, Location::Wsl { .. }) { "/" } else { "\\" };
+                if std::fs::write(raya_core::exec::host_path(&paths.win, &file), text).is_ok() {
+                    let sep = if paths.loc.is_unix() { "/" } else { "\\" };
                     out.push_str(&format!("\n[cut here; full answer in {}{sep}{file}]", paths.inside));
                 }
             }

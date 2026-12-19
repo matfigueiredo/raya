@@ -34,7 +34,7 @@
         <button type="button" data-lang="en" aria-pressed="true" aria-label="English">EN</button>
         <button type="button" data-lang="pt" aria-pressed="false" aria-label="Português (Brasil)">PT</button>
       </div>
-      <a class="btn btn--ghost btn--sm nav__follow" href="/download/Raya-setup.exe" download data-i18n="cta.downloadSm">Download</a>
+      <a class="btn btn--ghost btn--sm nav__follow" href="/download/Raya-setup.exe" download data-linux-href="#download" data-i18n="cta.downloadSm">Download</a>
     </div>
   </div>
 </header>
@@ -45,13 +45,25 @@
 <section class="hero">
   <div class="wrap">
     <div class="hero__copy">
-      <h1 data-i18n="hero.title">Run coding agents in parallel on Windows and WSL.</h1>
+      <h1 data-i18n="hero.title" data-i18n-linux="hero.titleLinux">Run coding agents in parallel on Windows and WSL.</h1>
       <p class="lead" data-i18n="hero.sub">Each task gets its own git worktree, branch and terminal. Put Claude Code on three tasks, keep working on a fourth, and review every change when it’s ready.</p>
-      <div class="hero__actions">
-        <a class="btn btn--primary btn--dl" href="/download/Raya-setup.exe" download><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5l7.5-1v7H3v-6zm0 13l7.5 1v-7H3v6zm8.5 1.1L21 21v-8.5h-9.5v7.1zm0-15.2v7.1H21V3l-9.5 1.4z"/></svg><span data-i18n="cta.download">Download for Windows</span></a>
-        <a class="btn btn--ghost" href="#how" data-i18n="cta.how">See how it works</a>
+      <div class="dl dl--win">
+        <div class="hero__actions">
+          <a class="btn btn--primary btn--dl" href="/download/Raya-setup.exe" download><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5l7.5-1v7H3v-6zm0 13l7.5 1v-7H3v6zm8.5 1.1L21 21v-8.5h-9.5v7.1zm0-15.2v7.1H21V3l-9.5 1.4z"/></svg><span data-i18n="cta.download">Download for Windows</span></a>
+          <a class="btn btn--ghost" href="#how" data-i18n="cta.how">See how it works</a>
+        </div>
+        <p class="dl-meta"><span data-i18n="dl.meta">Windows 10 and 11 · Free</span><br><span class="dl-note" data-i18n="dl.note">On first install, Windows may ask you to confirm: click “More info”, then “Run anyway”.</span></p>
+        <p class="dl-other" data-i18n="dl.toLinux">On Linux? <a href="#download" data-os-pick="linux">Get Raya for Linux</a></p>
       </div>
-      <p class="dl-meta"><span data-i18n="dl.meta">Windows 10 and 11 · Free</span><br><span class="dl-note" data-i18n="dl.note">On first install, Windows may ask you to confirm: click “More info”, then “Run anyway”.</span></p>
+      <div class="dl dl--linux">
+        <div class="hero__actions">
+          <a class="btn btn--primary btn--dl" href="/download/raya_amd64.deb" download><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span data-i18n="cta.downloadLinux">Download for Linux</span></a>
+          <a class="btn btn--ghost" href="#how" data-i18n="cta.how">See how it works</a>
+        </div>
+        <p class="dl-meta" data-i18n="dl.linuxMeta">.deb for Ubuntu and Debian. Also <a href="/download/raya.x86_64.rpm" download>.rpm</a> for Fedora and <a href="/download/Raya.AppImage" download>AppImage</a> · Free</p>
+        <div class="cmd"><span class="cmd__label" data-i18n="dl.cmd">Or in the terminal:</span><code class="cmd__code">curl -fsSL https://useraya.io/install.sh | sh</code><button type="button" class="cmd__copy" data-copy="curl -fsSL https://useraya.io/install.sh | sh" data-i18n="dl.copy">Copy</button></div>
+        <p class="dl-other" data-i18n="dl.toWindows">On Windows? <a href="#download" data-os-pick="windows">Get Raya for Windows</a></p>
+      </div>
       <p class="hero__meta" data-i18n="hero.meta">Written in Rust</p>
     </div>
   </div>
@@ -473,10 +485,21 @@
   <div class="wrap">
     <div class="end__box">
       <img src="assets/raya-logo-cor.svg" width="64" height="64" alt="">
-      <h2 data-i18n="end.title">Get Raya for Windows</h2>
-      <p data-i18n="end.p">Windows 10 and 11, with WSL or without it. It updates itself when a new version is out.</p>
-      <div class="hero__actions hero__actions--center">
-        <a class="btn btn--primary btn--dl" href="/download/Raya-setup.exe" download><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5l7.5-1v7H3v-6zm0 13l7.5 1v-7H3v6zm8.5 1.1L21 21v-8.5h-9.5v7.1zm0-15.2v7.1H21V3l-9.5 1.4z"/></svg><span data-i18n="cta.download">Download for Windows</span></a>
+      <h2 data-i18n="end.title" data-i18n-linux="end.titleLinux">Get Raya for Windows</h2>
+      <p data-i18n="end.p" data-i18n-linux="end.pLinux">Windows 10 and 11, with WSL or without it. It updates itself when a new version is out.</p>
+      <div class="dl dl--win">
+        <div class="hero__actions hero__actions--center">
+          <a class="btn btn--primary btn--dl" href="/download/Raya-setup.exe" download><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5l7.5-1v7H3v-6zm0 13l7.5 1v-7H3v6zm8.5 1.1L21 21v-8.5h-9.5v7.1zm0-15.2v7.1H21V3l-9.5 1.4z"/></svg><span data-i18n="cta.download">Download for Windows</span></a>
+        </div>
+        <p class="dl-other" data-i18n="dl.toLinux">On Linux? <a href="#download" data-os-pick="linux">Get Raya for Linux</a></p>
+      </div>
+      <div class="dl dl--linux">
+        <div class="hero__actions hero__actions--center">
+          <a class="btn btn--primary btn--dl" href="/download/raya_amd64.deb" download><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span data-i18n="cta.downloadLinux">Download for Linux</span></a>
+        </div>
+        <p class="dl-meta" data-i18n="dl.linuxMeta">.deb for Ubuntu and Debian. Also <a href="/download/raya.x86_64.rpm" download>.rpm</a> for Fedora and <a href="/download/Raya.AppImage" download>AppImage</a> · Free</p>
+        <div class="cmd"><span class="cmd__label" data-i18n="dl.cmd">Or in the terminal:</span><code class="cmd__code">curl -fsSL https://useraya.io/install.sh | sh</code><button type="button" class="cmd__copy" data-copy="curl -fsSL https://useraya.io/install.sh | sh" data-i18n="dl.copy">Copy</button></div>
+        <p class="dl-other" data-i18n="dl.toWindows">On Windows? <a href="#download" data-os-pick="windows">Get Raya for Windows</a></p>
       </div>
     </div>
   </div>

@@ -17,6 +17,7 @@
   import { i18n, t } from "./lib/i18n.svelte";
   import { loadSettings } from "./lib/settings.svelte";
   import { tip } from "./lib/tip";
+  import { platform } from "./lib/platform.svelte";
   import { updater, initUpdater, installUpdate, checkForUpdate } from "./lib/updater.svelte";
 
   interface Tab {
@@ -159,6 +160,7 @@
     linksPaused = !!s.links_paused;
     loadSettings(s.settings);
     updater.store = !!s.packaged;
+    platform.os = s.platform ?? "windows";
   }
 
   function statusOf(taskId: string): Status {
@@ -567,7 +569,7 @@
     }
     const taskId = selectedTask && selectedTask.project_id === project.id ? selectedTask.id : null;
     const id = nextTermId();
-    const where = project.location.kind === "wsl" ? project.location.distro.toLowerCase() : "windows";
+    const where = project.location.kind === "wsl" ? project.location.distro.toLowerCase() : project.location.kind === "local" ? "linux" : "windows";
     tabs.push({
       id,
       kind: "shell",
@@ -812,7 +814,7 @@
         id: `proj-${project.id}`,
         group: t("pal.projects"),
         label: t("pal.newTaskIn", { name: project.name }),
-        hint: project.location.kind === "wsl" ? `WSL · ${project.location.distro}` : "Windows",
+        hint: locationLabel(project.location),
         run: () => (newTaskFor = project),
       });
     }
@@ -1006,7 +1008,7 @@
                 <span class="pname">{project.name}</span>
               </button>
               {#if !project.git}<span class="loc plain">{t("side.noGit")}</span>{/if}
-              <span class="loc" class:wsl={project.location.kind === "wsl"}>{project.location.kind === "wsl" ? "WSL" : "Windows"}</span>
+              {#if project.location.kind !== "local"}<span class="loc" class:wsl={project.location.kind === "wsl"}>{project.location.kind === "wsl" ? "WSL" : "Windows"}</span>{/if}
               <button class="icon-btn small project-del" aria-label="{t('side.removeProject')}: {project.name}" use:tip={t("side.removeProject")} onclick={() => removeProject(project)}>
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg>
               </button>
@@ -1387,7 +1389,7 @@
               <dt>{t("panel.state")}</dt><dd><span class="dot {statusOf(selectedTask.id)}"></span> {t(`status.${statusOf(selectedTask.id)}`)}</dd>
               <dt>{t("panel.port")}</dt><dd class="mono">{selectedTask.port}</dd>
               {#if selectedTask.branch}<dt>{t("panel.branch")}</dt><dd class="mono"><span class="clip" use:tip={selectedTask.branch}>{selectedTask.branch}</span></dd>{/if}
-              <dt>{t("panel.disk")}</dt><dd>{selectedProject?.location.kind === "wsl" ? t("panel.diskLinux") : t("panel.diskWindows")}</dd>
+              {#if selectedProject && selectedProject.location.kind !== "local"}<dt>{t("panel.disk")}</dt><dd>{selectedProject.location.kind === "wsl" ? t("panel.diskLinux") : t("panel.diskWindows")}</dd>{/if}
             </dl>
             <p class="muted small">{t("panel.portHint")}</p>
           </section>
@@ -1407,7 +1409,7 @@
   </div>
 
   <footer class="statusbar">
-    {#if wslDistro}<span><span class="ok">●</span> WSL {wslDistro}</span>{:else}<span>{t("bar.noWsl")}</span>{/if}
+    {#if platform.os !== "windows"}{:else if wslDistro}<span><span class="ok">●</span> WSL {wslDistro}</span>{:else}<span>{t("bar.noWsl")}</span>{/if}
     <span>{runningAgents === 1 ? t("bar.agent") : t("bar.agents", { n: runningAgents })}</span>
     {#if waitingCount > 0}<span class="warn">{t("bar.waiting", { n: waitingCount })}</span>{/if}
     <span class="mem" use:tip={t("bar.memHint")}>{memory === null ? "" : t("bar.mem", { n: memory })}</span>

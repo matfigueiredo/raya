@@ -78,6 +78,8 @@ struct StateView {
     links_paused: bool,
     /// Installed from the Microsoft Store: updates come from the Store, not from the app.
     packaged: bool,
+    /// "windows", "linux" or "macos": the interface shows WSL only on Windows.
+    platform: &'static str,
 }
 
 #[derive(Serialize, Clone)]
@@ -99,11 +101,12 @@ async fn get_state(app: State<'_, App>) -> CmdResult<StateView> {
         projects: st.projects.clone(),
         tasks: st.tasks.clone(),
         statuses: app.statuses.lock().unwrap().clone(),
-        distros: exec::wsl_distros(),
+        distros: if cfg!(windows) { exec::wsl_distros() } else { vec![] },
         links: bus::views(&app, &st.links),
         handles: raya_core::links::handles(&st.tasks),
         links_paused: st.links_paused,
         packaged: memory::packaged(),
+        platform: std::env::consts::OS,
         settings: st.settings,
     })
 }
@@ -113,8 +116,15 @@ async fn get_state(app: State<'_, App>) -> CmdResult<StateView> {
 #[tauri::command]
 async fn add_project(app: State<'_, App>, path: String, distro: Option<String>, mode: Option<String>) -> CmdResult<Project> {
     let path = path.trim().to_string();
-    // A Linux path typed by hand ("/home/me/app" or "~/app") belongs to the chosen WSL distro.
-    let picked = if path.starts_with('/') || path.starts_with('~') {
+    // In the Linux app every folder is on this machine; "~" is the user's home.
+    // On Windows, a Linux path typed by hand ("/home/me/app" or "~/app") belongs to the chosen WSL distro.
+    let picked = if !cfg!(windows) {
+        let local = match path.strip_prefix('~') {
+            Some(rest) => format!("{}{}", exec::local_home(), rest),
+            None => path.clone(),
+        };
+        exec::location_from_picked(&local)
+    } else if path.starts_with('/') || path.starts_with('~') {
         let distro = distro.or_else(|| exec::wsl_distros().into_iter().next()).ok_or("nenhuma distro WSL encontrada")?;
         let linux = if let Some(rest) = path.strip_prefix('~') {
             format!("{}{}", exec::wsl_home(&distro).map_err(err)?, rest)
@@ -128,7 +138,7 @@ async fn add_project(app: State<'_, App>, path: String, distro: Option<String>, 
     if exec::run(&picked, "true", &[]).is_err() && matches!(picked, Location::Wsl { .. }) {
         return Err("pasta não encontrada".into());
     }
-    if let Location::Windows { path } = &picked {
+    if let Location::Windows { path } | Location::Local { path } = &picked {
         if !std::path::Path::new(path).is_dir() {
             return Err("pasta não encontrada".into());
         }
@@ -551,7 +561,7 @@ async fn port_open(port: u16) -> bool {
     tauri::async_runtime::spawn_blocking(move || raya_core::ports::port_open(port)).await.unwrap_or(false)
 }
 
-/// Dev-server ports listening on Windows and in the WSL distros the projects use.
+/// Dev-server ports listening on this machine and in the WSL distros the projects use.
 #[tauri::command]
 async fn listening_ports(app: State<'_, App>) -> CmdResult<Vec<u16>> {
     let distros: Vec<String> = {
@@ -561,7 +571,7 @@ async fn listening_ports(app: State<'_, App>) -> CmdResult<Vec<u16>> {
             .iter()
             .filter_map(|p| match &p.location {
                 Location::Wsl { distro, .. } => Some(distro.clone()),
-                Location::Windows { .. } => None,
+                Location::Windows { .. } | Location::Local { .. } => None,
             })
             .collect();
         d.sort();

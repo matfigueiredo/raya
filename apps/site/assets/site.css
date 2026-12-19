@@ -545,3 +545,24 @@ p code, li code, dd code, .prose code {
   .crew__body p:nth-child(2), .crew__body p:nth-child(3) { display: none; }
   .crew__chip { display: none; }
 }
+
+/* Download by system: Windows by default (also without JavaScript), Linux when detected. */
+.dl--linux { display: none; }
+[data-os="linux"] .dl--win { display: none; }
+[data-os="linux"] .dl--linux { display: block; }
+.dl-meta a, .dl-other a { color: var(--text); text-decoration: underline; text-decoration-color: var(--border-2); text-underline-offset: 3px; }
+.dl-meta a:hover, .dl-other a:hover { text-decoration-color: var(--mint); }
+.dl-other { margin-top: 10px; color: var(--muted); font-size: 13px; }
+.cmd { margin-top: 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; max-width: 34rem; }
+.cmd__label { color: var(--muted); font-size: 13px; flex-basis: 100%; }
+.cmd__code { flex: 1 1 auto; min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); font-family: var(--mono); font-size: 13px; color: var(--text); white-space: nowrap; overflow-x: auto; }
+.cmd__copy { flex: none; padding: 9px 14px; border: 1px solid var(--border-2); border-radius: 10px; background: transparent; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.cmd__copy:hover { background: var(--raised); }
+.cmd__copy.is-done { color: var(--mint); border-color: var(--mint); }
+.end__box .cmd { margin-left: auto; margin-right: auto; }
+.end__box .cmd__label { text-align: center; }
+.end__box .dl { width: 100%; }
+.end__box .dl p { max-width: none; margin-left: auto; margin-right: auto; }
+.end__box .dl .dl-meta { margin-top: 14px; color: var(--muted); }
+.end__box .dl .dl-other { margin-top: 12px; color: var(--muted); }
+.end__box .cmd__code { text-align: left; }

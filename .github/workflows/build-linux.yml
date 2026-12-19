@@ -1,0 +1,67 @@
+name: Build Linux packages
+
+# Builds the Linux packages (AppImage, .deb, .rpm) from the public source code and runs the
+# tests on Linux. Runs on every version tag (v0.3.0, ...) and on demand.
+# Ubuntu 22.04 is the oldest runner GitHub offers, so the packages work on older distros too.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install frontend dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
+      - name: Type check
+        working-directory: apps/desktop
+        run: npm run check
+
+      - name: Test core crates
+        run: cargo test --workspace --exclude raya-desktop
+
+      # Update signatures (.sig) are made on the maintainer's machine, so the updater key
+      # never leaves it.
+      - name: Build packages
+        working-directory: apps/desktop
+        run: npx tauri build --config src-tauri/tauri.ci.conf.json
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: raya-linux
+          path: |
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/deb/*.deb
+            target/release/bundle/rpm/*.rpm
+          if-no-files-found: error
+          retention-days: 30

@@ -1,6 +1,6 @@
 //! Creating and removing tasks, and working out how to start their terminals.
 
-use crate::exec::{self, user_home_windows, which_windows, wsl_home, wsl_unc};
+use crate::exec::{self, host_path, local_home, user_home_windows, which_windows, wsl_home, wsl_unc};
 use crate::git;
 use crate::model::{Agent, AppState, Location, Project, Task};
 use anyhow::{anyhow, Result};
@@ -72,12 +72,16 @@ pub fn allocate_port(state: &AppState) -> u16 {
     (3100..4000).find(|p| !state.tasks.iter().any(|t| t.port == *p)).unwrap_or(3999)
 }
 
-/// Raya's own folder on the project's side: `~/.raya` in WSL, `%USERPROFILE%\.raya` on Windows.
-/// Returns (path as seen inside that world, same path as Windows can open it).
+/// Raya's own folder on the project's side: `~/.raya` in WSL and on Linux, `%USERPROFILE%\.raya`
+/// on Windows. Returns (path as seen inside that world, same path as the app can open it).
 pub(crate) fn raya_dir(loc: &Location) -> Result<(String, String)> {
     match loc {
         Location::Windows { .. } => {
             let p = format!(r"{}\.raya", user_home_windows());
+            Ok((p.clone(), p))
+        }
+        Location::Local { .. } => {
+            let p = format!("{}/.raya", local_home());
             Ok((p.clone(), p))
         }
         Location::Wsl { distro, .. } => {
@@ -91,20 +95,20 @@ pub(crate) fn raya_dir(loc: &Location) -> Result<(String, String)> {
 pub(crate) fn join(loc: &Location, a: &str, b: &str) -> String {
     match loc {
         Location::Windows { .. } => format!(r"{a}\{b}"),
-        Location::Wsl { .. } => format!("{a}/{b}"),
+        Location::Wsl { .. } | Location::Local { .. } => format!("{a}/{b}"),
     }
 }
 
-/// The file the agent's hooks write the task status into, as Windows can read it.
+/// The file the agent's hooks write the task status into, as the app can read it.
 pub fn status_file(loc: &Location, task_id: &str) -> Result<String> {
-    let (_, win) = raya_dir(loc)?;
-    Ok(format!(r"{win}\status\{task_id}"))
+    let (_, host) = raya_dir(loc)?;
+    Ok(host_path(&host, &format!("status/{task_id}")))
 }
 
-/// Windows can open this path to look at a file in the task's folder.
-pub fn windows_view(loc: &Location, path: &str) -> String {
+/// The app can open this path to look at a file in the task's folder.
+pub fn host_view(loc: &Location, path: &str) -> String {
     match loc {
-        Location::Windows { .. } => path.to_string(),
+        Location::Windows { .. } | Location::Local { .. } => path.to_string(),
         Location::Wsl { distro, .. } => wsl_unc(distro, path),
     }
 }
@@ -151,6 +155,7 @@ pub fn create_task(state: &AppState, project: &Project, input: &NewTask) -> Resu
     let base = match &project.location {
         Location::Windows { .. } => format!(r"{}\raya\{}", user_home_windows(), project_slug),
         Location::Wsl { distro, .. } => format!("{}/raya/{}", wsl_home(distro)?, project_slug),
+        Location::Local { .. } => format!("{}/raya/{}", local_home(), project_slug),
     };
     // The same title again (or a branch left behind by a deleted task) gets -2, -3...
     // instead of an error. A branch the user typed is used as it is.
@@ -181,8 +186,8 @@ pub fn create_task(state: &AppState, project: &Project, input: &NewTask) -> Resu
     }
 
     // Make sure the parent folder exists, then let git create the worktree.
-    let win_view = windows_view(&project.location, &worktree);
-    if let Some(parent) = Path::new(&win_view).parent() {
+    let view = host_view(&project.location, &worktree);
+    if let Some(parent) = Path::new(&view).parent() {
         std::fs::create_dir_all(parent)?;
     }
     if input.existing_branch && custom_branch.is_some() {
@@ -211,7 +216,7 @@ pub fn create_task(state: &AppState, project: &Project, input: &NewTask) -> Resu
 /// Copies `.env*` files from the main checkout into the new worktree (never overwrites).
 fn copy_env_files(repo: &Location, worktree: &str) {
     match repo {
-        Location::Windows { path } => {
+        Location::Windows { path } | Location::Local { path } => {
             if let Ok(entries) = std::fs::read_dir(path) {
                 for e in entries.flatten() {
                     let name = e.file_name().to_string_lossy().to_string();
@@ -260,14 +265,14 @@ pub fn remove_task(project: &Project, task: &Task) -> Result<()> {
 /// Writes the Claude Code settings file whose hooks report this task's status.
 /// Returns the path to hand to `claude --settings`, in the task's own world.
 fn claude_settings(loc: &Location, task_id: &str) -> Result<String> {
-    let (inside, win) = raya_dir(loc)?;
-    std::fs::create_dir_all(format!(r"{win}\status"))?;
-    std::fs::create_dir_all(format!(r"{win}\settings"))?;
+    let (inside, host) = raya_dir(loc)?;
+    std::fs::create_dir_all(host_path(&host, "status"))?;
+    std::fs::create_dir_all(host_path(&host, "settings"))?;
     let status_inside = join(loc, &join(loc, &inside, "status"), task_id);
 
     let hook = |state: &str| -> String {
         match loc {
-            Location::Wsl { .. } => format!("printf {state} > '{status_inside}'"),
+            Location::Wsl { .. } | Location::Local { .. } => format!("printf {state} > '{status_inside}'"),
             Location::Windows { .. } => format!(
                 "powershell -NoProfile -Command \"Set-Content -NoNewline -Path '{status_inside}' -Value {state}\""
             ),
@@ -279,7 +284,7 @@ fn claude_settings(loc: &Location, task_id: &str) -> Result<String> {
     let (bus, _) = crate::links::bus_dir(loc, task_id)?;
     let notice = join(loc, &bus, "notice");
     let (save_turn, show_notice) = match loc {
-        Location::Wsl { .. } => (
+        Location::Wsl { .. } | Location::Local { .. } => (
             format!("cat > '{turns}.tmp' && mv '{turns}.tmp' '{turns}'"),
             format!("f='{notice}'; if [ -f \"$f\" ]; then cat \"$f\"; rm -f \"$f\"; fi"),
         ),
@@ -302,9 +307,9 @@ fn claude_settings(loc: &Location, task_id: &str) -> Result<String> {
             "Stop": [{ "hooks": [cmd(hook("done")), cmd(save_turn)] }],
         }
     });
-    std::fs::write(format!(r"{win}\settings\{task_id}.json"), serde_json::to_vec_pretty(&settings)?)?;
+    std::fs::write(host_path(&host, &format!("settings/{task_id}.json")), serde_json::to_vec_pretty(&settings)?)?;
     // Start every run from a clean slate.
-    let _ = std::fs::remove_file(format!(r"{win}\status\{task_id}"));
+    let _ = std::fs::remove_file(host_path(&host, &format!("status/{task_id}")));
     Ok(join(loc, &join(loc, &inside, "settings"), &format!("{task_id}.json")))
 }
 
@@ -314,14 +319,17 @@ fn claude_session_exists(loc: &Location, id: &str) -> bool {
         Location::Wsl { distro, .. } => {
             exec::wsl_sh(distro, r#"ls "$HOME"/.claude/projects/*/"$1".jsonl >/dev/null 2>&1"#, &[id]).is_ok()
         }
-        Location::Windows { .. } => std::fs::read_dir(format!(r"{}\.claude\projects", user_home_windows()))
-            .map(|dirs| dirs.flatten().any(|d| d.path().join(format!("{id}.jsonl")).is_file()))
-            .unwrap_or(false),
+        Location::Windows { .. } | Location::Local { .. } => {
+            let home = if matches!(loc, Location::Windows { .. }) { user_home_windows() } else { local_home() };
+            std::fs::read_dir(host_path(&home, ".claude/projects"))
+                .map(|dirs| dirs.flatten().any(|d| d.path().join(format!("{id}.jsonl")).is_file()))
+                .unwrap_or(false)
+        }
     }
 }
 
 fn install_command(loc: &Location, worktree: &str) -> Option<&'static str> {
-    let has = |f: &str| Path::new(&windows_view(loc, &join(loc, worktree, f))).exists();
+    let has = |f: &str| Path::new(&host_view(loc, &join(loc, worktree, f))).exists();
     if !has("package.json") {
         return None;
     }
@@ -336,10 +344,10 @@ fn install_command(loc: &Location, worktree: &str) -> Option<&'static str> {
     })
 }
 
-/// Single-quotes a value for bash (WSL) or PowerShell (Windows).
+/// Single-quotes a value for sh (WSL, Linux) or PowerShell (Windows).
 fn quote(loc: &Location, s: &str) -> String {
     match loc {
-        Location::Wsl { .. } => format!("'{}'", s.replace('\'', r"'\''")),
+        Location::Wsl { .. } | Location::Local { .. } => format!("'{}'", s.replace('\'', r"'\''")),
         Location::Windows { .. } => format!("'{}'", s.replace('\'', "''")),
     }
 }
@@ -363,7 +371,7 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
     let resume = if own { claude_session_exists(loc, &task.id) } else { resume };
     let has_prompt = !resume && !task.prompt.is_empty() && task.agent != Agent::Shell;
     let (grab, as_arg, as_flag): (&str, &str, fn(&str) -> String) = match loc {
-        Location::Wsl { .. } => ("p=$RAYA_PROMPT; unset RAYA_PROMPT", "-- \"$p\"", |flag| format!("{flag}=\"$p\"")),
+        Location::Wsl { .. } | Location::Local { .. } => ("p=$RAYA_PROMPT; unset RAYA_PROMPT", "-- \"$p\"", |flag| format!("{flag}=\"$p\"")),
         // Older PowerShell does not escape quotes inside an argument for native programs.
         Location::Windows { .. } => (
             "$p = $env:RAYA_PROMPT; Remove-Item Env:RAYA_PROMPT; if ($PSVersionTable.PSVersion -lt [version]'7.3' -or $PSNativeCommandArgumentPassing -eq 'Legacy') { $p = $p -replace '(\\\\*)\"', '$1$1\\\"' }",
@@ -390,9 +398,9 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
         Agent::Opencode if resume && shared_folder => Some("opencode".to_string()),
         Agent::Codex => {
             // Codex calls `notify` at the end of each turn with a JSON report (final answer
-            // included): links read it from the turns file. WSL only for now.
+            // included): links read it from the turns file. WSL and Linux for now.
             let notify = match loc {
-                Location::Wsl { .. } => {
+                Location::Wsl { .. } | Location::Local { .. } => {
                     let (turns, _) = crate::links::turns_file(loc, &task.id)?;
                     let value = format!(r#"notify=['sh','-c','printf "%s" "$1" > "$0.tmp" && mv "$0.tmp" "$0"','{turns}']"#);
                     format!(" -c {}", quote(loc, &value))
@@ -437,13 +445,17 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
         env.push(("RAYA_PROMPT".to_string(), task.prompt.clone()));
     }
 
+    // WSL and Linux: the steps, then the user's normal shell stays open in the terminal.
+    let posix_script = || {
+        // The `raya` command for links.
+        let mut parts = vec![r#"export PATH="$HOME/.raya/bin:$PATH""#.to_string()];
+        parts.extend(steps.clone());
+        parts.push(r#"exec "${SHELL:-bash}" -l"#.to_string());
+        parts.join("; ")
+    };
     Ok(match loc {
         Location::Wsl { distro, .. } => {
-            // The `raya` command for links.
-            let mut parts = vec![r#"export PATH="$HOME/.raya/bin:$PATH""#.to_string()];
-            parts.extend(steps);
-            parts.push(r#"exec "${SHELL:-bash}" -l"#.to_string());
-            let script = parts.join("; ");
+            let script = posix_script();
             env.push(wslenv());
             Launch {
                 program: "wsl.exe".into(),
@@ -452,6 +464,12 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
                 env,
             }
         }
+        Location::Local { .. } => Launch {
+            program: exec::local_shell(),
+            args: vec!["-lic".into(), posix_script()],
+            cwd: Some(task.worktree.clone()),
+            env,
+        },
         Location::Windows { .. } => {
             let mut args = vec!["-NoLogo".to_string(), "-NoExit".to_string()];
             if !steps.is_empty() {
@@ -494,6 +512,10 @@ pub fn shell_launch(loc: &Location, folder: &str, task: Option<&Task>) -> Launch
         Location::Windows { .. } => {
             Launch { program: windows_shell(), args: vec!["-NoLogo".into()], cwd: Some(folder.to_string()), env }
         }
+        Location::Local { .. } => {
+            let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "bash".into());
+            Launch { program: shell, args: vec!["-l".into()], cwd: Some(folder.to_string()), env }
+        }
     }
 }
 
@@ -512,6 +534,15 @@ pub fn available_agents(loc: &Location) -> Vec<Agent> {
                 .creation_flags_hidden()
                 .output()
             else {
+                return vec![];
+            };
+            let text = String::from_utf8_lossy(&out.stdout).to_string();
+            all.into_iter().filter(|a| text.lines().any(|l| Some(l.trim()) == a.command())).collect()
+        }
+        Location::Local { .. } => {
+            // The same shell the agent's terminal uses, so the same PATH.
+            let script = "for c in claude codex gemini opencode; do command -v $c >/dev/null 2>&1 && echo $c; done; true";
+            let Ok(out) = std::process::Command::new(exec::local_shell()).args(["-lic", script]).output() else {
                 return vec![];
             };
             let text = String::from_utf8_lossy(&out.stdout).to_string();
@@ -542,8 +573,9 @@ pub fn open_in_vscode(loc: &Location, folder: &str) -> Result<()> {
             let code = which_windows("code").ok_or_else(|| anyhow!("o comando `code` não está no PATH"))?;
             exec::run(&loc.with_path(folder.into()), &code, &["."])?;
         }
-        Location::Wsl { .. } => {
-            exec::run(&loc.with_path(folder.into()), "code", &["."])?;
+        Location::Wsl { .. } | Location::Local { .. } => {
+            exec::run(&loc.with_path(folder.into()), "code", &["."])
+                .map_err(|e| if e.to_string().contains("No such file") { anyhow!("o comando `code` não está no PATH") } else { e })?;
         }
     }
     Ok(())
@@ -577,10 +609,14 @@ mod tests {
         let nasty = "-don\u{2019}t; say \"hi\" $(reboot) `x` 'y'";
         // Codex on WSL asks the distro for its home folder; CI machines have no WSL.
         let has_wsl = crate::exec::wsl_home("Ubuntu").is_ok();
-        for location in [
+        let mut locations = vec![
             Location::Wsl { distro: "Ubuntu".into(), path: "/home/dev/shop".into() },
             Location::Windows { path: r"C:\shop".into() },
-        ] {
+        ];
+        if cfg!(unix) {
+            locations.push(Location::Local { path: "/home/dev/shop".into() });
+        }
+        for location in locations {
             for agent in [Agent::Codex, Agent::Gemini, Agent::Opencode] {
                 if !has_wsl && matches!(agent, Agent::Codex) && matches!(location, Location::Wsl { .. }) {
                     continue;

@@ -3,6 +3,7 @@
   import Modal from "./Modal.svelte";
   import { api, errorText, type Project } from "./api";
   import { t } from "./i18n.svelte";
+  import { isWindows } from "./platform.svelte";
 
   interface Props {
     distros: string[];
@@ -36,7 +37,7 @@
     busy = true;
     error = "";
     try {
-      onAdded(await api.addProject(path, isLinuxPath ? distro : null, mode));
+      onAdded(await api.addProject(path, isLinuxPath && isWindows() ? distro : null, mode));
     } catch (err) {
       const msg = errorText(err);
       if (msg === "NOT_GIT") notGit = true;
@@ -62,14 +63,14 @@
           class="field mono"
           bind:value={path}
           oninput={() => (notGit = false)}
-          placeholder="~/projetos/meu-app  ·  C:\code\meu-app"
+          placeholder={isWindows() ? "~/projetos/meu-app  ·  C:\\code\\meu-app" : "~/projetos/meu-app"}
         />
         <button type="button" class="btn" onclick={pick}>{t("add.pick")}</button>
       </div>
-      <p class="hint">{t("add.hint", { distro: distros[0] ?? "Ubuntu" })}</p>
+      <p class="hint">{isWindows() ? t("add.hint", { distro: distros[0] ?? "Ubuntu" }) : t("add.hintLocal")}</p>
     </div>
 
-    {#if isLinuxPath && distros.length > 1}
+    {#if isWindows() && isLinuxPath && distros.length > 1}
       <div>
         <label class="label" for="distro">{t("add.distro")}</label>
         <select id="distro" class="field" bind:value={distro}>

@@ -10,7 +10,7 @@ use std::time::Duration;
 const NOISE: &[u16] = &[3389, 5040, 5357, 5939, 6463, 7680, 8834, 9012];
 
 /// Whether something answers on `port` on this machine. WSL 2 forwards its
-/// listening ports to Windows' localhost, so this covers both sides.
+/// listening ports to Windows' localhost, so on Windows this covers both sides.
 pub fn port_open(port: u16) -> bool {
     let timeout = Duration::from_millis(400);
     let v4 = SocketAddr::from(([127, 0, 0, 1], port));
@@ -18,13 +18,18 @@ pub fn port_open(port: u16) -> bool {
     TcpStream::connect_timeout(&v4, timeout).is_ok() || TcpStream::connect_timeout(&v6, timeout).is_ok()
 }
 
-/// Listening TCP ports that look like dev servers (3000–9999), on Windows and in the given WSL distros.
+/// Listening TCP ports that look like dev servers (3000–9999), on this machine and in the
+/// given WSL distros.
 pub fn listening_ports(distros: &[String]) -> Vec<u16> {
     let mut found = BTreeSet::new();
-    for proto in ["TCP", "TCPv6"] {
-        if let Ok(out) = hidden(Command::new("netstat")).args(["-an", "-p", proto]).output() {
-            collect_netstat(&String::from_utf8_lossy(&out.stdout), &mut found);
+    if cfg!(windows) {
+        for proto in ["TCP", "TCPv6"] {
+            if let Ok(out) = hidden(Command::new("netstat")).args(["-an", "-p", proto]).output() {
+                collect_netstat(&String::from_utf8_lossy(&out.stdout), &mut found);
+            }
         }
+    } else if let Ok(out) = Command::new("ss").args(["-ltnH"]).output() {
+        collect_ss(&String::from_utf8_lossy(&out.stdout), &mut found);
     }
     for distro in distros {
         if let Ok(text) = wsl_sh(distro, "ss -ltnH 2>/dev/null", &[]) {

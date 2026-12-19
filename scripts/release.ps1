@@ -1,11 +1,15 @@
-# Builds a signed Windows release and writes the update feed (latest.json).
+# Builds the signed Windows release and, through WSL, the signed Linux release (AppImage,
+# .deb, .rpm), then writes the update feed (latest.json) with both.
 # Upload the files it prints to <site>/updates/ on the server.
-# Usage:  ./scripts/release.ps1 -Notes "What changed"
+# Usage:  ./scripts/release.ps1 -Notes "What changed"   [-SkipLinux] [-Distro Ubuntu-22.04]
 # Needs the signing key at %USERPROFILE%\.tauri\raya-updater.key (never commit it).
 param(
   [string]$Notes = "",
   # Where the installers and latest.json are served from (the site on the VPS).
-  [string]$BaseUrl = "https://useraya.io/updates"
+  [string]$BaseUrl = "https://useraya.io/updates",
+  # The WSL distro that builds the Linux packages (needs Rust, Node and the WebKitGTK libraries).
+  [string]$Distro = "Ubuntu-22.04",
+  [switch]$SkipLinux
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
@@ -40,6 +44,15 @@ $latest = [ordered]@{
       url       = "$BaseUrl/$exe"
     }
   }
+}
+if (-not $SkipLinux) {
+  $toWsl = { param($p) (wsl.exe -d $Distro -- wslpath -a ($p -replace '\\', '/')).Trim() }
+  $script = & $toWsl (Join-Path $root "scripts\release-linux.sh")
+  wsl.exe -d $Distro -- sh $script (& $toWsl $root) (& $toWsl $out) (& $toWsl $keyFile) $BaseUrl
+  if ($LASTEXITCODE -ne 0) { throw "Linux build failed (run with -SkipLinux to release Windows only)" }
+  $linux = Get-Content (Join-Path $out "linux.json") -Raw | ConvertFrom-Json
+  foreach ($p in $linux.PSObject.Properties) { $latest.platforms[$p.Name] = $p.Value }
+  Remove-Item (Join-Path $out "linux.json")
 }
 $latest | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $out "latest.json") -Encoding utf8NoBOM
 Write-Host "Release files in $out :"

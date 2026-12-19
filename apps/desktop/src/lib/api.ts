@@ -2,7 +2,8 @@ import { invoke, Channel } from "@tauri-apps/api/core";
 
 export type Location =
   | { kind: "windows"; path: string }
-  | { kind: "wsl"; distro: string; path: string };
+  | { kind: "wsl"; distro: string; path: string }
+  | { kind: "local"; path: string };
 
 export type Agent = "claude" | "codex" | "gemini" | "opencode" | "shell";
 export type Status = "working" | "waiting" | "done" | "idle";
@@ -62,6 +63,8 @@ export interface StateView {
   links_paused: boolean;
   /** Installed from the Microsoft Store (updates come from the Store). */
   packaged: boolean;
+  /** The system Raya runs on. */
+  platform?: "windows" | "linux" | "macos";
 }
 
 export interface FileChange {
@@ -119,7 +122,9 @@ export const api = {
 };
 
 export function locationLabel(loc: Location): string {
-  return loc.kind === "wsl" ? `WSL · ${loc.distro}` : "Windows";
+  if (loc.kind === "wsl") return `WSL · ${loc.distro}`;
+  if (loc.kind === "local") return "Linux";
+  return "Windows";
 }
 
 export const agentLabel: Record<Agent, string> = {

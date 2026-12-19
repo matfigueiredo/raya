@@ -1,4 +1,5 @@
-//! Git through the user's own `git` (Windows git for Windows projects, Linux git inside WSL).
+//! Git through the user's own `git` (Windows git for Windows projects, Linux git inside WSL
+//! and on Linux).
 
 use crate::exec::{folder_exists, run};
 use crate::model::Location;
@@ -17,7 +18,7 @@ pub fn repo_info(loc: &Location) -> Result<RepoInfo> {
     // Windows git prints forward slashes; keep the Windows style for Windows projects.
     let toplevel = match loc {
         Location::Windows { .. } => toplevel.replace('/', "\\"),
-        Location::Wsl { .. } => toplevel,
+        Location::Wsl { .. } | Location::Local { .. } => toplevel,
     };
     Ok(RepoInfo { toplevel, branch })
 }
@@ -87,9 +88,7 @@ pub struct FileChange {
 /// A task's folder must still exist and be a git checkout; otherwise git would run somewhere
 /// else (WSL falls back to the home folder) and answer with something meaningless.
 fn ensure_worktree(wt: &Location) -> Result<()> {
-    let path = match wt {
-        Location::Windows { path } | Location::Wsl { path, .. } => path,
-    };
+    let path = wt.path();
     if !folder_exists(wt) {
         return Err(anyhow!("a pasta desta tarefa não existe mais ({path}). Apague a tarefa para tirá-la da lista"));
     }

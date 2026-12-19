@@ -141,6 +141,16 @@ var STRINGS = {
     "cta.downloadSm": "Download",
     "dl.meta": "Windows 10 and 11 · Free",
     "dl.note": "On first install, Windows may ask you to confirm: click “More info”, then “Run anyway”.",
+    "hero.titleLinux": "Run coding agents in parallel on Linux.",
+    "cta.downloadLinux": "Download for Linux",
+    "dl.linuxMeta": ".deb for Ubuntu and Debian. Also <a href=\"/download/raya.x86_64.rpm\" download>.rpm</a> for Fedora and <a href=\"/download/Raya.AppImage\" download>AppImage</a> · Free",
+    "dl.cmd": "Or in the terminal:",
+    "dl.copy": "Copy",
+    "dl.copied": "Copied",
+    "dl.toLinux": "On Linux? <a href=\"#download\" data-os-pick=\"linux\">Get Raya for Linux</a>",
+    "dl.toWindows": "On Windows? <a href=\"#download\" data-os-pick=\"windows\">Get Raya for Windows</a>",
+    "end.titleLinux": "Get Raya for Linux",
+    "end.pLinux": "Ubuntu, Debian, Fedora and other distros, on x86_64. It updates itself when a new version is out.",
     "foot.tag": "Parallel coding agents for Windows and WSL.",
     "foot.privacy": "Privacy",
     "meta.description": "Raya is a light desktop app for running several coding agents at once on Windows and WSL. Each task gets its own git worktree, branch and terminal.",
@@ -274,6 +284,16 @@ var STRINGS = {
     "cta.downloadSm": "Baixar",
     "dl.meta": "Windows 10 e 11 · Grátis",
     "dl.note": "Na primeira instalação, o Windows pode pedir confirmação: clique em “Mais informações” e depois em “Executar assim mesmo”.",
+    "hero.titleLinux": "Rode vários agentes de código ao mesmo tempo no Linux.",
+    "cta.downloadLinux": "Baixar para Linux",
+    "dl.linuxMeta": ".deb para Ubuntu e Debian. Também tem <a href=\"/download/raya.x86_64.rpm\" download>.rpm</a> para Fedora e <a href=\"/download/Raya.AppImage\" download>AppImage</a> · Grátis",
+    "dl.cmd": "Ou no terminal:",
+    "dl.copy": "Copiar",
+    "dl.copied": "Copiado",
+    "dl.toLinux": "Usa Linux? <a href=\"#download\" data-os-pick=\"linux\">Baixe a versão para Linux</a>",
+    "dl.toWindows": "Usa Windows? <a href=\"#download\" data-os-pick=\"windows\">Baixe a versão para Windows</a>",
+    "end.titleLinux": "Baixe a Raya para Linux",
+    "end.pLinux": "Ubuntu, Debian, Fedora e outras distros, em x86_64. Ela se atualiza sozinha quando sai versão nova.",
     "cv.l1": "revisa quando terminar",
     "cv.l2": "porta 3101",
     "cv.l3": "contexto",
@@ -323,11 +343,39 @@ var STRINGS = {
     return 'en';
   }
 
+  /* Sistema do visitante: Linux vê o download para Linux; os outros, o de Windows. */
+  function detectOs() {
+    try {
+      var q = new URLSearchParams(location.search).get('os');
+      if (q === 'linux' || q === 'windows') return q;
+    } catch (e) {}
+    var p = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
+    var ua = navigator.userAgent || '';
+    if (/android|cros/i.test(ua)) return 'windows';
+    return /linux/i.test(p) || /linux|x11/i.test(ua) ? 'linux' : 'windows';
+  }
+  var os = detectOs();
+  var currentLang = 'en';
+
+  function setOs(next) {
+    os = next;
+    document.documentElement.setAttribute('data-os', os);
+    document.querySelectorAll('[data-linux-href]').forEach(function (a) {
+      if (!a.hasAttribute('data-win-href')) a.setAttribute('data-win-href', a.getAttribute('href'));
+      var linux = os === 'linux';
+      a.setAttribute('href', linux ? a.getAttribute('data-linux-href') : a.getAttribute('data-win-href'));
+      if (linux) a.removeAttribute('download'); else a.setAttribute('download', '');
+    });
+    apply(currentLang);
+  }
+
   function apply(lang) {
+    currentLang = lang;
     var dict = STRINGS[lang] || STRINGS.en;
     document.documentElement.lang = lang === 'pt' ? 'pt-BR' : 'en';
     document.querySelectorAll('[data-i18n]').forEach(function (el) {
-      var v = dict[el.getAttribute('data-i18n')];
+      var key = (os === 'linux' && el.getAttribute('data-i18n-linux')) || el.getAttribute('data-i18n');
+      var v = dict[key];
       if (v == null) return;
       if (el.tagName === 'TITLE') document.title = v.replace(/&amp;/g, '&');
       else el.innerHTML = v;
@@ -346,7 +394,26 @@ var STRINGS = {
   }
 
   function init() {
+    setOs(os);
     apply(pick());
+    // Links that switch between the Windows and Linux downloads ("On Linux?").
+    document.addEventListener('click', function (e) {
+      var a = e.target.closest && e.target.closest('[data-os-pick]');
+      if (!a) return;
+      setOs(a.getAttribute('data-os-pick'));
+    });
+    document.querySelectorAll('.cmd__copy').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var text = b.getAttribute('data-copy');
+        var done = function () {
+          var dict = STRINGS[currentLang] || STRINGS.en;
+          b.textContent = dict['dl.copied'];
+          b.classList.add('is-done');
+          setTimeout(function () { b.textContent = dict['dl.copy']; b.classList.remove('is-done'); }, 1600);
+        };
+        if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, function () {});
+      });
+    });
     document.querySelectorAll('[data-lang]').forEach(function (b) {
       b.addEventListener('click', function () {
         var lang = b.getAttribute('data-lang');
