@@ -38,6 +38,7 @@ $manifest = (Get-Content (Join-Path $msix "AppxManifest.template.xml") -Raw).
   Replace("{{NAME}}", $id.name).
   Replace("{{PUBLISHER}}", [Security.SecurityElement]::Escape($id.publisher)).
   Replace("{{PUBLISHER_DISPLAY}}", [Security.SecurityElement]::Escape($id.publisherDisplayName)).
+  Replace("{{STORE_NAME}}", [Security.SecurityElement]::Escape($id.storeName)).
   Replace("{{VERSION}}", $version)
 [IO.File]::WriteAllText((Join-Path $stage "AppxManifest.xml"), $manifest)
 

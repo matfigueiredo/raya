@@ -206,7 +206,7 @@ var STRINGS = {
     "how.title": "Da tarefa ao merge em quatro passos",
     "how.s1t": "Crie uma tarefa",
     "how.s1p": "Dê um nome e escolha o projeto. O Raya cria uma worktree e uma branch só pra ela.",
-    "how.s2t": "Ela ganha um ambiente próprio",
+    "how.s2t": "Um ambiente só dela",
     "how.s2p": "Uma porta para o servidor dev, uma cópia do seu <code>.env</code> e, se você quiser, um banco de dados separado.",
     "how.s3t": "O agente trabalha",
     "how.s3p": "O Claude Code roda num terminal interativo dentro da worktree. Fale com ele quando precisar ou passe para a próxima tarefa.",

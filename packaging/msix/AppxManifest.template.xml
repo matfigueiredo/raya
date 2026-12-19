@@ -8,7 +8,8 @@
   IgnorableNamespaces="uap rescap">
   <Identity Name="{{NAME}}" Publisher="{{PUBLISHER}}" Version="{{VERSION}}" ProcessorArchitecture="x64" />
   <Properties>
-    <DisplayName>Raya</DisplayName>
+    <!-- Must be the name reserved in Partner Center; the Start menu shows the VisualElements name. -->
+    <DisplayName>{{STORE_NAME}}</DisplayName>
     <PublisherDisplayName>{{PUBLISHER_DISPLAY}}</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
