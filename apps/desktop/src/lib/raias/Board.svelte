@@ -157,7 +157,7 @@
       </select>
     </label>
     <span class="chip" class:wsl={project.location.kind === "wsl"}>{project.git ? locationLabel(project.location) : t("side.noGit")}</span>
-    <span class="count">{t("raias.count", { n: mine.length, k: running })}</span>
+    <span class="count">{mine.length === 1 ? t("raias.count1", { k: running }) : t("raias.count", { n: mine.length, k: running })}</span>
     <div class="head-actions">
       <button class="btn" onclick={onEditColumns}>{t("raias.editColumns")}</button>
       <button class="btn primary" onclick={onNewTask}>+ {t("side.newTask")}</button>

@@ -578,7 +578,7 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
             env.push(wslenv());
             Launch {
                 program: "wsl.exe".into(),
-                args: vec!["-d".into(), distro.clone(), "--cd".into(), task.worktree.clone(), "--exec".into(), "bash".into(), "-lic".into(), script],
+                args: vec!["-d".into(), distro.clone(), "--cd".into(), task.worktree.clone(), "--exec".into(), exec::wsl_shell(distro), "-lic".into(), script],
                 cwd: None,
                 env,
             }
@@ -649,7 +649,7 @@ pub fn available_agents(loc: &Location) -> Vec<Agent> {
             // A login, interactive shell sees the same PATH the agent's terminal will (nvm, ~/.local/bin…).
             let script = "for c in claude codex gemini opencode; do command -v $c >/dev/null 2>&1 && echo $c; done; true";
             let Ok(out) = std::process::Command::new("wsl.exe")
-                .args(["-d", distro, "--exec", "bash", "-lic", script])
+                .args(["-d", distro, "--exec", &exec::wsl_shell(distro), "-lic", script])
                 .creation_flags_hidden()
                 .output()
             else {

@@ -134,6 +134,25 @@ pub fn wsl_home(distro: &str) -> Result<String> {
     wsl_sh(distro, "printf %s \"$HOME\"", &[])
 }
 
+/// The user's own login shell in a WSL distro when it reads POSIX scripts (bash, zsh, sh,
+/// dash, ksh), so PATH set up in its rc files (nvm, ~/.opencode/bin...) is there; else bash.
+/// Asked once per distro: the answer is kept for the rest of the run.
+pub fn wsl_shell(distro: &str) -> String {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(s) = cache.lock().unwrap().get(distro) {
+        return s.clone();
+    }
+    let found = wsl_sh(distro, "getent passwd \"$(id -un)\" | cut -d: -f7", &[]).unwrap_or_default();
+    let found = found.trim().to_string();
+    let name = found.rsplit('/').next().unwrap_or("");
+    let shell = if found.starts_with('/') && matches!(name, "bash" | "zsh" | "sh" | "dash" | "ksh") { found } else { "bash".into() };
+    cache.lock().unwrap().insert(distro.to_string(), shell.clone());
+    shell
+}
+
 /// The Windows view of a Linux path: `\\wsl.localhost\<distro>\home\...`.
 pub fn wsl_unc(distro: &str, linux_path: &str) -> String {
     format!(r"\\wsl.localhost\{}{}", distro, linux_path.replace('/', "\\"))

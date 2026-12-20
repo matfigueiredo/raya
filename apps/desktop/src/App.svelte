@@ -1258,7 +1258,7 @@
                 <button class="icon-btn" aria-label={t("lanes.close")} use:tip={`${t("lanes.close")} · Ctrl+Shift+J`} onclick={() => (drawerOpen = false)}>{@render xIcon()}</button>
               </div>
               <div class="dr-meta mono">
-                {#if drawerTask.branch}<span>{drawerTask.branch}</span>{/if}
+                {#if drawerTask.branch}<span class="dr-branch">{drawerTask.branch}</span>{/if}
                 <span>{agentLabel[drawerTask.agent]}</span>
                 <span>{t(`status.${statusOf(drawerTask.id)}`)}</span>
               </div>
@@ -1890,10 +1890,20 @@
   .dr-meta {
     display: flex;
     gap: 10px;
+    min-width: 0;
     font-size: 11.5px;
     color: var(--muted);
     overflow: hidden;
     white-space: nowrap;
+  }
+  .dr-meta > span {
+    flex-shrink: 0;
+  }
+  .dr-meta > .dr-branch {
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .dr-col {
     display: flex;
