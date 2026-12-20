@@ -239,6 +239,7 @@ mod tests {
             column_since: 0,
             pinned: false,
             pr: None,
+            in_project: false,
         }
     }
 

@@ -243,8 +243,72 @@ pub fn local_shell() -> String {
 }
 
 /// Finds a program on the Windows PATH.
+/// PATH as Windows has it now: the app's own PATH plus the folders added since the app started
+/// (by an agent installer that just ran, say), read from the registry. Elsewhere: the app's PATH.
+pub fn windows_path() -> String {
+    let current = std::env::var("PATH").unwrap_or_default();
+    #[cfg(not(windows))]
+    {
+        current
+    }
+    #[cfg(windows)]
+    {
+        let mut parts: Vec<String> = current.split(';').filter(|p| !p.is_empty()).map(String::from).collect();
+        for key in [r"HKCU\Environment", r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment"] {
+            let Some(value) = reg_value(key, "Path") else { continue };
+            for dir in value.split(';').map(expand_env_vars) {
+                let dir = dir.trim().to_string();
+                if !dir.is_empty() && !parts.iter().any(|p| p.trim_end_matches('\\').eq_ignore_ascii_case(dir.trim_end_matches('\\'))) {
+                    parts.push(dir);
+                }
+            }
+        }
+        parts.join(";")
+    }
+}
+
+/// One value of a registry key, through `reg query` (no extra dependency).
+#[cfg(windows)]
+fn reg_value(key: &str, name: &str) -> Option<String> {
+    let mut cmd = Command::new("reg");
+    cmd.args(["query", key, "/v", name]);
+    let out = hidden(cmd).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    for line in text.lines() {
+        let line = line.trim();
+        let Some(first) = line.split_whitespace().next() else { continue };
+        if !first.eq_ignore_ascii_case(name) {
+            continue;
+        }
+        let at = line.find("REG_")?;
+        let rest = &line[at..];
+        let value = rest.split_once(char::is_whitespace).map(|(_, v)| v.trim()).unwrap_or("");
+        return Some(value.to_string());
+    }
+    None
+}
+
+/// `%USERPROFILE%\.local\bin` → `C:\Users\me\.local\bin`.
+#[cfg(windows)]
+fn expand_env_vars(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(start) = rest.find('%') {
+        let Some(len) = rest[start + 1..].find('%') else { break };
+        let name = &rest[start + 1..start + 1 + len];
+        out.push_str(&rest[..start]);
+        match std::env::var(name) {
+            Ok(v) if !name.is_empty() => out.push_str(&v),
+            _ => out.push_str(&rest[start..start + len + 2]),
+        }
+        rest = &rest[start + len + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
 pub fn which_windows(program: &str) -> Option<String> {
-    let path = std::env::var("PATH").ok()?;
+    let path = windows_path();
     let exts = ["", ".exe", ".cmd", ".bat"];
     for dir in std::env::split_paths(&path) {
         for ext in exts {
@@ -260,6 +324,20 @@ pub fn which_windows(program: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(windows)]
+    fn path_follows_the_registry() {
+        let home = std::env::var("USERPROFILE").unwrap();
+        assert_eq!(expand_env_vars(r"%USERPROFILE%\.local\bin"), format!(r"{home}\.local\bin"));
+        assert_eq!(expand_env_vars("50% off"), "50% off");
+        let fresh = windows_path();
+        for dir in std::env::var("PATH").unwrap().split(';').filter(|d| !d.is_empty()) {
+            assert!(fresh.split(';').any(|d| d == dir), "{dir}");
+        }
+        // The machine's PATH is always in the registry.
+        assert!(reg_value(r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment", "Path").is_some_and(|v| v.to_lowercase().contains("system32")));
+    }
 
     #[test]
     #[cfg(windows)]

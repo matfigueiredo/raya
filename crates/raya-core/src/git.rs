@@ -23,6 +23,16 @@ pub fn repo_info(loc: &Location) -> Result<RepoInfo> {
     Ok(RepoInfo { toplevel, branch })
 }
 
+/// The branch checked out in a folder right now.
+pub fn current_branch(loc: &Location) -> Result<String> {
+    let b = run(loc, "git", &["rev-parse", "--abbrev-ref", "HEAD"])?;
+    let b = b.trim().to_string();
+    if b.is_empty() || b == "HEAD" {
+        return Err(anyhow!("a pasta do projeto não está em nenhuma branch agora (HEAD solto). Faça checkout de uma branch e tente de novo"));
+    }
+    Ok(b)
+}
+
 /// Turns a plain folder into a git repository with everything in it as the first commit.
 pub fn init_repo(loc: &Location) -> Result<()> {
     run(loc, "git", &["init", "-q"])?;

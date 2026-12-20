@@ -310,7 +310,9 @@
     if (startingIds.has(task.id)) return;
     startingIds.add(task.id);
     try {
-      const started = replaceTask(await api.startTask(task.id, { branch: null, existing_branch: false, install_deps: settings.install_deps }));
+      // Started from the board: where it works follows the last choice made for this project.
+      const inProject = localStorage.getItem(`raya.where.${task.project_id}`) === "here";
+      const started = replaceTask(await api.startTask(task.id, { branch: null, existing_branch: false, install_deps: settings.install_deps, in_project: inProject }));
       openFromBoard(started);
     } catch (e) {
       say(errorText(e), true);
@@ -1012,6 +1014,7 @@
           if (view === "raias-en") (i18n.lang = "en"), openFromBoard(tasks[0]);
           if (view === "raias-cols") editColumnsFor = projects[0];
           if (view === "raias-draft") newTask(projects[0], "draft");
+          if (view === "raias-new") newTask(projects[0], "new");
           return;
         }
         if (view !== "canvas") setMode("tabs");
@@ -1615,18 +1618,22 @@
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>
                 {t("panel.vscode")}
               </button>
+              {#if !selectedTask.in_project}
               <button class="btn ico primary" disabled={busyAction !== ""} onclick={() => action("merge", () => api.taskMerge(selectedTask!.id), t("panel.merged", { b: selectedProject?.base_branch ?? "main" }))}>
                 {#if busyAction === "merge"}<span class="spin" aria-hidden="true"></span>{:else}
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="12" r="2" /><path d="M6 7v10M6 9c0 3 3 3 10 3" /></svg>
                 {/if}
                 {busyAction === "merge" ? t("panel.merging") : t("panel.merge", { b: selectedProject?.base_branch ?? "main" })}
               </button>
+              {/if}
+              {#if !selectedTask.in_project || selectedTask.branch !== selectedProject?.base_branch}
               <button class="btn ico" disabled={busyAction !== ""} onclick={() => action("pr", () => api.taskPr(selectedTask!.id))}>
                 {#if busyAction === "pr"}<span class="spin" aria-hidden="true"></span>{:else}
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="19" r="2" /><path d="M6 7v10M18 17V9a3 3 0 0 0-3-3h-4M13 4l-2 2 2 2" /></svg>
                 {/if}
                 {busyAction === "pr" ? t("panel.prBusy") : t("panel.pr")}
               </button>
+              {/if}
             </div>
           </section>
         {:else}
@@ -1644,6 +1651,7 @@
               <dt>{t("panel.state")}</dt><dd><span class="dot {statusOf(selectedTask.id)}"></span> {t(`status.${statusOf(selectedTask.id)}`)}</dd>
               <dt>{t("panel.port")}</dt><dd class="mono">{selectedTask.port}</dd>
               {#if selectedTask.branch}<dt>{t("panel.branch")}</dt><dd class="mono"><span class="clip" use:tip={selectedTask.branch}>{selectedTask.branch}</span></dd>{/if}
+              {#if selectedTask.in_project && selectedProject?.git}<dt>{t("panel.folder")}</dt><dd>{t("panel.folderProject")}</dd>{/if}
               {#if selectedProject && selectedProject.location.kind !== "local"}<dt>{t("panel.disk")}</dt><dd>{selectedProject.location.kind === "wsl" ? t("panel.diskLinux") : t("panel.diskWindows")}</dd>{/if}
             </dl>
             <p class="muted small">{t("panel.portHint")}</p>
@@ -1707,6 +1715,7 @@
     project={newTaskFor}
     variant={newTaskVariant}
     draftTask={draftToStart}
+    hereTask={tasks.find((tk) => tk.project_id === newTaskFor!.id && tk.in_project && !tk.draft && newTaskFor!.git)?.title ?? null}
     onClose={() => (newTaskFor = null)}
     onCreated={(task) => {
       const variant = newTaskVariant;

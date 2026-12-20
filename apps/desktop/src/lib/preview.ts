@@ -36,6 +36,7 @@ const task = (id: string, project_id: string, title: string, agent: string, port
   pinned: false,
   pr,
   draft: null as unknown,
+  in_project: false,
 });
 const draft = (id: string, title: string, agent: string, mins: number) => ({
   ...task(id, "p1", title, agent, 0, "", "backlog", mins),
@@ -106,8 +107,14 @@ if (isPreview) {
         return { links: [{ id: "l1", from: "t1", to: "t2", msgs: 0, tokens: 0 }], handles: { t1: L("pagamento-via-pix", "pix-payment"), t2: L("corrigir-loop", "fix-login-loop") } };
       case "memory_mb":
         return 125; // what the real app showed with four tasks open
-      case "available_agents":
-        return ["claude", "codex", "gemini", "opencode"];
+      case "available_agents": {
+        const missing = new URLSearchParams(location.search).get("missing");
+        return ["claude", "codex", "gemini", "opencode"].filter((a) => a !== missing);
+      }
+      case "current_branch":
+        return "main";
+      case "agent_install_command":
+        return "npm install -g @google/gemini-cli";
       case "task_move": {
         const tk = tasks.find((x) => x.id === (args as { taskId: string }).taskId)!;
         return { ...tk, column: (args as { columnId: string }).columnId, column_since: minsAgo(0), pinned: true };

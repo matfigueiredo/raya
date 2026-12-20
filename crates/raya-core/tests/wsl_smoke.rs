@@ -32,6 +32,7 @@ fn wsl_task_roundtrip() {
         existing_branch: false,
         install_deps: false,
         draft: false,
+        in_project: false,
     };
     let task = tasks::create_task(&AppState::default(), &project, &input).unwrap();
     println!("worktree: {} branch: {}", task.worktree, task.branch);
@@ -66,7 +67,9 @@ fn wsl_task_roundtrip() {
     let again = tasks::create_task(&AppState::default(), &project, &input).unwrap();
     println!("again: {} branch: {}", again.worktree, again.branch);
     assert_eq!(again.branch, format!("{}-2", task.branch));
-    assert_eq!(again.worktree, format!("{}-2", task.worktree));
+    let (task_dir, inner) = task.worktree.rsplit_once('/').unwrap();
+    assert_eq!(inner, "raya-smoke-repo");
+    assert_eq!(again.worktree, format!("{task_dir}-2/{inner}"));
     // Working on a branch that already exists, and refusing a new branch whose name is taken.
     exec::run(&loc, "git", &["branch", "ja-existe"]).unwrap();
     assert!(git::branches(&loc).unwrap().contains(&"ja-existe".to_string()));
@@ -98,7 +101,7 @@ fn wsl_plain_folder_and_init() {
 
     // Plain mode: a task works in the folder itself and removing it touches nothing.
     let project = Project { id: "p".into(), name: "plain".into(), location: loc.clone(), base_branch: String::new(), git: false, board: Default::default() };
-    let input = NewTask { project_id: "p".into(), prompt: "tarefa".into(), agent: Agent::Shell, branch: None, existing_branch: false, install_deps: false, draft: false };
+    let input = NewTask { project_id: "p".into(), prompt: "tarefa".into(), agent: Agent::Shell, branch: None, existing_branch: false, install_deps: false, draft: false, in_project: false };
     let task = tasks::create_task(&AppState::default(), &project, &input).unwrap();
     assert_eq!(task.worktree, dir);
     tasks::remove_task(&project, &task).unwrap();

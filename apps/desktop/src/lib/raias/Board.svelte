@@ -234,7 +234,11 @@
             <li data-card={tk.id} class:ghosted={drag?.id === tk.id}>
               <button class="card" class:draft={!!tk.draft} class:sel={tk.id === selectedId} aria-current={tk.id === selectedId} onpointerdown={(e) => pointerDown(e, tk)} onclick={() => click(tk)} onkeydown={(e) => cardKey(e, tk)}>
                 <span class="title">{tk.title}</span>
-                <span class="branch mono">{tk.draft ? t("raias.noBranch") : project.git ? tk.branch : t("raias.inFolder")}</span>
+                {#if tk.in_project && project.git && !tk.draft}
+                  <span class="branch mono" title={t("raias.inFolder")}><svg class="here" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-label={t("raias.inFolder")}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>{tk.branch}</span>
+                {:else}
+                  <span class="branch mono">{tk.draft ? t("raias.noBranch") : !project.git ? t("raias.inFolder") : tk.branch}</span>
+                {/if}
                 <span class="st"><span class="dot {tk.draft ? 'idle' : st}"></span>{agentLabel[tk.agent]} · {tk.draft ? t("raias.notStarted") : t(`status.${st}`)}</span>
                 <span class="foot"><span>{ago(tk)}</span>{#if pr}<span class="pr {tk.pr?.state}">{pr}</span>{/if}</span>
               </button>
@@ -427,6 +431,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .branch .here {
+    margin-right: 5px;
+    vertical-align: -1px;
+    color: var(--mint);
   }
   .st {
     display: flex;

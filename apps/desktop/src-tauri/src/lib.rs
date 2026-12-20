@@ -327,18 +327,19 @@ async fn task_start(
     branch: Option<String>,
     existing_branch: bool,
     install_deps: bool,
+    in_project: Option<bool>,
 ) -> CmdResult<Task> {
     if !app.starting.lock().unwrap().insert(task_id.clone()) {
         return Err("essa tarefa já está começando".into());
     }
-    let result = start_draft(&app, &task_id, branch, existing_branch, install_deps);
+    let result = start_draft(&app, &task_id, branch, existing_branch, install_deps, in_project.unwrap_or(false));
     app.starting.lock().unwrap().remove(&task_id);
     let task = result?;
     let _ = handle.emit("task-column", ColumnEvent::of(&task));
     Ok(task)
 }
 
-fn start_draft(app: &App, task_id: &str, branch: Option<String>, existing_branch: bool, install_deps: bool) -> CmdResult<Task> {
+fn start_draft(app: &App, task_id: &str, branch: Option<String>, existing_branch: bool, install_deps: bool, in_project: bool) -> CmdResult<Task> {
     // Git runs on a copy, without holding the lock (like create_task).
     let (snapshot, project, card) = {
         let st = app.state.lock().unwrap();
@@ -359,6 +360,7 @@ fn start_draft(app: &App, task_id: &str, branch: Option<String>, existing_branch
         existing_branch,
         install_deps,
         draft: false,
+        in_project,
     };
     let mut task = tasks::start_draft(&snapshot, &project, &card, &input).map_err(err)?;
     let mut st = app.state.lock().unwrap();
@@ -484,7 +486,8 @@ fn pr_worker(handle: AppHandle) {
             }
         };
         let Ok((project, task)) = app.started_task(&id) else { continue };
-        if !project.git || task.branch.is_empty() {
+        // A task right in the project folder on the main branch has no pull request of its own.
+        if !project.git || task.branch.is_empty() || (task.in_project && task.branch == project.base_branch) {
             continue;
         }
         let on_origin = pushed
@@ -741,9 +744,14 @@ async fn open_task_terminal(
     on_data: Channel<InvokeResponseBody>,
 ) -> CmdResult<()> {
     let (project, task) = app.started_task(&task_id)?;
-    // In a project without git every task works in the same folder.
-    let shared_folder = !project.git
-        && app.state.lock().unwrap().tasks.iter().any(|t| t.id != task.id && t.draft.is_none() && t.project_id == task.project_id && t.agent == task.agent);
+    // Tasks right in the project folder (and every task of a project without git) share it.
+    let shared_folder = app
+        .state
+        .lock()
+        .unwrap()
+        .tasks
+        .iter()
+        .any(|t| t.id != task.id && t.draft.is_none() && t.project_id == task.project_id && t.agent == task.agent && t.worktree == task.worktree);
     bus::prepare(&app, &task, &project.location);
     // Gemini CLI and OpenCode report their state through small hooks in the user's own
     // setup; they act only inside Raya's terminals. Put in when first needed.
@@ -810,6 +818,44 @@ async fn open_shell(
         (p.location.clone(), folder, task)
     };
     let launch = tasks::shell_launch(&location, &folder, task.as_ref());
+    spawn_terminal(&handle, &app, &term_id, launch, cols, rows, on_data, None, false)
+}
+
+/// The branch checked out in the project folder now (for a task that works right there).
+#[tauri::command]
+async fn current_branch(app: State<'_, App>, project_id: String) -> CmdResult<String> {
+    let loc = {
+        let st = app.state.lock().unwrap();
+        st.projects.iter().find(|p| p.id == project_id).map(|p| p.location.clone()).ok_or("projeto não encontrado")?
+    };
+    git::current_branch(&loc).map_err(err)
+}
+
+/// The official installer command of an agent, as it will run on the project's side.
+#[tauri::command]
+fn agent_install_command(app: State<'_, App>, project_id: String, agent: Agent) -> CmdResult<Option<String>> {
+    let st = app.state.lock().unwrap();
+    let p = st.projects.iter().find(|p| p.id == project_id).ok_or("projeto não encontrado")?;
+    Ok(tasks::agent_installer(&p.location, agent).map(String::from))
+}
+
+/// Runs an agent's installer in a terminal on the project's side. The terminal ends with it.
+#[tauri::command]
+async fn agent_install(
+    handle: AppHandle,
+    app: State<'_, App>,
+    project_id: String,
+    agent: Agent,
+    term_id: String,
+    cols: u16,
+    rows: u16,
+    on_data: Channel<InvokeResponseBody>,
+) -> CmdResult<()> {
+    let loc = {
+        let st = app.state.lock().unwrap();
+        st.projects.iter().find(|p| p.id == project_id).map(|p| p.location.clone()).ok_or("projeto não encontrado")?
+    };
+    let launch = tasks::install_launch(&loc, agent).map_err(err)?;
     spawn_terminal(&handle, &app, &term_id, launch, cols, rows, on_data, None, false)
 }
 
@@ -883,6 +929,9 @@ async fn task_diff(app: State<'_, App>, task_id: String) -> CmdResult<String> {
 #[tauri::command]
 async fn task_merge(app: State<'_, App>, task_id: String) -> CmdResult<String> {
     let (project, task) = app.started_task(&task_id)?;
+    if task.in_project {
+        return Err("esta tarefa trabalha direto na pasta do projeto: as mudanças já estão lá".into());
+    }
     git::merge_into_base(&project.location, &task_location(&project, &task), &project.base_branch, &task.branch)
         .map_err(err)
 }
@@ -1180,6 +1229,9 @@ pub fn run() {
             task_pr,
             open_vscode,
             available_agents,
+            current_branch,
+            agent_install_command,
+            agent_install,
             save_settings,
             update_check,
             update_install,

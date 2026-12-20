@@ -182,6 +182,10 @@ pub struct Task {
     /// The pull request of the task's branch, last time it was looked up.
     #[serde(default)]
     pub pr: Option<PrInfo>,
+    /// Works right in the project folder, on the branch checked out there: no worktree, no
+    /// branch of its own. Deleting the task never touches the folder.
+    #[serde(default)]
+    pub in_project: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]

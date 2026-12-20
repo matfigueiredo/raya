@@ -33,6 +33,9 @@ pub struct NewTask {
     /// True: only write the idea down (backlog card). No branch, worktree or port until it starts.
     #[serde(default)]
     pub draft: bool,
+    /// True: work right in the project folder, on its current branch (no worktree, no new branch).
+    #[serde(default)]
+    pub in_project: bool,
 }
 
 pub fn slugify(s: &str) -> String {
@@ -65,6 +68,36 @@ pub fn slugify(s: &str) -> String {
         words.push_str(w);
     }
     if words.is_empty() { "tarefa".into() } else { words }
+}
+
+/// Short names for a task's folder and branch: at most four words, without the little ones
+/// ("trocar-texto-botao-finalizar", not "trocar-o-texto-do-botao-de-finalizar-compra").
+pub fn task_slug(s: &str) -> String {
+    const SMALL: &[&str] = &[
+        "a", "o", "as", "os", "um", "uma", "de", "do", "da", "dos", "das", "e", "em", "no", "na", "nos", "nas", "para", "pra",
+        "por", "com", "que", "the", "an", "of", "to", "in", "on", "for", "and", "with", "at", "by", "is",
+    ];
+    let full = slugify(s);
+    let mut words: Vec<&str> = full.split('-').filter(|w| !SMALL.contains(w)).collect();
+    if words.is_empty() {
+        words = full.split('-').collect();
+    }
+    let mut out = String::new();
+    for w in words.into_iter().take(4) {
+        if !out.is_empty() && out.len() + w.len() + 1 > 32 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push('-');
+        }
+        out.push_str(w);
+    }
+    if out.is_empty() { "tarefa".into() } else { out }
+}
+
+/// The last part of a path, Windows or Linux style.
+pub fn folder_name(path: &str) -> &str {
+    path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("")
 }
 
 fn now() -> u64 {
@@ -168,6 +201,7 @@ pub fn create_draft(project: &Project, input: &NewTask) -> Task {
         column_since: at,
         pinned: false,
         pr: None,
+        in_project: false,
     }
 }
 
@@ -201,10 +235,11 @@ fn create_task_named(state: &AppState, project: &Project, input: &NewTask, keep_
     // No opening message: the agent just opens, and the task is named after its branch.
     let no_prompt = input.prompt.trim().is_empty();
     let mut title = keep_title.map(String::from).unwrap_or_else(|| title_from_prompt(&input.prompt));
-    let slug = if no_prompt && project.git && (keep_title.is_none() || custom_branch.is_some()) {
-        custom_branch.as_deref().map(|b| slugify(&branch_name(b))).filter(|s| !s.is_empty()).unwrap_or_else(|| "tarefa".into())
-    } else {
-        slugify(&title.replace('…', ""))
+    // The task's folder is named after its branch (or its title, or "tarefa").
+    let slug = match custom_branch.as_deref() {
+        Some(b) => task_slug(&branch_name(b)),
+        None if no_prompt && keep_title.is_none() => "tarefa".into(),
+        None => task_slug(&title.replace('…', "")),
     };
     let column = crate::board::start_column(&project.board);
     let at = now();
@@ -236,6 +271,35 @@ fn create_task_named(state: &AppState, project: &Project, input: &NewTask, keep_
             column_since: at,
             pinned: false,
             pr: None,
+            in_project: true,
+        });
+    }
+
+    // Right in the project folder, on whatever branch is checked out there.
+    if input.in_project {
+        let branch = git::current_branch(&project.location)?;
+        if no_prompt && keep_title.is_none() {
+            title = branch.clone();
+        }
+        return Ok(Task {
+            id: uuid::Uuid::new_v4().to_string(),
+            project_id: project.id.clone(),
+            title,
+            prompt: input.prompt.trim().to_string(),
+            branch,
+            worktree: project.location.path().to_string(),
+            agent: input.agent,
+            port: allocate_port(state),
+            install_deps: false,
+            created_at: at,
+            started: false,
+            own_session: true,
+            draft: None,
+            column,
+            column_since: at,
+            pinned: false,
+            pr: None,
+            in_project: true,
         });
     }
 
@@ -244,15 +308,23 @@ fn create_task_named(state: &AppState, project: &Project, input: &NewTask, keep_
         Location::Wsl { distro, .. } => format!("{}/raya/{}", wsl_home(distro)?, project_slug),
         Location::Local { .. } => format!("{}/raya/{}", local_home(), project_slug),
     };
+    // The worktree is `<raya>/<project>/<task>/<project folder name>`: the terminal prompt,
+    // the agents and the editor show the project's own name, and the branch tells the tasks
+    // apart.
+    let inner = match folder_name(project.location.path()) {
+        "" => project_slug.clone(),
+        n => n.to_string(),
+    };
     // The same title again (or a branch left behind by a deleted task) gets -2, -3...
     // instead of an error. A branch the user typed is used as it is.
     let mut found = None;
     for n in 1..=50 {
         let name = if n == 1 { slug.clone() } else { format!("{slug}-{n}") };
-        let worktree = join(&project.location, &base, &name);
+        let task_dir = join(&project.location, &base, &name);
+        let worktree = join(&project.location, &task_dir, &inner);
         let branch = custom_branch.clone().unwrap_or_else(|| format!("raya/{name}"));
-        let folder_taken = state.tasks.iter().any(|t| t.worktree == worktree)
-            || exec::folder_exists(&project.location.with_path(worktree.clone()));
+        let folder_taken = state.tasks.iter().any(|t| t.worktree == worktree || t.worktree == task_dir)
+            || exec::folder_exists(&project.location.with_path(task_dir.clone()));
         let branch_taken = custom_branch.is_none() && git::branch_exists(&project.location, &branch);
         if !folder_taken && !branch_taken {
             found = Some((worktree, branch));
@@ -305,6 +377,7 @@ fn create_task_named(state: &AppState, project: &Project, input: &NewTask, keep_
         column_since: at,
         pinned: false,
         pr: None,
+        in_project: false,
     })
 }
 
@@ -333,9 +406,20 @@ fn copy_env_files(repo: &Location, worktree: &str) {
 
 pub fn remove_task(project: &Project, task: &Task) -> Result<()> {
     // An idea that never started has nothing on disk.
-    if !project.git || task.draft.is_some() {
+    if !project.git || task.draft.is_some() || task.in_project || task.worktree == project.location.path() {
         return Ok(());
     }
+    let result = remove_worktree(project, task);
+    // The task's own folder around the worktree goes too, once it is empty.
+    if result.is_ok() && folder_name(&task.worktree) == folder_name(project.location.path()) {
+        if let Some(parent) = Path::new(&host_view(&project.location, &task.worktree)).parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
+    }
+    result
+}
+
+fn remove_worktree(project: &Project, task: &Task) -> Result<()> {
     let mut result = git::worktree_remove(&project.location, &task.worktree);
     if result.is_err() {
         // On Windows the agent's process may still be letting go of the folder: try once more.
@@ -551,7 +635,7 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
     let grab = if has_prompt { Some(grab.to_string()) } else { None };
     let steps: Vec<String> = grab.into_iter().chain(install.map(String::from)).chain(agent_cmd).collect();
 
-    let mut env = task_env(task);
+    let mut env = task_env(loc, task);
     if let Location::Windows { .. } = loc {
         // The `raya` command for links (Git Bash runs it; it is a sh script).
         let (_, win) = raya_dir(loc)?;
@@ -597,27 +681,41 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
                 args.push("-Command".into());
                 args.push(steps.join("; "));
             }
+            // An agent installed after Raya started is found too.
+            env.push(("PATH".into(), exec::windows_path()));
             Launch { program: windows_shell(), args, cwd: Some(task.worktree.clone()), env }
         }
     })
 }
 
-/// What every terminal of a task gets: its dev-server port and its id.
-fn task_env(task: &Task) -> Vec<(String, String)> {
-    vec![("PORT".to_string(), task.port.to_string()), ("RAYA_TASK_ID".to_string(), task.id.clone())]
+/// What every terminal of a task gets: its dev-server port and its id. A worktree named like
+/// the project also gets a Docker Compose project name of its own, so `docker compose up` in a
+/// task never takes over the containers of the project folder or of another task.
+fn task_env(loc: &Location, task: &Task) -> Vec<(String, String)> {
+    let mut env = vec![("PORT".to_string(), task.port.to_string()), ("RAYA_TASK_ID".to_string(), task.id.clone())];
+    if let Some(name) = compose_name(loc, task) {
+        env.push(("COMPOSE_PROJECT_NAME".to_string(), name));
+    }
+    env
+}
+
+fn compose_name(loc: &Location, task: &Task) -> Option<String> {
+    let own_folder = !task.in_project && !task.branch.is_empty() && task.worktree != loc.path();
+    let named_like_project = folder_name(&task.worktree) == folder_name(loc.path());
+    (own_folder && named_like_project).then(|| slugify(&format!("{}-{}", folder_name(loc.path()), branch_name(&task.branch))))
 }
 
 /// Lets those variables cross from Windows into WSL.
 fn wslenv() -> (String, String) {
     let current = std::env::var("WSLENV").unwrap_or_default();
-    let extra = "PORT/u:RAYA_TASK_ID/u:RAYA_PROMPT/u:RAYA_STATUS_FILE/u:RAYA_AGENT/u";
+    let extra = "PORT/u:RAYA_TASK_ID/u:RAYA_PROMPT/u:RAYA_STATUS_FILE/u:RAYA_AGENT/u:COMPOSE_PROJECT_NAME/u";
     ("WSLENV".into(), if current.is_empty() { extra.into() } else { format!("{current}:{extra}") })
 }
 
 /// A plain shell in a folder, on the project's side. Opened for a task, it gets the task's
 /// port and id like the agent's terminal does.
 pub fn shell_launch(loc: &Location, folder: &str, task: Option<&Task>) -> Launch {
-    let mut env = task.map(task_env).unwrap_or_default();
+    let mut env = task.map(|t| task_env(loc, t)).unwrap_or_default();
     match loc {
         Location::Wsl { distro, .. } => {
             if !env.is_empty() {
@@ -631,6 +729,7 @@ pub fn shell_launch(loc: &Location, folder: &str, task: Option<&Task>) -> Launch
             }
         }
         Location::Windows { .. } => {
+            env.push(("PATH".into(), exec::windows_path()));
             Launch { program: windows_shell(), args: vec!["-NoLogo".into()], cwd: Some(folder.to_string()), env }
         }
         Location::Local { .. } => {
@@ -670,6 +769,43 @@ pub fn available_agents(loc: &Location) -> Vec<Agent> {
             all.into_iter().filter(|a| text.lines().any(|l| Some(l.trim()) == a.command())).collect()
         }
     }
+}
+
+/// The official one-line installer of an agent, for the project's side. None: no one-line
+/// installer there.
+pub fn agent_installer(loc: &Location, agent: Agent) -> Option<&'static str> {
+    let unix = !matches!(loc, Location::Windows { .. });
+    Some(match (agent, unix) {
+        (Agent::Claude, true) => "curl -fsSL https://claude.ai/install.sh | bash",
+        (Agent::Claude, false) => "irm https://claude.ai/install.ps1 | iex",
+        (Agent::Codex, true) => "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+        (Agent::Codex, false) => "irm https://chatgpt.com/codex/install.ps1 | iex",
+        (Agent::Gemini, _) => "npm install -g @google/gemini-cli",
+        (Agent::Opencode, true) => "curl -fsSL https://opencode.ai/v2/install | bash",
+        (Agent::Opencode, false) => "npm install -g @opencode/cli",
+        (Agent::Shell, _) => return None,
+    })
+}
+
+/// A terminal that runs an agent's installer in the user's home folder, in the same shell the
+/// agents' terminals use (so the same PATH), and ends when it is done.
+pub fn install_launch(loc: &Location, agent: Agent) -> Result<Launch> {
+    let cmd = agent_installer(loc, agent).ok_or_else(|| anyhow!("este agente não tem instalador"))?.to_string();
+    Ok(match loc {
+        Location::Wsl { distro, .. } => Launch {
+            program: "wsl.exe".into(),
+            args: vec!["-d".into(), distro.clone(), "--cd".into(), "~".into(), "--exec".into(), exec::wsl_shell(distro), "-lic".into(), cmd],
+            cwd: None,
+            env: vec![],
+        },
+        Location::Local { .. } => Launch { program: exec::local_shell(), args: vec!["-lic".into(), cmd], cwd: Some(local_home()), env: vec![] },
+        Location::Windows { .. } => Launch {
+            program: windows_shell(),
+            args: vec!["-NoLogo".into(), "-ExecutionPolicy".into(), "Bypass".into(), "-Command".into(), cmd],
+            cwd: Some(user_home_windows()),
+            env: vec![("PATH".into(), exec::windows_path())],
+        },
+    })
 }
 
 trait HiddenWindow {
@@ -726,6 +862,7 @@ mod tests {
             column_since: 0,
             pinned: false,
             pr: None,
+            in_project: false,
         };
         (project, task)
     }
@@ -775,6 +912,7 @@ mod tests {
             existing_branch: true,
             install_deps: true,
             draft: true,
+            in_project: false,
         };
         let draft = create_draft(&project, &input);
         assert_eq!((draft.port, draft.branch.as_str(), draft.worktree.as_str()), (0, "", ""));
@@ -788,6 +926,31 @@ mod tests {
         assert!(task_launch(&project, &draft, false, false).is_err());
         let blank = create_draft(&project, &NewTask { prompt: " ".into(), branch: None, ..input });
         assert_eq!(blank.title, "Nova tarefa");
+    }
+
+    #[test]
+    fn short_task_names() {
+        assert_eq!(task_slug("Trocar o texto do botão de finalizar compra"), "trocar-texto-botao-finalizar");
+        assert_eq!(task_slug("teste gemini: responda apenas ok."), "teste-gemini-responda-apenas");
+        assert_eq!(task_slug("a de o"), "a-de-o");
+        assert_eq!(task_slug("feat/novo-checkout"), "feat-novo-checkout");
+        assert_eq!(folder_name("/home/dev/shop/"), "shop");
+        assert_eq!(folder_name(r"C:\code\docs-site"), "docs-site");
+    }
+
+    #[test]
+    fn compose_name_only_for_worktrees_named_like_the_project() {
+        let (project, mut task) = sample(Agent::Claude, Location::Wsl { distro: "Ubuntu".into(), path: "/home/dev/shop".into() }, "");
+        task.branch = "raya/teste-gemini".into();
+        task.worktree = "/home/dev/raya/shop/teste-gemini/shop".into();
+        assert_eq!(compose_name(&project.location, &task).as_deref(), Some("shop-teste-gemini"));
+        // Older tasks (folder named after the task) keep the name Compose already gave them.
+        task.worktree = "/home/dev/raya/shop/teste-gemini".into();
+        assert_eq!(compose_name(&project.location, &task), None);
+        // Right in the project: the project's own name.
+        task.worktree = "/home/dev/shop".into();
+        task.in_project = true;
+        assert_eq!(compose_name(&project.location, &task), None);
     }
 
     #[test]

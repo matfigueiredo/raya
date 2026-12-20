@@ -1,6 +1,15 @@
+<script lang="ts" module>
+  import type { Agent as AgentId } from "./api";
+  /** Agents found per project, kept for the session: the dialog shows them at once and checks again behind. */
+  const known = new Map<string, AgentId[]>();
+</script>
+
 <script lang="ts">
+  import { onDestroy } from "svelte";
+  import { listen } from "@tauri-apps/api/event";
   import { tip } from "./tip";
   import Modal from "./Modal.svelte";
+  import Terminal from "./Terminal.svelte";
   import { api, agentLabel, errorText, locationLabel, type Agent, type Project, type Task } from "./api";
   import { settings } from "./settings.svelte";
   import { t } from "./i18n.svelte";
@@ -10,21 +19,26 @@
     /** "draft": jot a task down in Backlog (no agent, no branch yet). "start": start such a draft. */
     variant?: "new" | "draft" | "start";
     draftTask?: Task | null;
+    /** A task already working right in this project's folder (its title), if any. */
+    hereTask?: string | null;
     onClose: () => void;
     onCreated: (task: Task) => void;
   }
-  let { project, variant = "new", draftTask = null, onClose, onCreated }: Props = $props();
+  let { project, variant = "new", draftTask = null, hereTask = null, onClose, onCreated }: Props = $props();
 
   let prompt = $state(draftTask?.prompt || draftTask?.title || "");
   let agent = $state<Agent>(draftTask?.agent ?? settings.default_agent);
+  let agentTouched = false;
   let branch = $state("");
   let branchTouched = $state(false);
   let installDeps = $state(settings.install_deps);
   let busy = $state(false);
   let error = $state("");
 
+  /** Same rule as the core's `task_slug`: at most four words, without the little ones. */
+  const SMALL = new Set(["a", "o", "as", "os", "um", "uma", "de", "do", "da", "dos", "das", "e", "em", "no", "na", "nos", "nas", "para", "pra", "por", "com", "que", "the", "an", "of", "to", "in", "on", "for", "and", "with", "at", "by", "is"]);
   function slugify(s: string): string {
-    const base = s
+    const full = s
       .split("\n")[0]
       .slice(0, 60)
       .normalize("NFD")
@@ -32,12 +46,14 @@
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "");
-    const words: string[] = [];
-    for (const w of base.split("-")) {
-      if (words.join("-").length + w.length + 1 > 40) break;
-      if (w) words.push(w);
+    let words = full.split("-").filter((w) => w && !SMALL.has(w));
+    if (!words.length) words = full.split("-").filter(Boolean);
+    let out = "";
+    for (const w of words.slice(0, 4)) {
+      if (out && out.length + w.length + 1 > 32) break;
+      out = out ? `${out}-${w}` : w;
     }
-    return words.join("-") || "tarefa";
+    return out || "tarefa";
   }
 
   let suggested = $derived(`raya/${slugify(prompt)}`);
@@ -61,34 +77,92 @@
         .catch(() => (branches = []));
     }
   }
-  let branchMissing = $derived(project.git && (branchMode === "new" ? !branch.trim() : !existing));
+  /** "own": a worktree and branch of its own. "here": right in the project folder, on its current branch. */
+  const whereKey = `raya.where.${project.id}`;
+  let where = $state<"own" | "here">(localStorage.getItem(whereKey) === "here" ? "here" : "own");
+  function setWhere(w: "own" | "here") {
+    where = w;
+    localStorage.setItem(whereKey, w);
+  }
+  let current = $state<string | null>(null);
+  $effect(() => {
+    if (where === "here" && current === null && project.git) {
+      api
+        .currentBranch(project.id)
+        .then((b) => (current = b))
+        .catch(() => (current = project.base_branch));
+    }
+  });
+
+  let branchMissing = $derived(project.git && where === "own" && (branchMode === "new" ? !branch.trim() : !existing));
 
   const agentIds: Agent[] = ["claude", "codex", "gemini", "opencode", "shell"];
-  // null while checking; then the agents installed on the project's side.
-  let installed = $state<Agent[] | null>(null);
+  // The agents installed on the project's side. Unknown (null) only the very first time; nothing waits on it.
+  let installed = $state<Agent[] | null>(known.get(project.id) ?? null);
   $effect(() => {
     api
       .availableAgents(project.id)
       .then((list) => {
+        known.set(project.id, list);
         installed = list;
-        if (agent !== "shell" && !list.includes(agent) && list.length) agent = list[0];
+        // The usual agent is not installed here: start on one that is, unless the user chose.
+        if (!agentTouched && agent !== "shell" && !list.includes(agent) && list.length) agent = list[0];
       })
-      .catch(() => (installed = ["claude", "codex", "gemini", "opencode"]));
+      .catch(() => {});
   });
+  function pick(id: Agent) {
+    agent = id;
+    agentTouched = true;
+    if (install.state !== "running") install = { state: "idle", agent: id };
+  }
 
   function isMissing(id: Agent) {
     return id !== "shell" && installed !== null && !installed.includes(id);
   }
   function hint(id: Agent): string {
-    if (id === "shell") return t("new.hint.noAgent");
-    if (installed === null) return t("new.hint.checking");
-    if (!installed.includes(id)) return project.location.kind === "wsl" ? t("new.hint.missingWsl") : t("new.hint.missing");
-    return t(`new.maker.${id}`);
+    return id === "shell" ? t("new.hint.noAgent") : t(`new.maker.${id}`);
   }
+  // Installing a missing agent: its official installer runs in a terminal inside this dialog.
+  let installCmd = $state<string | null>(null);
+  $effect(() => {
+    const a = agent;
+    installCmd = null;
+    if (isMissing(a)) api.agentInstallCommand(project.id, a).then((c) => { if (agent === a) installCmd = c; }).catch(() => {});
+  });
+  let install = $state<{ state: "idle" | "running" | "done" | "failed"; agent: Agent; termId?: string }>({ state: "idle", agent });
+  let copied = $state(false);
+  function copyCmd() {
+    if (!installCmd) return;
+    navigator.clipboard?.writeText(installCmd).then(() => {
+      copied = true;
+      setTimeout(() => (copied = false), 1400);
+    });
+  }
+  function runInstall() {
+    install = { state: "running", agent, termId: `install-${Date.now().toString(36)}` };
+  }
+  let unlisten: (() => void) | undefined;
+  listen<{ id: string }>("pty-exit", (ev) => {
+    if (install.state !== "running" || ev.payload.id !== install.termId) return;
+    const which = install.agent;
+    api
+      .availableAgents(project.id)
+      .then((list) => {
+        known.set(project.id, list);
+        installed = list;
+        install = { ...install, state: list.includes(which) ? "done" : "failed" };
+      })
+      .catch(() => (install = { ...install, state: "failed" }));
+  }).then((u) => (unlisten = u));
+  onDestroy(() => unlisten?.());
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
     if (busy || (variant !== "draft" && branchMissing)) return;
+    if (variant !== "draft" && isMissing(agent)) {
+      if (installCmd && install.state !== "running") runInstall();
+      return;
+    }
     if (variant === "draft" && !prompt.trim()) {
       error = t("new.draftNeedsText");
       return;
@@ -107,7 +181,12 @@
           // Kept on the card even if starting then fails (a branch that already exists, say).
           Object.assign(draftTask, await api.updateDraft(draftTask.id, draftTask.prompt === prompt ? draftTask.title : "", prompt, agent));
         }
-        task = await api.startTask(draftTask.id, { branch: chosen, existing_branch: project.git && branchMode === "existing", install_deps: installDeps });
+        task = await api.startTask(draftTask.id, {
+          branch: chosen,
+          existing_branch: project.git && branchMode === "existing",
+          install_deps: where === "own" && installDeps,
+          in_project: project.git && where === "here",
+        });
       } else {
         task = await api.createTask({
           project_id: project.id,
@@ -115,7 +194,8 @@
           agent,
           branch: chosen,
           existing_branch: project.git && branchMode === "existing",
-          install_deps: installDeps,
+          install_deps: where === "own" && installDeps,
+          in_project: project.git && where === "here",
         });
       }
       onCreated(task);
@@ -143,7 +223,7 @@
     <div class="where">
       <span class="proj">{project.name}</span>
       <span class="chip" class:wsl={project.location.kind === "wsl"}>{locationLabel(project.location)}</span>
-      {#if project.git && branchMode === "new" && variant !== "draft"}
+      {#if project.git && where === "own" && branchMode === "new" && variant !== "draft"}
         <span class="from" use:tip={t("new.fromTip", { branch: project.base_branch })}>
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="12" r="2" /><path d="M6 7v10M6 9c0 3 3 3 10 3" /></svg>
           {t("new.from")} <span class="mono">{project.base_branch}</span>
@@ -168,21 +248,78 @@
             aria-checked={agent === id}
             class="agent"
             class:on={agent === id}
-            disabled={isMissing(id)}
-            onclick={() => (agent = id)}
+            class:missing={isMissing(id)}
+            disabled={install.state === "running" && id !== install.agent}
+            onclick={() => pick(id)}
           >
             <span class="radio" aria-hidden="true"></span>
             <span class="agent-text">
               <span class="agent-name">{id === "shell" ? t("new.onlyTerminal") : agentLabel[id]}</span>
               <small>{hint(id)}</small>
             </span>
+            {#if isMissing(id)}<span class="tag">{t("new.missing.tag")}</span>{/if}
           </button>
         {/each}
       </div>
+      {#if variant !== "draft" && (isMissing(agent) || (install.state !== "idle" && install.agent === agent))}
+        <div class="missing-box" class:ok={install.state === "done"} role="status">
+          {#if install.state === "done"}
+            <strong>{t("new.missing.done", { agent: agentLabel[agent] })}</strong>
+          {:else}
+            <strong>{install.state === "running" ? t("new.missing.installing", { agent: agentLabel[agent] }) : t("new.missing.title", { agent: agentLabel[agent], where: project.location.kind === "wsl" ? t("new.missing.wsl") : t("new.missing.here") })}</strong>
+            {#if install.state === "failed"}<span>{t("new.missing.failed", { agent: agentLabel[agent] })}</span>
+            {:else if install.state === "idle"}<span>{installCmd === null ? "" : t("new.missing.body")}</span>{/if}
+            {#if installCmd}
+              <div class="cmd-row">
+                <code>{installCmd}</code>
+                <button type="button" class="btn ghost small" onclick={copyCmd}>{copied ? "✓" : t("new.missing.copy")}</button>
+              </div>
+            {/if}
+          {/if}
+          {#if install.termId}
+            <div class="install-term" class:ended={install.state !== "running"}>
+              {#key install.termId}
+                <Terminal termId={install.termId} visible={true} focus={install.state === "running"} start={(cols, rows, ch) => api.agentInstall(project.id, install.agent, install.termId!, cols, rows, ch)} />
+              {/key}
+            </div>
+          {/if}
+        </div>
+      {/if}
     </div>
+
+    {#if project.git && variant !== "draft"}
+      <div class="field-group">
+        <span class="label">{t("new.where")}</span>
+        <div class="where-pick" role="radiogroup" aria-label={t("new.where")}>
+          <button type="button" role="radio" aria-checked={where === "own"} class="place" class:on={where === "own"} onclick={() => setWhere("own")}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="12" r="2" /><path d="M6 7v10M6 9c0 3 3 3 10 3" /></svg>
+            <span class="agent-text">
+              <span class="agent-name">{t("new.where.own")}</span>
+              <small>{t("new.where.ownSub")}</small>
+            </span>
+          </button>
+          <button type="button" role="radio" aria-checked={where === "here"} class="place" class:on={where === "here"} onclick={() => setWhere("here")}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
+            <span class="agent-text">
+              <span class="agent-name">{t("new.where.here")}</span>
+              <small>{t("new.where.hereSub")}</small>
+            </span>
+          </button>
+        </div>
+      </div>
+    {/if}
 
     {#if variant === "draft"}
       <!-- A draft gets its branch when it starts. -->
+    {:else if project.git && where === "here"}
+      <div class="here-box">
+        <div class="here-path">
+          <span class="mono">{project.location.path}</span>
+          <span class="branch-chip mono">{current ?? "…"}</span>
+        </div>
+        <p class="hint">{t("new.where.hereInfo", { branch: current ?? project.base_branch })}</p>
+        {#if hereTask}<p class="hint warn">{t("new.where.hereBusy", { task: hereTask })}</p>{/if}
+      </div>
     {:else if project.git}
       <div class="field-group">
         <div class="branch-head">
@@ -218,7 +355,7 @@
       <p class="hint plain">{t("new.plainHint")}</p>
     {/if}
 
-    {#if variant !== "draft"}
+    {#if variant !== "draft" && where === "own"}
       <label class="check">
         <input type="checkbox" bind:checked={installDeps} />
         {t("new.install")}
@@ -229,8 +366,8 @@
 
     <div class="actions">
       <button type="button" class="btn ghost" onclick={onClose}>{t("common.cancel")}</button>
-      <button type="submit" class="btn primary" disabled={busy || (variant !== "draft" && branchMissing)}>
-        {busy ? t("new.creating") : variant === "draft" ? t("new.draftSave") : variant === "start" ? t("new.start") : t("new.create")}
+      <button type="submit" class="btn primary" disabled={busy || (variant !== "draft" && branchMissing) || (variant !== "draft" && isMissing(agent) && (installCmd === null || install.state === "running"))}>
+        {busy ? t("new.creating") : variant === "draft" ? t("new.draftSave") : isMissing(agent) ? (install.state === "running" ? t("new.missing.installing", { agent: agentLabel[agent] }) : install.state === "failed" ? t("new.missing.retry") : t("new.installAgent", { agent: agentLabel[agent] })) : variant === "start" ? t("new.start") : t("new.create")}
         {#if !busy}<span class="keys"><kbd>Ctrl</kbd><kbd>Enter</kbd></span>{/if}
       </button>
     </div>
@@ -304,13 +441,146 @@
     color: var(--text-2);
     text-align: left;
   }
+  .agent {
+    position: relative;
+  }
   .agent:hover:not(:disabled) {
     border-color: #4a5260;
   }
+  .agent.missing:not(.on) .agent-text,
   .agent:disabled {
-    border-style: dashed;
-    background: transparent;
-    opacity: 0.55;
+    opacity: 0.6;
+  }
+  .tag {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: var(--raised);
+    border: 1px solid var(--line-2);
+    color: var(--muted);
+    font-size: 10px;
+    font-weight: 600;
+  }
+  .missing-box {
+    margin-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: #221c12;
+    border: 1px solid #3a2f1c;
+    font-size: 12.5px;
+    color: var(--text-2);
+    animation: drop 180ms var(--ease);
+  }
+  .missing-box.ok {
+    background: var(--mint-bg);
+    border-color: #2c4a3b;
+  }
+  .missing-box.ok strong {
+    color: var(--mint);
+  }
+  .install-term {
+    height: 170px;
+    margin-top: 6px;
+    padding: 6px 4px 6px 8px;
+    border-radius: 8px;
+    background: var(--term);
+    overflow: hidden;
+  }
+  .install-term.ended {
+    opacity: 0.85;
+  }
+  .missing-box strong {
+    color: var(--amber);
+    font-weight: 600;
+  }
+  .cmd-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 2px;
+  }
+  .cmd-row code {
+    flex: 1;
+    min-width: 0;
+    padding: 7px 10px;
+    border-radius: 7px;
+    background: var(--bg);
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text);
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .btn.small {
+    height: 30px;
+    padding: 0 12px;
+    font-size: 12px;
+  }
+  @keyframes drop {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+  .where-pick {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .place {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--line-2);
+    border-radius: 10px;
+    background: var(--raised);
+    color: var(--muted);
+    text-align: left;
+  }
+  .place:hover {
+    border-color: #4a5260;
+  }
+  .place.on {
+    border-color: var(--mint);
+    background: var(--mint-bg);
+    color: var(--mint);
+  }
+  .place.on .agent-name {
+    color: var(--text);
+  }
+  .place svg {
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+  .here-box {
+    margin-top: -8px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: var(--raised);
+  }
+  .here-box .hint {
+    margin-top: 6px;
+  }
+  .here-path {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12.5px;
+    color: var(--text-2);
+  }
+  .branch-chip {
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: var(--blue-bg);
+    color: var(--blue-text);
+    font-size: 11.5px;
   }
   .radio {
     width: 14px;

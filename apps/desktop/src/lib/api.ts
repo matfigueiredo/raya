@@ -72,6 +72,8 @@ export interface Task {
   /** Moved by hand: a finished turn does not move it; new work does. */
   pinned: boolean;
   pr: PrInfo | null;
+  /** Works right in the project folder, on the branch checked out there (no worktree of its own). */
+  in_project: boolean;
 }
 
 /** Event `task-column`: a card moved (or lost its hand-placed mark). */
@@ -142,6 +144,8 @@ export interface NewTaskInput {
   install_deps: boolean;
   /** True: only write the idea down (use api.createDraft). */
   draft?: boolean;
+  /** True: right in the project folder, on its current branch (no worktree, no new branch). */
+  in_project?: boolean;
 }
 
 export interface StartOptions {
@@ -149,6 +153,7 @@ export interface StartOptions {
   branch: string | null;
   existing_branch: boolean;
   install_deps: boolean;
+  in_project?: boolean;
 }
 
 export const api = {
@@ -173,6 +178,7 @@ export const api = {
       branch: opts.branch,
       existingBranch: opts.existing_branch,
       installDeps: opts.install_deps,
+      inProject: opts.in_project ?? false,
     }),
   /** Moves a card by hand (pins it). An idea cannot go to a working/waiting/done column: start it. */
   moveTask: (taskId: string, columnId: string) => invoke<Task>("task_move", { taskId, columnId }),
@@ -210,6 +216,12 @@ export const api = {
   portOpen: (port: number) => invoke<boolean>("port_open", { port }),
   listeningPorts: () => invoke<number[]>("listening_ports"),
   availableAgents: (projectId: string) => invoke<Agent[]>("available_agents", { projectId }),
+  currentBranch: (projectId: string) => invoke<string>("current_branch", { projectId }),
+  /** The official installer of an agent on the project's side (null: none). */
+  agentInstallCommand: (projectId: string, agent: Agent) => invoke<string | null>("agent_install_command", { projectId, agent }),
+  /** Runs that installer in a terminal; the terminal ends when it is done (event `pty-exit`). */
+  agentInstall: (projectId: string, agent: Agent, termId: string, cols: number, rows: number, onData: Channel<unknown>) =>
+    invoke<void>("agent_install", { projectId, agent, termId, cols, rows, onData }),
 };
 
 export function locationLabel(loc: Location): string {

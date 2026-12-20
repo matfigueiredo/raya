@@ -40,10 +40,12 @@ fn local_task_roundtrip() {
         existing_branch: false,
         install_deps: false,
         draft: false,
+        in_project: false,
     };
     let task = tasks::create_task(&AppState::default(), &project, &input).unwrap();
-    assert_eq!(task.worktree, format!("{home}/raya/shop/fazer-um-teste-com-aspas-simples-e-dolar"));
-    assert_eq!(task.branch, "raya/fazer-um-teste-com-aspas-simples-e-dolar");
+    // The worktree carries the project's own folder name; the folder around it, the task's.
+    assert_eq!(task.worktree, format!("{home}/raya/shop/fazer-teste-aspas-simples/shop"));
+    assert_eq!(task.branch, "raya/fazer-teste-aspas-simples");
 
     // .env was copied, and an edit shows up as a change.
     let wt = loc.with_path(task.worktree.clone());
@@ -78,6 +80,8 @@ fn local_task_roundtrip() {
     let shell = tasks::shell_launch(&loc, &task.worktree, Some(&task));
     assert_eq!(shell.cwd.as_deref(), Some(task.worktree.as_str()));
     assert!(shell.env.iter().any(|(k, v)| k == "PORT" && v == &task.port.to_string()));
+    // Docker Compose would name the worktree's project like the main folder's: each task gets its own.
+    assert!(shell.env.iter().any(|(k, v)| k == "COMPOSE_PROJECT_NAME" && v == "shop-fazer-teste-aspas-simples"));
 
     // No opening message: the agent just opens; the task is named after a free branch.
     let mut state = AppState::default();
@@ -93,26 +97,37 @@ fn local_task_roundtrip() {
     blank.branch = Some("feat/login".into());
     let named = tasks::create_task(&state, &project, &blank).unwrap();
     assert_eq!(named.title, "feat/login");
-    assert!(named.worktree.ends_with("/raya/shop/feat-login"));
+    assert!(named.worktree.ends_with("/raya/shop/feat-login/shop"));
     for t in [&first, &second, &named] {
         tasks::remove_task(&project, t).unwrap();
     }
+    // Removing a task takes its folder away too, not only the worktree inside it.
+    assert!(!std::path::Path::new(&format!("{home}/raya/shop/feat-login")).exists());
+
+    // Right in the project folder: no worktree, no new branch, and deleting the task touches nothing.
+    let here = tasks::create_task(&state, &project, &NewTask { in_project: true, install_deps: true, ..input.clone() }).unwrap();
+    assert_eq!((here.worktree.as_str(), here.branch.as_str(), here.in_project, here.install_deps), (repo.as_str(), "main", true, false));
+    assert!(!git::branch_exists(&loc, "raya/fazer-teste-aspas-simples-2"));
+    let shell = tasks::shell_launch(&loc, &here.worktree, Some(&here));
+    assert!(!shell.env.iter().any(|(k, _)| k == "COMPOSE_PROJECT_NAME"));
+    tasks::remove_task(&project, &here).unwrap();
+    assert!(std::path::Path::new(&format!("{repo}/a.txt")).exists());
 
     // Ideas (backlog cards): nothing on disk until they start.
     let idea_input = NewTask { prompt: "Página de preços\ncom três planos".into(), draft: true, ..input.clone() };
     let idea = tasks::create_draft(&project, &idea_input);
     assert_eq!((idea.port, idea.worktree.as_str(), idea.branch.as_str(), idea.column.as_str()), (0, "", "", "backlog"));
-    assert!(!std::path::Path::new(&format!("{home}/raya/shop/pagina-de-precos")).exists());
-    assert!(!git::branch_exists(&loc, "raya/pagina-de-precos"));
+    assert!(!std::path::Path::new(&format!("{home}/raya/shop/pagina-precos")).exists());
+    assert!(!git::branch_exists(&loc, "raya/pagina-precos"));
     let mut state = AppState { projects: vec![project.clone()], tasks: vec![idea.clone()], ..Default::default() };
     let start = NewTask { draft: false, ..idea_input.clone() };
     let started = tasks::start_draft(&state, &project, &idea, &start).unwrap();
     assert_eq!((started.id.as_str(), started.title.as_str(), started.created_at), (idea.id.as_str(), "Página de preços", idea.created_at));
     assert!(started.draft.is_none());
     assert_eq!(started.column, "progress");
-    assert_eq!(started.branch, "raya/pagina-de-precos");
+    assert_eq!(started.branch, "raya/pagina-precos");
     assert!(std::path::Path::new(&started.worktree).is_dir());
-    assert!(git::branch_exists(&loc, "raya/pagina-de-precos"));
+    assert!(git::branch_exists(&loc, "raya/pagina-precos"));
     assert!(started.port >= 3100);
     let launch = tasks::task_launch(&project, &started, false, false).unwrap();
     assert!(launch.env.iter().any(|(k, v)| k == "RAYA_PROMPT" && v.contains("três planos")));
@@ -127,7 +142,7 @@ fn local_task_roundtrip() {
     let feat_started = tasks::start_draft(&state, &project, &feat, &NewTask { prompt: String::new(), branch: Some("feat/x".into()), ..input.clone() }).unwrap();
     assert_eq!(feat_started.branch, "feat/x");
     assert_eq!(feat_started.title, "feat/x");
-    assert!(feat_started.worktree.ends_with("/raya/shop/feat-x"));
+    assert!(feat_started.worktree.ends_with("/raya/shop/feat-x/shop"));
     // Codex reports its turns into the status file too, and rings for approvals.
     let codex = raya_core::Task { agent: Agent::Codex, ..feat_started.clone() };
     let script = tasks::task_launch(&project, &codex, false, false).unwrap().args.last().unwrap().clone();

@@ -69,6 +69,8 @@ first becomes the lead: it hands out work to the others and gets back only their
 ## What a task gets
 
 - **Its own worktree and branch**, created when the task starts, from the base branch or from a branch you already have.
+  The folder keeps your project's name, so your prompt reads `shop git:(raya/fix-login)`.
+- **Or none at all**: for a quick change, the agent works right in your project folder, on the branch checked out there.
 - **Its own port**, reserved for the task and exported to the terminal as `$PORT`, so two dev servers never collide.
 - **Your environment**: `.env*` files are copied from the main checkout, and dependencies can be installed before the agent starts.
 - **A first message, if you want one**: describe the work and the agent starts on it, or leave it empty and type in the terminal.
@@ -87,7 +89,8 @@ Portuguese.
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | ✓ | ✓ | ✓ |
 | [OpenCode](https://opencode.ai) | ✓ | ✓ | ✓ |
 
-A task can also be a plain terminal, for any other tool. Raya lists the agents it finds installed. For a WSL project that means installed inside that distro.
+A task can also be a plain terminal, for any other tool. Raya lists the agents it finds installed. For a WSL project that means installed inside that distro. Pick one that
+is missing and Raya installs it with its official installer, in a terminal inside the dialog.
 
 Each agent tells Raya its state through its own hooks or notifications, so cards only move on a real signal. For
 Gemini CLI and OpenCode this takes a small entry in their global configuration, which does nothing outside Raya's
