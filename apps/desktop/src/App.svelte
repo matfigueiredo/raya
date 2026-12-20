@@ -19,7 +19,7 @@
   import { loadSettings } from "./lib/settings.svelte";
   import { tip } from "./lib/tip";
   import { platform } from "./lib/platform.svelte";
-  import { updater, initUpdater, installUpdate, checkForUpdate } from "./lib/updater.svelte";
+  import { updater, initUpdater, installUpdate, checkForUpdate, releaseNotes } from "./lib/updater.svelte";
 
   interface Tab {
     id: string;
@@ -1749,25 +1749,37 @@
   </footer>
 
   {#if updater.available && !updater.dismissed}
-    <div class="update" role="status" transition:fly={{ y: 16, duration: d(260), easing: cubicOut }}>
-      <div class="upd-icon">{@render logo(22)}</div>
-      <div class="upd-text">
-        <strong>{t("upd.available", { v: updater.available.version })}</strong>
-        {#if updater.phase === "downloading"}
-          <span>{t("upd.downloading", { p: Math.round(updater.progress * 100) })}</span>
-          <div class="upd-bar"><i style="width:{updater.progress * 100}%"></i></div>
-        {:else if updater.phase === "installing"}
-          <span>{t("upd.installing")}</span>
-        {:else if updater.phase === "error"}
-          <span class="upd-err">{t("upd.failed")}</span>
-        {:else if updater.available.notes}
-          <span class="upd-notes">{updater.available.notes}</span>
+    {@const notes = releaseNotes(updater.available.notes, i18n.lang)}
+    <div class="update" role="status" aria-labelledby="upd-title" transition:fly={{ y: 16, duration: d(260), easing: cubicOut }}>
+      <div class="upd-head">
+        <div class="upd-icon">{@render logo(22)}</div>
+        <div class="upd-text">
+          <strong id="upd-title">{t("upd.available", { v: updater.available.version })}</strong>
+          <span>{updater.current ? t("upd.current", { v: updater.current }) : ""}</span>
+        </div>
+        {#if updater.phase !== "downloading" && updater.phase !== "installing"}
+          <button class="upd-close" aria-label={t("upd.later")} use:tip={t("upd.later")} onclick={() => (updater.dismissed = true)}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+          </button>
         {/if}
       </div>
-      {#if updater.phase !== "downloading" && updater.phase !== "installing"}
+      {#if notes.length}
+        <ul class="upd-notes">
+          {#each notes as item, i (i)}<li>{item}</li>{/each}
+        </ul>
+      {/if}
+      {#if updater.phase === "downloading"}
+        <div class="upd-progress">
+          <span>{t("upd.downloading", { p: Math.round(updater.progress * 100) })}</span>
+          <div class="upd-bar"><i style="width:{updater.progress * 100}%"></i></div>
+        </div>
+      {:else if updater.phase === "installing"}
+        <div class="upd-progress"><span>{t("upd.installing")}</span></div>
+      {:else}
         <div class="upd-actions">
+          {#if updater.phase === "error"}<span class="upd-err">{t("upd.failed")}</span>{/if}
           <button class="btn ghost" onclick={() => (updater.dismissed = true)}>{t("upd.later")}</button>
-          <button class="btn primary" onclick={installUpdate}>{t("upd.update")}</button>
+          <button class="btn primary" onclick={installUpdate}>{updater.phase === "error" ? t("upd.retry") : t("upd.update")}</button>
         </div>
       {/if}
     </div>
@@ -3428,24 +3440,30 @@
     right: 18px;
     bottom: 42px;
     z-index: 70;
-    width: 380px;
+    width: 440px;
+    max-width: calc(100vw - 36px);
     display: flex;
-    align-items: flex-start;
-    gap: 12px;
-    padding: 14px;
+    flex-direction: column;
+    gap: 14px;
+    padding: 16px 16px 14px;
     border: 1px solid var(--line-2);
-    border-radius: 14px;
-    background: rgba(22, 25, 30, 0.96);
+    border-radius: 16px;
+    background: rgba(22, 25, 30, 0.97);
     backdrop-filter: blur(12px);
     box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
   }
+  .upd-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
   .upd-icon {
-    width: 38px;
-    height: 38px;
+    width: 40px;
+    height: 40px;
     flex-shrink: 0;
     display: grid;
     place-items: center;
-    border-radius: 10px;
+    border-radius: 11px;
     background: var(--panel);
     border: 1px solid var(--line-2);
   }
@@ -3454,27 +3472,62 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 2px;
     font-size: 12px;
     color: var(--muted);
   }
   .upd-text strong {
     color: var(--text);
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 600;
   }
+  .upd-close {
+    align-self: flex-start;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--muted);
+  }
+  .upd-close:hover {
+    background: var(--raised);
+    color: var(--text);
+  }
   .upd-notes {
-    overflow: hidden;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
+    margin: 0;
+    padding: 12px 14px 12px 30px;
+    max-height: min(240px, 40vh);
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    border-radius: 10px;
+    background: var(--panel);
+    color: var(--text-2);
+    font-size: 12.5px;
+    line-height: 1.5;
+    user-select: text;
+  }
+  .upd-notes li::marker {
+    color: var(--mint);
   }
   .upd-err {
+    margin-right: auto;
     color: var(--red);
+    font-size: 12px;
+  }
+  .upd-progress {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--muted);
   }
   .upd-bar {
     height: 4px;
-    margin-top: 6px;
     border-radius: 2px;
     background: #2a2f37;
     overflow: hidden;
@@ -3487,12 +3540,13 @@
   }
   .upd-actions {
     display: flex;
-    flex-direction: column;
-    gap: 6px;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
   }
   .upd-actions .btn {
-    height: 30px;
-    padding: 0 12px;
+    height: 34px;
+    padding: 0 16px;
   }
   .toast {
     position: fixed;

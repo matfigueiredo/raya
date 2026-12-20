@@ -20,13 +20,30 @@ export async function initUpdater() {
   if (isPreview) {
     updater.current = "0.1.1";
     if (new URLSearchParams(location.search).get("update")) {
-      updater.available = { version: "0.1.2", notes: "Ajustes na Tela livre e nas configurações." };
+      updater.available = {
+        version: "0.1.2",
+        notes:
+          "- GitHub Copilot entrou como agente: começa com a sua mensagem, retoma a conversa da tarefa e move o card sozinho.\n- A escolha de agente virou uma lista com o ícone de cada um e a instalação dentro da própria linha.\n- Textos longos nas configurações não são mais cortados em janelas baixas.\n---\n- GitHub Copilot joins as an agent: it starts on your message, resumes the task's conversation and moves its card by itself.\n- Picking an agent is now a list with each one's mark and the install right in its row.\n- Long text in Settings is no longer clipped in short windows.",
+      };
     }
     return;
   }
   updater.current = await getVersion().catch(() => "");
   setTimeout(() => checkForUpdate(true), 4000);
   setInterval(() => checkForUpdate(true), 6 * 60 * 60 * 1000);
+}
+
+/**
+ * What a release changed, as a list for the update notice. Notes are plain text: one item per
+ * line ("- " optional), with an English version after a line of "---". Older notes are one
+ * paragraph: one item per sentence then.
+ */
+export function releaseNotes(notes: string, lang: "pt" | "en"): string[] {
+  const parts = notes.split(/\r?\n\s*---\s*\r?\n/);
+  const text = (lang === "en" && parts[1]?.trim() ? parts[1] : parts[0]).trim();
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length > 1 || /^[-•]\s/.test(lines[0] ?? "")) return lines.map((l) => l.replace(/^[-•]\s+/, ""));
+  return text.split(/(?<=[.!?])\s+(?=\p{Lu})/u).map((s) => s.trim()).filter(Boolean);
 }
 
 /** quiet: background check that never shows errors. */
