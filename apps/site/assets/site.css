@@ -69,8 +69,8 @@ p code, li code, dd code, .prose code {
 }
 .skip:focus { top: 12px; }
 
-.wrap { width: 100%; max-width: 1140px; margin: 0 auto; padding: 0 24px; }
-.wrap--wide { max-width: 1320px; }
+/* One column for the whole page: text and examples start on the same line. */
+.wrap { width: 100%; max-width: 1280px; margin: 0 auto; padding: 0 24px; }
 
 /* ---------- Buttons ---------- */
 .btn {
@@ -139,7 +139,7 @@ p code, li code, dd code, .prose code {
 .hero__meta { margin-top: 22px; font-size: 14px; color: var(--muted); }
 
 .shot { margin: 72px 0 0; }
-.shot figcaption { margin-top: 14px; font-size: 13px; color: var(--muted); text-align: center; }
+.shot figcaption { margin-top: 14px; font-size: 13px; color: var(--muted); }
 
 /* ---------- App mock (hero visual) ---------- */
 .app {
