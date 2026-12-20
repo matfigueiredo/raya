@@ -119,13 +119,13 @@
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   let termCounter = 0;
 
-  // ---------- View mode: Raias (lanes), tabs or the free canvas ----------
+  // ---------- View mode: tabs (the default), Raias (lanes) or the free canvas ----------
   type Mode = "lanes" | "tabs" | "canvas";
-  const MODES: Mode[] = ["lanes", "tabs", "canvas"];
+  const MODES: Mode[] = ["tabs", "lanes", "canvas"];
   const MODE_KEY = "raya.mode";
   function loadMode(): Mode {
     const m = localStorage.getItem(MODE_KEY);
-    return m === "tabs" || m === "canvas" || m === "lanes" ? m : "lanes";
+    return m === "tabs" || m === "canvas" || m === "lanes" ? m : "tabs";
   }
   let mode = $state<Mode>(loadMode());
   /** Raias: the right panel with the open task's terminal. */
@@ -1126,16 +1126,16 @@
     <div class="brand" data-tauri-drag-region>{@render logo(20)}Raya</div>
     <div class="modes" role="group" aria-label={t("mode.label")} use:watchModes>
       <span class="pill" class:lanes={mode === "lanes"} class:ready={pill.ready} style="transform:translateX({pill.x}px);width:{pill.w}px" aria-hidden="true"></span>
+      <button class:on={mode === "tabs"} aria-pressed={mode === "tabs"} bind:this={modeEls.tabs} onclick={() => setMode("tabs")} use:tip={`${t("mode.tabs")} · Ctrl+Shift+L`}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h18v11H3z" /><path d="M3 9V5h7l2 4" /></svg>
+        {t("mode.tabs")}
+      </button>
       <button class="lanes" class:on={mode === "lanes"} aria-pressed={mode === "lanes"} bind:this={modeEls.lanes} onclick={() => setMode("lanes")} use:tip={`${t("mode.lanes")} · Ctrl+Shift+L`}>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="4" height="16" rx="1.2" /><rect x="10" y="4" width="4" height="11" rx="1.2" /><rect x="17" y="4" width="4" height="7" rx="1.2" /></svg>
         {t("mode.lanes")}
         {#if laneWorking}<span class="cnt ok" aria-hidden="true">{laneWorking}</span>{/if}
         {#if laneWaiting}<span class="cnt warn" aria-hidden="true">{laneWaiting}</span>{/if}
         {#if laneWorking || laneWaiting}<span class="sr">{t("mode.lanesCounts", { w: laneWorking, a: laneWaiting })}</span>{/if}
-      </button>
-      <button class:on={mode === "tabs"} aria-pressed={mode === "tabs"} bind:this={modeEls.tabs} onclick={() => setMode("tabs")} use:tip={`${t("mode.tabs")} · Ctrl+Shift+L`}>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h18v11H3z" /><path d="M3 9V5h7l2 4" /></svg>
-        {t("mode.tabs")}
       </button>
       <button class:on={mode === "canvas"} aria-pressed={mode === "canvas"} bind:this={modeEls.canvas} onclick={() => setMode("canvas")} use:tip={`${t("mode.canvas")} · Ctrl+Shift+L`}>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="6" rx="1.2" /><rect x="14" y="7" width="7" height="6" rx="1.2" /><rect x="7" y="14" width="7" height="6" rx="1.2" /></svg>
