@@ -1,6 +1,6 @@
 <script lang="ts">
   import Modal from "./Modal.svelte";
-  import { agentLabel, errorText, type Agent } from "./api";
+  import { api, agentLabel, errorText, type Agent } from "./api";
   import { settings, saveSettings, applySettings, termFonts, uiFonts, termFontStack, type Settings } from "./settings.svelte";
   import { t } from "./i18n.svelte";
   import { updater, checkForUpdate, installUpdate } from "./updater.svelte";
@@ -27,6 +27,8 @@
   async function save() {
     try {
       await saveSettings({ ...draft });
+      // Turned off: take Raya's hooks out of Gemini CLI's settings and OpenCode's plugins.
+      if (before.agent_hooks && !draft.agent_hooks) await api.agentHooksRemove();
       onSaved(t("set.saved"));
       onClose();
     } catch (e) {
@@ -97,6 +99,10 @@
     <div class="toggle">
       <span id="t-notif">{t("set.notifications")}<small>{t("set.notificationsHint")}</small></span>
       <button type="button" class="switch" role="switch" aria-checked={draft.notifications} aria-labelledby="t-notif" onclick={() => (draft.notifications = !draft.notifications)}></button>
+    </div>
+    <div class="toggle">
+      <span id="t-hooks">{t("set.agentHooks")}<small>{t("set.agentHooksHint")}</small></span>
+      <button type="button" class="switch" role="switch" aria-checked={draft.agent_hooks} aria-labelledby="t-hooks" onclick={() => (draft.agent_hooks = !draft.agent_hooks)}></button>
     </div>
     <div class="toggle" class:hidden={updater.store}>
       <span id="t-auto">{t("set.autoUpdate")}<small>{t("set.autoUpdateHint")}</small></span>

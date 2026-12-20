@@ -135,8 +135,10 @@ pub fn wsl_home(distro: &str) -> Result<String> {
 }
 
 /// The user's own login shell in a WSL distro when it reads POSIX scripts (bash, zsh, sh,
-/// dash, ksh), so PATH set up in its rc files (nvm, ~/.opencode/bin...) is there; else bash.
-/// Asked once per distro: the answer is kept for the rest of the run.
+/// dash, ksh, ash), so PATH set up in its rc files (nvm, ~/.opencode/bin...) is there; else
+/// bash. The shell is tried once first: one whose rc files hang or take over the terminal
+/// (starting tmux, asking something) would break every agent, so bash is used instead.
+/// Asked once per distro; only a clear answer is kept for the rest of the run.
 pub fn wsl_shell(distro: &str) -> String {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
@@ -145,12 +147,44 @@ pub fn wsl_shell(distro: &str) -> String {
     if let Some(s) = cache.lock().unwrap().get(distro) {
         return s.clone();
     }
-    let found = wsl_sh(distro, "getent passwd \"$(id -un)\" | cut -d: -f7", &[]).unwrap_or_default();
+    let Ok(found) = wsl_sh(distro, "getent passwd \"$(id -un)\" | cut -d: -f7", &[]) else {
+        return "bash".into(); // could not ask (WSL starting up?): try again next time
+    };
     let found = found.trim().to_string();
     let name = found.rsplit('/').next().unwrap_or("");
-    let shell = if found.starts_with('/') && matches!(name, "bash" | "zsh" | "sh" | "dash" | "ksh") { found } else { "bash".into() };
+    let posix = found.starts_with('/') && matches!(name, "bash" | "zsh" | "sh" | "dash" | "ksh" | "ash");
+    let shell = if posix && name != "bash" && !wsl_shell_answers(distro, &found) { "bash".to_string() } else if posix { found } else { "bash".into() };
     cache.lock().unwrap().insert(distro.to_string(), shell.clone());
     shell
+}
+
+/// True when `<shell> -lic` runs a command and returns within a few seconds.
+fn wsl_shell_answers(distro: &str, shell: &str) -> bool {
+    let mut cmd = hidden(Command::new("wsl.exe"));
+    cmd.args(["-d", distro, "--exec", shell, "-lic", "printf raya-ok"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    let Ok(mut child) = cmd.spawn() else { return false };
+    let started = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if started.elapsed() > std::time::Duration::from_secs(6) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(60)),
+            Err(_) => return false,
+        }
+    }
+    let mut out = String::new();
+    if let Some(mut o) = child.stdout.take() {
+        use std::io::Read;
+        let _ = o.read_to_string(&mut out);
+    }
+    out.contains("raya-ok")
 }
 
 /// The Windows view of a Linux path: `\\wsl.localhost\<distro>\home\...`.

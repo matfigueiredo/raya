@@ -157,13 +157,15 @@
       api.ptyWrite(termId, d).catch(() => {});
     });
 
-    if (isPreview) {
+    if (import.meta.env.DEV && isPreview) {
       import("./preview").then((m) => term?.write(m.previewOutput));
       ((window as unknown as { __terms?: unknown[] }).__terms ??= []).push({ term, fit, host, refit });
     }
     start(Math.max(term.cols, 20), Math.max(term.rows, 5), channel).catch((e) => {
       term?.write(`\r\n\x1b[31m${t("term.failed", { e: errorText(e) })}\x1b[0m\r\n`);
     });
+    // A terminal that opens in front takes the keyboard right away.
+    if (visible && focus) requestAnimationFrame(() => term?.focus());
 
     const ro = new ResizeObserver(() => refitSoon());
     ro.observe(host);

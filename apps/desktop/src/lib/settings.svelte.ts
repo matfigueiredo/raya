@@ -10,6 +10,8 @@ export interface Settings {
   install_deps: boolean;
   notifications: boolean;
   auto_update: boolean;
+  /** Small status hooks in the user's Gemini CLI and OpenCode setup (their cards move by themselves). */
+  agent_hooks: boolean;
 }
 
 export const uiFonts = ["Inter", "Segoe UI Variable Text", "system"];
@@ -24,6 +26,7 @@ export const settings = $state<Settings>({
   install_deps: true,
   notifications: true,
   auto_update: true,
+  agent_hooks: true,
 });
 
 export function uiFontStack(name: string): string {

@@ -61,6 +61,10 @@ struct PrQueue {
 struct Activity {
     last_output: Instant,
     bell: bool,
+    scan: raya_core::bell::BellScan,
+    /// When the user last typed in the terminal, and last pressed Enter in it.
+    input_at: Option<Instant>,
+    submit_at: Option<Instant>,
     /// Set when a bell was reported as "waiting": output that is part of the same screen
     /// update must not flip the task back to "working" (and notify twice).
     held: Option<Instant>,
@@ -73,7 +77,17 @@ struct Activity {
 
 impl Activity {
     fn new() -> Self {
-        Activity { last_output: Instant::now(), bell: false, held: None, file_status: None, file_mtime: None, file_at: Instant::now() }
+        Activity {
+            last_output: Instant::now(),
+            bell: false,
+            scan: Default::default(),
+            input_at: None,
+            submit_at: None,
+            held: None,
+            file_status: None,
+            file_mtime: None,
+            file_at: Instant::now(),
+        }
     }
 }
 
@@ -354,6 +368,10 @@ fn start_draft(app: &App, task_id: &str, branch: Option<String>, existing_branch
         .find(|p| p.id == task.project_id)
         .map(|p| board::start_column(&p.board))
         .unwrap_or(task.column);
+    // Another task may have taken the same port while git was working.
+    if st.tasks.iter().any(|t| t.id != task_id && t.port != 0 && t.port == task.port) {
+        task.port = tasks::allocate_port(&st);
+    }
     let Some(slot) = st.tasks.iter_mut().find(|t| t.id == task_id) else {
         // Deleted while git was working: take the new worktree away again.
         drop(st);
@@ -487,8 +505,12 @@ fn pr_worker(handle: AppHandle) {
             continue;
         }
         let now = now_secs();
-        let Ok(json) = git::pr_json(&task_location(&project, &task), &task.branch) else { continue };
-        let Ok(pr) = board::parse_pr_json(&json, now) else { continue };
+        // A failed lookup is not asked again for a while either.
+        let found = git::pr_json(&task_location(&project, &task), &task.branch).ok().and_then(|json| board::parse_pr_json(&json, now).ok());
+        let Some(pr) = found else {
+            app.pr.lock().unwrap().none_found.insert(id.clone(), now);
+            continue;
+        };
         if pr.is_none() {
             app.pr.lock().unwrap().none_found.insert(id.clone(), now);
         }
@@ -665,7 +687,7 @@ fn spawn_terminal(
                     let mut map = app.activity.lock().unwrap();
                     if let Some(a) = map.get_mut(tid) {
                         a.last_output = Instant::now();
-                        if bytes.contains(&0x07) {
+                        if a.scan.feed(&bytes) {
                             a.bell = true;
                         }
                     }
@@ -721,18 +743,21 @@ async fn open_task_terminal(
     let (project, task) = app.started_task(&task_id)?;
     // In a project without git every task works in the same folder.
     let shared_folder = !project.git
-        && app.state.lock().unwrap().tasks.iter().any(|t| t.id != task.id && t.project_id == task.project_id && t.agent == task.agent);
+        && app.state.lock().unwrap().tasks.iter().any(|t| t.id != task.id && t.draft.is_none() && t.project_id == task.project_id && t.agent == task.agent);
     bus::prepare(&app, &task, &project.location);
     // Gemini CLI and OpenCode report their state through small hooks in the user's own
     // setup; they act only inside Raya's terminals. Put in when first needed.
-    match task.agent {
-        Agent::Gemini => {
-            let _ = hooks::install_gemini(&project.location);
+    // The user can turn them off in the settings (which also takes them out).
+    if app.state.lock().unwrap().settings.agent_hooks {
+        match task.agent {
+            Agent::Gemini => {
+                let _ = hooks::install_gemini(&project.location);
+            }
+            Agent::Opencode => {
+                let _ = hooks::install_opencode(&project.location);
+            }
+            _ => {}
         }
-        Agent::Opencode => {
-            let _ = hooks::install_opencode(&project.location);
-        }
-        _ => {}
     }
     let launch = tasks::task_launch(&project, &task, task.started, shared_folder).map_err(err)?;
     let by_activity = task.agent != Agent::Shell && !task.agent.has_hooks();
@@ -802,6 +827,17 @@ fn pty_write(app: State<'_, App>, id: String, data: String) -> CmdResult<()> {
     let task = app.agent_terms.lock().unwrap().iter().find(|(_, t)| **t == id).map(|(k, _)| k.clone());
     if let Some(task) = task {
         bus::user_typed(&app, &task);
+        // Typed by the user (escape sequences are arrow keys, mouse and the terminal's own
+        // replies): the status watcher tells an answered agent from a quiet one with this.
+        if !data.starts_with('\x1b') {
+            if let Some(a) = app.activity.lock().unwrap().get_mut(&task) {
+                let now = Instant::now();
+                a.input_at = Some(now);
+                if data.contains('\r') || data.contains('\n') {
+                    a.submit_at = Some(now);
+                }
+            }
+        }
     }
     app.pty.write(&id, data.as_bytes()).map_err(err)
 }
@@ -854,7 +890,10 @@ async fn task_merge(app: State<'_, App>, task_id: String) -> CmdResult<String> {
 #[tauri::command]
 async fn task_pr(app: State<'_, App>, task_id: String) -> CmdResult<String> {
     let (project, task) = app.started_task(&task_id)?;
-    git::open_pr(&task_location(&project, &task), &task.branch, &project.base_branch).map_err(err)
+    let out = git::open_pr(&task_location(&project, &task), &task.branch, &project.base_branch).map_err(err)?;
+    // The card may show the new pull request at the next refresh, not ten minutes from now.
+    app.pr.lock().unwrap().none_found.remove(&task_id);
+    Ok(out)
 }
 
 #[tauri::command]
@@ -936,7 +975,7 @@ fn start_status_watcher(handle: AppHandle) {
         std::thread::sleep(Duration::from_millis(700));
         bus::tick(&handle);
         let app = handle.state::<App>();
-        let mut updates: Vec<(String, String)> = Vec::new();
+        let mut updates: Vec<(String, String, bool)> = Vec::new();
 
         // Agents write their state to a file (Claude Code's and Gemini's hooks, OpenCode's
         // plugin, Codex's notify). Claude Code's file is the whole story; for the others a
@@ -960,49 +999,68 @@ fn start_status_watcher(handle: AppHandle) {
                     a.file_status = Some(status);
                     a.file_mtime = mtime;
                     a.file_at = Instant::now();
+                    // The agent's own report beats a bell from the same moment.
                     a.held = None;
+                    a.bell = false;
                 }
-                None => updates.push((task_id, status)),
+                None => updates.push((task_id, status, true)),
             }
         }
 
-        // Output flowing means working; quiet, or the terminal bell, means waiting for you.
-        // An agent that reported through its status file is believed instead: quiet does not
-        // turn its "done" into "waiting", but new output after its report still means working.
+        // A bell means waiting for you. An agent that reports through its status file is
+        // believed; after its report, only the user answering it (typing after "waiting",
+        // Enter after "done") followed by output that keeps coming means it is working again:
+        // a redraw or resumed scrollback does not. For an agent that never reported, output
+        // flowing is a guess at "working" and quiet a guess at "waiting": good enough for the
+        // status dot, but a guess never moves a card (`real` is false).
         {
             let mut activity = app.activity.lock().unwrap();
             let statuses = app.statuses.lock().unwrap();
+            let settle = Duration::from_millis(1500);
             for (task_id, a) in activity.iter_mut() {
-                let status = if a.bell {
+                let (status, real) = if a.bell {
                     a.bell = false;
                     a.held = Some(Instant::now());
-                    "waiting".to_string()
+                    ("waiting".to_string(), true)
                 } else if let Some(since) = a.held {
                     // Stay "waiting" until output arrives well after the bell.
-                    if a.last_output > since + Duration::from_millis(1500) {
+                    if a.last_output > since + settle {
                         a.held = None;
-                        "working".to_string()
+                        if a.file_status.is_some() {
+                            a.file_status = Some("working".into());
+                            a.file_at = Instant::now();
+                        }
+                        ("working".to_string(), true)
                     } else {
                         continue;
                     }
-                } else if let Some(reported) = &a.file_status {
-                    if a.last_output > a.file_at + Duration::from_millis(1500) && a.last_output.elapsed() < QUIET_AFTER {
-                        "working".to_string()
-                    } else {
-                        reported.clone()
+                } else if let Some(reported) = a.file_status.clone() {
+                    let answered = match reported.as_str() {
+                        "waiting" => a.input_at.filter(|t| *t > a.file_at),
+                        "done" => a.submit_at.filter(|t| *t > a.file_at),
+                        _ => None,
+                    };
+                    match answered {
+                        Some(at) if a.last_output > at + settle && a.last_output.elapsed() < QUIET_AFTER => {
+                            // Stays "working" until the agent's next report.
+                            a.file_status = Some("working".into());
+                            a.file_at = Instant::now();
+                            ("working".to_string(), true)
+                        }
+                        _ => (reported, true),
                     }
                 } else if a.last_output.elapsed() < QUIET_AFTER {
-                    "working".to_string()
+                    ("working".to_string(), false)
                 } else if statuses.get(task_id).map(String::as_str) == Some("working") {
-                    "waiting".to_string()
+                    ("waiting".to_string(), false)
                 } else {
                     continue;
                 };
-                updates.push((task_id.clone(), status));
+                updates.push((task_id.clone(), status, real));
             }
         }
 
-        for (task_id, status) in updates {
+        for (task_id, status, real) in updates {
             let changed = {
                 let mut map = app.statuses.lock().unwrap();
                 let prev = map.insert(task_id.clone(), status.clone());
@@ -1015,7 +1073,7 @@ fn start_status_watcher(handle: AppHandle) {
             // The card follows its agent into the column with the matching rule.
             let moved = {
                 let mut st = app.state.lock().unwrap();
-                if board::apply_status(&mut st, &task_id, &status, now_secs()) {
+                if real && board::apply_status(&mut st, &task_id, &status, now_secs()) {
                     let _ = app.save(&st);
                     st.tasks.iter().find(|t| t.id == task_id).map(ColumnEvent::of)
                 } else {

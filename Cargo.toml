@@ -10,7 +10,8 @@ license = "MIT"
 [workspace.dependencies]
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# preserve_order: a user's own JSON (Gemini settings) keeps its key order when Raya edits it.
+serde_json = { version = "1", features = ["preserve_order"] }
 uuid = { version = "1", features = ["v4"] }
 
 [profile.release]

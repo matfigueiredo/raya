@@ -147,6 +147,10 @@ pub fn set_columns(state: &mut AppState, project_id: &str, columns: Vec<Column>,
         }
         cols.push(c);
     }
+    // Jotted-down tasks need somewhere to wait: a column agents do not move cards through.
+    if !cols.iter().any(|c| matches!(c.rule, None | Some(ColumnRule::Note))) {
+        return Err(anyhow!("deixe pelo menos uma coluna sem regra automática, ou a de tarefas anotadas"));
+    }
 
     let AppState { projects, tasks, .. } = state;
     let p = projects.iter_mut().find(|p| p.id == project_id).ok_or_else(|| anyhow!("projeto não encontrado"))?;
@@ -374,6 +378,12 @@ mod tests {
         let mut twice = cols.clone();
         twice[4].rule = Some(ColumnRule::Done);
         assert!(set_columns(&mut st, "p", twice, 1).is_err());
+        // Every column ruled by an agent state: jotted-down tasks would have nowhere to wait.
+        let ruled = vec![
+            Column { id: "a".into(), name: "A".into(), color: "#fff".into(), rule: Some(ColumnRule::Working) },
+            Column { id: "b".into(), name: "B".into(), color: "#fff".into(), rule: Some(ColumnRule::Done) },
+        ];
+        assert!(set_columns(&mut st, "p", ruled, 1).is_err());
         let mut unnamed = cols.clone();
         unnamed.push(Column { id: String::new(), name: " ".into(), color: "#fff".into(), rule: None });
         assert!(set_columns(&mut st, "p", unnamed, 1).is_err());

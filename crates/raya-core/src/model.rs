@@ -226,6 +226,9 @@ pub struct Settings {
     pub notifications: bool,
     /// Look for updates on startup and every few hours.
     pub auto_update: bool,
+    /// Keep small status hooks in the user's Gemini CLI and OpenCode setup, so their cards
+    /// move by themselves in Raias. Off: Raya takes them out and does not put them back.
+    pub agent_hooks: bool,
 }
 
 impl Default for Settings {
@@ -239,6 +242,7 @@ impl Default for Settings {
             install_deps: true,
             notifications: true,
             auto_update: true,
+            agent_hooks: true,
         }
     }
 }

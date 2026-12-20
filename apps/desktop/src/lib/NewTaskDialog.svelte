@@ -104,7 +104,8 @@
         task = await api.createDraft({ project_id: project.id, prompt, agent });
       } else if (variant === "start" && draftTask) {
         if (prompt !== draftTask.prompt || agent !== draftTask.agent) {
-          await api.updateDraft(draftTask.id, draftTask.prompt === prompt ? draftTask.title : "", prompt, agent);
+          // Kept on the card even if starting then fails (a branch that already exists, say).
+          Object.assign(draftTask, await api.updateDraft(draftTask.id, draftTask.prompt === prompt ? draftTask.title : "", prompt, agent));
         }
         task = await api.startTask(draftTask.id, { branch: chosen, existing_branch: project.git && branchMode === "existing", install_deps: installDeps });
       } else {
@@ -123,6 +124,11 @@
     } finally {
       busy = false;
     }
+  }
+
+  /** `autofocus` does nothing when the button that opened the dialog still has focus. */
+  function focusNow(node: HTMLTextAreaElement) {
+    node.focus();
   }
 
   function onKey(e: KeyboardEvent) {
@@ -148,7 +154,7 @@
     <div class="field-group">
       <label class="label" for="prompt">{t("new.prompt")}{#if variant !== "draft"} <span class="optional">{t("new.optional")}</span>{/if}</label>
       <!-- svelte-ignore a11y_autofocus -->
-      <textarea id="prompt" aria-describedby="prompt-hint" class="field" rows="4" autofocus bind:value={prompt} onkeydown={onKey} placeholder={t("new.promptPh")}></textarea>
+      <textarea id="prompt" aria-describedby="prompt-hint" class="field" rows="4" autofocus use:focusNow bind:value={prompt} onkeydown={onKey} placeholder={t("new.promptPh")}></textarea>
       <p class="hint" id="prompt-hint">{variant === "draft" ? t("new.draftHint") : t("new.promptHint")}</p>
     </div>
 

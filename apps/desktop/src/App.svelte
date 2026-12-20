@@ -132,6 +132,9 @@
   let drawerOpen = $state(false);
   const DRAWER_KEY = "raya.drawerW";
   let drawerW = $state(Number(localStorage.getItem(DRAWER_KEY)) || 440);
+  let winW = $state(innerWidth);
+  /** The panel never takes the whole window: the board keeps at least 380 px. */
+  let drawerWc = $derived(Math.max(320, Math.min(drawerW, winW - 380)));
   let boardProjectId = $state<string | null>(null);
   let editColumnsFor = $state<Project | null>(null);
 
@@ -166,7 +169,13 @@
   let laneWaiting = $derived(tasks.filter((tk) => statuses[tk.id] === "waiting").length);
   let waitingCount = $derived(laneWaiting);
   let boardProject = $derived(projects.find((p) => p.id === boardProjectId) ?? selectedProject ?? projects[0] ?? null);
-  let drawerTask = $derived(mode === "lanes" && drawerOpen && selectedTask && !selectedTask.draft && tabs.find((tb) => tb.id === activeTabId)?.taskId === selectedTask.id ? selectedTask : null);
+  let drawerTask = $derived(
+    mode === "lanes" && drawerOpen && selectedTask && !selectedTask.draft && selectedTask.project_id === boardProject?.id && tabs.find((tb) => tb.id === activeTabId)?.taskId === selectedTask.id
+      ? selectedTask
+      : null,
+  );
+  /** The changes list is only kept fresh while something on screen shows it. */
+  let changesShown = $derived((mode === "tabs" && panelOpen) || !!drawerTask);
   let wslDistro = $derived(distros[0] ?? null);
   let totals = $derived(
     changes.reduce((acc, c) => ({ added: acc.added + (c.added ?? 0), removed: acc.removed + (c.removed ?? 0) }), {
@@ -280,6 +289,7 @@
     return tasks.find((tk) => tk.id === next.id)!;
   }
   function openFromBoard(task: Task) {
+    boardProjectId = task.project_id;
     openTask(task);
     drawerOpen = true;
   }
@@ -289,18 +299,23 @@
     task.column_since = Math.floor(Date.now() / 1000);
     task.pinned = true;
     try {
-      replaceTask(await api.moveTask(task.id, columnId));
+      await api.moveTask(task.id, columnId);
     } catch (e) {
       Object.assign(task, before);
       say(errorText(e), true);
     }
   }
+  const startingIds = new Set<string>();
   async function startNow(task: Task) {
+    if (startingIds.has(task.id)) return;
+    startingIds.add(task.id);
     try {
       const started = replaceTask(await api.startTask(task.id, { branch: null, existing_branch: false, install_deps: settings.install_deps }));
       openFromBoard(started);
     } catch (e) {
       say(errorText(e), true);
+    } finally {
+      startingIds.delete(task.id);
     }
   }
   async function saveColumns(project: Project, columns: Column[]) {
@@ -318,8 +333,8 @@
     if (e.button !== 0) return;
     e.preventDefault();
     const start = e.clientX;
-    const w0 = drawerW;
-    const move = (ev: PointerEvent) => (drawerW = Math.round(Math.min(innerWidth * 0.7, Math.max(340, w0 + start - ev.clientX))));
+    const w0 = drawerWc;
+    const move = (ev: PointerEvent) => (drawerW = Math.round(Math.min(innerWidth - 380, Math.max(320, w0 + start - ev.clientX))));
     const up = () => {
       removeEventListener("pointermove", move);
       removeEventListener("pointerup", up);
@@ -355,7 +370,8 @@
   }
 
   function boxStyle(id: string): string {
-    if (mode === "tabs") return "";
+    // Canvas geometry applies in the canvas only: in Raias the pane fills the side panel.
+    if (mode !== "canvas") return "";
     const b = boxes[id];
     if (!b) return "";
     return scaled(b) + `;z-index:${z(id)}`;
@@ -539,7 +555,7 @@
   }
 
   function addPreview() {
-    const task = selectedTask ?? tasks[0];
+    const task = (selectedTask && !selectedTask.draft ? selectedTask : null) ?? tasks.find((tk) => !tk.draft);
     if (!task) return;
     const b = freeSpot(460, 340);
     const id = `prev-${Date.now().toString(36)}`;
@@ -717,13 +733,16 @@
     if (activeTabId === id) {
       const next = tabs[Math.min(i, tabs.length - 1)];
       activeTabId = next?.id ?? null;
-      if (next?.taskId) selectedTaskId = next.taskId;
+      // Raias: closing the terminal closes the panel (it must not jump to another task's).
+      if (mode === "lanes") drawerOpen = false;
+      else if (next?.taskId) selectedTaskId = next.taskId;
     }
   }
 
   async function removeTask(task: Task) {
     const project = projects.find((p) => p.id === task.project_id);
-    const plain = !!project && !project.git;
+    // A jotted-down task has no worktree or branch yet, like a task in a plain folder.
+    const plain = (!!project && !project.git) || !!task.draft;
     const ok = await ask(
       plain ? t("ask.deleteTaskPlain", { title: task.title }) : t("ask.deleteTask", { title: task.title, branch: task.branch }),
       { title: t("side.deleteTask"), kind: "warning", okLabel: t("ask.delete"), cancelLabel: t("ask.cancel") },
@@ -905,9 +924,9 @@
         id: `task-${task.id}`,
         group: t("pal.tasks"),
         label: task.title,
-        hint: `${project?.name ?? ""} · ${agentLabel[task.agent]} · ${t(`status.${st}`)}`,
+        hint: `${project?.name ?? ""} · ${agentLabel[task.agent]} · ${task.draft ? t("raias.notStarted") : t(`status.${st}`)}`,
         dot: st,
-        run: () => openTask(task),
+        run: () => (mode === "lanes" ? openFromBoard(task) : openTask(task)),
       });
     }
     const act = (id: string, label: string, run: () => void, kbd?: string) =>
@@ -963,11 +982,12 @@
       showSettings = true;
     } else if (e.ctrlKey && e.shiftKey) {
       const k = e.key.toLowerCase();
-      if (k === "n") newTask(mode === "lanes" ? boardProject : selectedProject);
-      else if (k === "t") {
-        openShell();
-        if (mode === "lanes") drawerOpen = true;
-      } else if (k === "w" && activeTabId && (mode !== "lanes" || drawerOpen)) closeTab(activeTabId);
+      if (k === "n") {
+        if (!newTaskFor) newTask(mode === "lanes" ? boardProject : selectedProject);
+      } else if (k === "t") {
+        // In Raias a shell opens beside the task whose panel is open; with no panel there is nowhere to show it.
+        if (mode !== "lanes" || drawerTask) openShell();
+      } else if (k === "w" && activeTabId && (mode !== "lanes" || drawerTask)) closeTab(activeTabId);
       else if (k === "l") cycleMode();
       else if (k === "k") showPalette = !showPalette;
       else if (k === "b" && mode !== "lanes") toggleSide();
@@ -1009,7 +1029,7 @@
     const un: Array<() => void> = [];
     listen<{ task_id: string; status: Status }>("task-status", (ev) => {
       statuses[ev.payload.task_id] = ev.payload.status;
-      if (ev.payload.task_id === selectedTaskId) refreshChanges();
+      if (ev.payload.task_id === selectedTaskId && changesShown) refreshChanges();
     }).then((u) => un.push(u));
     listen<{ task_id: string; column: string; column_since: number; pinned: boolean }>("task-column", (ev) => {
       const tk = tasks.find((x) => x.id === ev.payload.task_id);
@@ -1042,14 +1062,19 @@
       if (tab) tab.alive = false;
     }).then((u) => un.push(u));
 
-    const tickMem = () =>
+    // Nothing is polled while the window is hidden, and changes only while a panel shows them.
+    const tickMem = () => {
+      if (document.hidden) return;
       api
         .memoryMb()
         .then((m) => (memory = m))
         .catch(() => {});
+    };
     tickMem();
     const memTimer = setInterval(tickMem, 5000);
-    const changesTimer = setInterval(refreshChanges, 4000);
+    const changesTimer = setInterval(() => {
+      if (!document.hidden && changesShown) refreshChanges();
+    }, 4000);
     return () => {
       un.forEach((u) => u());
       clearInterval(memTimer);
@@ -1061,11 +1086,11 @@
     void selectedTaskId;
     changes = [];
     changesError = "";
-    refreshChanges();
+    if (changesShown) refreshChanges();
   });
 </script>
 
-<svelte:window onkeydowncapture={onKey} onkeyup={(e) => (ctrlHeld = e.ctrlKey)} onblur={() => (ctrlHeld = false)} />
+<svelte:window bind:innerWidth={winW} onkeydowncapture={onKey} onkeyup={(e) => (ctrlHeld = e.ctrlKey)} onblur={() => (ctrlHeld = false)} />
 
 {#snippet logo(size: number)}
   <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
@@ -1086,7 +1111,7 @@
 
 <div class="shell">
   <header class="titlebar" data-tauri-drag-region>
-    <button class="icon-btn side-toggle" aria-label={sideOpen ? t("side.hide") : t("side.show")} aria-pressed={!sideOpen} use:tip={`${sideOpen ? t("side.hide") : t("side.show")} · Ctrl+Shift+B`} onclick={toggleSide}>
+    <button class="icon-btn side-toggle" disabled={mode === "lanes"} aria-label={sideOpen ? t("side.hide") : t("side.show")} aria-pressed={!sideOpen} use:tip={`${sideOpen ? t("side.hide") : t("side.show")} · Ctrl+Shift+B`} onclick={toggleSide}>
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
         <rect x="3" y="4" width="18" height="16" rx="3" />
         <path d="M9 4v16" />
@@ -1220,9 +1245,9 @@
       </div>
     </nav>
 
-    <main class="center" class:lanes={mode === "lanes"} style="--dw:{drawerW}px">
+    <main class="center" class:lanes={mode === "lanes"} style="--dw:{drawerWc}px">
       {#if mode === "lanes"}
-        <div class="lanes-area" style="right:{drawerTask ? drawerW : 0}px">
+        <div class="lanes-area" style="right:{drawerTask ? drawerWc : 0}px">
           {#if boardProject}
             {#await import("./lib/raias/Board.svelte") then { default: Board }}
               <Board
@@ -1231,7 +1256,10 @@
                 {tasks}
                 {statuses}
                 selectedId={drawerTask?.id ?? null}
-                onProject={(id) => (boardProjectId = id)}
+                onProject={(id) => {
+                  boardProjectId = id;
+                  drawerOpen = false;
+                }}
                 onOpen={openFromBoard}
                 onMove={moveCard}
                 onStart={(tk) => newTask(boardProject, "start", tk)}
@@ -1703,7 +1731,7 @@
     onAdded={(p) => {
       projects.push(p);
       addingProject = false;
-      newTaskFor = p;
+      newTask(p);
     }}
   />
 {/if}
@@ -1858,7 +1886,7 @@
     left: -3px;
     top: 0;
     bottom: 0;
-    width: 6px;
+    width: 9px;
     cursor: col-resize;
     z-index: 4;
   }
@@ -1953,7 +1981,7 @@
     top: 118px;
     bottom: 58px;
     right: 0;
-    width: var(--dw);
+    width: calc(var(--dw) - 7px);
     flex: none;
     z-index: 3;
     background: var(--term);
@@ -2030,6 +2058,9 @@
   .side-toggle {
     margin-right: -6px;
     color: var(--muted);
+  }
+  .side-toggle:disabled {
+    opacity: 0.3;
   }
   .side-fill {
     opacity: 0;

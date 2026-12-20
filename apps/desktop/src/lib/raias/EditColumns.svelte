@@ -40,6 +40,7 @@
   function moveRow(i: number, by: number) {
     const j = i + by;
     if (j < 0 || j >= rows.length) return;
+    picking = null;
     [rows[i], rows[j]] = [rows[j], rows[i]];
   }
   function add() {
@@ -96,7 +97,7 @@
           <select class="field" aria-label={t("raias.cols.when")} bind:value={row.rule}>
             {#each RULES as r (r ?? "manual")}<option value={r}>{t(`raias.rule.${r ?? "manual"}` as never)}</option>{/each}
           </select>
-          <button type="button" class="del" aria-label={t("raias.cols.delete")} disabled={rows.length === 1} onclick={() => rows.splice(i, 1)}>×</button>
+          <button type="button" class="del" aria-label={t("raias.cols.delete")} disabled={rows.length === 1} onclick={() => ((picking = null), rows.splice(i, 1))}>×</button>
         </li>
       {/each}
     </ol>

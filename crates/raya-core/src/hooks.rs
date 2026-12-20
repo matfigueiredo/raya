@@ -1,7 +1,8 @@
 //! Small status hooks in the user's own Gemini CLI and OpenCode setup, so their task cards
-//! move like Claude Code's. They write to `$RAYA_STATUS_FILE`, which only Raya's terminals
-//! set: anywhere else they do nothing. Installed when a task of that agent starts; removable
-//! with `remove`.
+//! move like Claude Code's. They write to `$RAYA_STATUS_FILE`, and only when `$RAYA_AGENT`
+//! names them: Raya sets both in that agent's own terminal, so anywhere else (and for, say,
+//! a `gemini -p` run inside another agent's task) they do nothing. Installed when a task of
+//! that agent starts, unless the user turned them off in the settings; removable with `remove`.
 
 use crate::exec::{host_path, local_home, user_home_windows, wsl_home, wsl_unc};
 use crate::model::Location;
@@ -25,9 +26,9 @@ fn home(loc: &Location) -> Result<String> {
 /// PowerShell on Windows. Prints nothing (Gemini reads a hook's stdout as JSON).
 fn gemini_command(windows: bool, state: &str) -> String {
     if windows {
-        format!("if ($env:{MARK}) {{ Set-Content -NoNewline -LiteralPath $env:{MARK} -Value {state} }}")
+        format!("if ($env:RAYA_AGENT -eq 'gemini' -and $env:{MARK}) {{ Set-Content -NoNewline -LiteralPath $env:{MARK} -Value {state} }}")
     } else {
-        format!("[ -n \"${MARK}\" ] && printf {state} > \"${MARK}\"; exit 0")
+        format!("[ \"$RAYA_AGENT\" = gemini ] && [ -n \"${MARK}\" ] && printf {state} > \"${MARK}\"; exit 0")
     }
 }
 
@@ -61,7 +62,10 @@ fn strip(hooks: &mut Map<String, Value>) {
 /// file yet). Ok(None): nothing to change. Err: the file is not plain JSON, leave it alone.
 pub fn gemini_merged(existing: Option<&str>, windows: bool) -> Result<Option<String>> {
     let mut root: Value = match existing.map(str::trim).filter(|t| !t.is_empty()) {
-        Some(text) => serde_json::from_str(text.trim_start_matches('\u{feff}'))?,
+        Some(text) => {
+            rewritable(text)?;
+            serde_json::from_str(text.trim_start_matches('\u{feff}'))?
+        }
         None => json!({}),
     };
     let before = root.clone();
@@ -85,6 +89,7 @@ pub fn gemini_merged(existing: Option<&str>, windows: bool) -> Result<Option<Str
 
 /// Gemini's `settings.json` without Raya's hooks. Ok(None): nothing of Raya's in it.
 pub fn gemini_unmerged(existing: &str) -> Result<Option<String>> {
+    rewritable(existing)?;
     let mut root: Value = serde_json::from_str(existing.trim().trim_start_matches('\u{feff}'))?;
     let before = root.clone();
     if let Some(obj) = root.as_object_mut() {
@@ -102,14 +107,62 @@ pub fn gemini_unmerged(existing: &str) -> Result<Option<String>> {
     Ok(Some(serde_json::to_string_pretty(&root)? + "\n"))
 }
 
+/// A number too long to survive being read and written back (it would come out rounded):
+/// such a file is left alone, like one that is not plain JSON.
+fn rewritable(text: &str) -> Result<()> {
+    let (mut in_string, mut escaped, mut digits) = (false, false, 0);
+    for c in text.chars() {
+        if in_string {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        if c == '"' {
+            in_string = true;
+        }
+        digits = if c.is_ascii_digit() { digits + 1 } else { 0 };
+        if digits > 15 {
+            return Err(anyhow!("settings.json has a number Raya cannot rewrite exactly"));
+        }
+    }
+    Ok(())
+}
+
+/// Replaces a file's content in one step. A symlink is followed (the file it points to is
+/// the one rewritten), the file keeps its permissions, and a read-only file is left alone.
 fn write_atomic(path: &str, text: &str) -> Result<()> {
-    if let Some(dir) = std::path::Path::new(path).parent() {
+    use std::sync::Mutex;
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _one_at_a_time = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let path = std::path::Path::new(path);
+    if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = format!("{path}.raya-tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let perms = std::fs::metadata(&target).ok().map(|m| m.permissions());
+    if perms.as_ref().is_some_and(|p| p.readonly()) {
+        return Err(anyhow!("{} is read-only", target.display()));
+    }
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+    let mut tmp = target.clone().into_os_string();
+    tmp.push(format!(".raya-{}-{nonce}.tmp", std::process::id()));
+    let tmp = std::path::PathBuf::from(tmp);
+    let done = (|| -> Result<()> {
+        std::fs::write(&tmp, text)?;
+        if let Some(p) = perms {
+            std::fs::set_permissions(&tmp, p)?;
+        }
+        std::fs::rename(&tmp, &target)?;
+        Ok(())
+    })();
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
 }
 
 fn gemini_settings(loc: &Location) -> Result<String> {
@@ -133,13 +186,13 @@ pub fn install_gemini(loc: &Location) -> Result<()> {
 /// OpenCode loads every `.js` in `~/.config/opencode/plugins/`. This one only acts inside a
 /// Raya terminal, and never lets an error reach OpenCode.
 pub const OPENCODE_PLUGIN_JS: &str = r#"// Written by Raya (https://useraya.io): tells Raya when OpenCode is working, waiting for
-// you or done, so its task card moves. Does nothing outside a Raya terminal. Raya removes
-// it from its settings; deleting this file is fine too.
+// you or done, so its task card moves. Does nothing outside a Raya terminal. Turn it off
+// in Raya's settings (Raya then deletes this file); deleting it by hand is fine too.
 import { writeFileSync } from "node:fs";
 
 export const RayaStatus = async () => {
   const file = process.env.RAYA_STATUS_FILE;
-  if (!file) return {};
+  if (!file || process.env.RAYA_AGENT !== "opencode") return {};
   const busy = new Set();
   const put = (s) => {
     try {
@@ -266,6 +319,36 @@ mod tests {
         // A file with comments (or broken) is never touched.
         assert!(gemini_merged(Some("{ // mine\n \"a\": 1 }"), false).is_err());
         assert!(gemini_merged(Some("[1]"), false).is_err());
+        // Nor one with a number that would come back rounded; digits inside text are fine.
+        assert!(gemini_merged(Some(r#"{"big": 123456789012345678901234567890}"#), false).is_err());
+        assert!(gemini_merged(Some(r#"{"key": "123456789012345678901234567890"}"#), false).unwrap().is_some());
+        // The user's keys keep their order.
+        let ordered = gemini_merged(Some(r#"{"zeta": 1, "alpha": 2}"#), false).unwrap().unwrap();
+        assert!(ordered.find("zeta").unwrap() < ordered.find("alpha").unwrap());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn writing_follows_symlinks_and_keeps_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("raya-write-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("dotfiles")).unwrap();
+        let real = dir.join("dotfiles/settings.json");
+        std::fs::write(&real, "{}").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let link = dir.join("settings.json");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        write_atomic(link.to_str().unwrap(), "{\"a\":1}").unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "{\"a\":1}");
+        assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o600);
+        // Read-only: left as it is, and no temporary file stays behind.
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o400)).unwrap();
+        assert!(write_atomic(link.to_str().unwrap(), "{}").is_err());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "{\"a\":1}");
+        assert_eq!(std::fs::read_dir(dir.join("dotfiles")).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -279,7 +362,11 @@ mod tests {
         let out = std::process::Command::new("bash").args(["-c", &cmd]).env_remove(MARK).output().unwrap();
         assert!(out.status.success() && out.stdout.is_empty());
         assert!(!file.exists());
-        let out = std::process::Command::new("bash").args(["-c", &cmd]).env(MARK, &file).output().unwrap();
+        // Inside another agent's task (the variable is inherited): still nothing.
+        let out = std::process::Command::new("bash").args(["-c", &cmd]).env(MARK, &file).env("RAYA_AGENT", "claude").output().unwrap();
+        assert!(out.status.success() && out.stdout.is_empty());
+        assert!(!file.exists());
+        let out = std::process::Command::new("bash").args(["-c", &cmd]).env(MARK, &file).env("RAYA_AGENT", "gemini").output().unwrap();
         assert!(out.status.success() && out.stdout.is_empty());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "done");
         let _ = std::fs::remove_dir_all(&dir);

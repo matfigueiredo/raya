@@ -83,7 +83,7 @@ if (isPreview) {
           links: new URLSearchParams(location.search).get("links") ? [{ id: "l1", from: "t1", to: "t2", msgs: 2, tokens: 75 }] : [],
           handles: { t1: "pagamento-via-pix", t2: "corrigir-loop", t3: "tipos-api", t4: "pagina-precos" },
           links_paused: false,
-          settings: { language: new URLSearchParams(location.search).get("lang") ?? "auto", ui_font: "Inter", term_font: "JetBrains Mono", term_font_size: 13, default_agent: "claude", install_deps: true, notifications: true, auto_update: true },
+          settings: { language: new URLSearchParams(location.search).get("lang") ?? "auto", ui_font: "Inter", term_font: "JetBrains Mono", term_font_size: 13, default_agent: "claude", install_deps: true, notifications: true, auto_update: true, agent_hooks: true },
         };
       case "task_changes":
         return [

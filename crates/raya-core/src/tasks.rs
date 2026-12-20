@@ -562,6 +562,8 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
     }
     if let Some(file) = status_inside {
         env.push(("RAYA_STATUS_FILE".to_string(), file));
+        // Whose terminal this is: a hook of another agent run by hand in here stays quiet.
+        env.push(("RAYA_AGENT".to_string(), task.agent.command().unwrap_or("").to_string()));
     }
 
     // WSL and Linux: the steps, then the user's normal shell stays open in the terminal.
@@ -608,7 +610,7 @@ fn task_env(task: &Task) -> Vec<(String, String)> {
 /// Lets those variables cross from Windows into WSL.
 fn wslenv() -> (String, String) {
     let current = std::env::var("WSLENV").unwrap_or_default();
-    let extra = "PORT/u:RAYA_TASK_ID/u:RAYA_PROMPT/u:RAYA_STATUS_FILE/u";
+    let extra = "PORT/u:RAYA_TASK_ID/u:RAYA_PROMPT/u:RAYA_STATUS_FILE/u:RAYA_AGENT/u";
     ("WSLENV".into(), if current.is_empty() { extra.into() } else { format!("{current}:{extra}") })
 }
 

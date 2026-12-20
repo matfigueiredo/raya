@@ -66,13 +66,20 @@
   let justDragged = false;
   let live = $state("");
 
+  /** A jotted-down task can sit in Backlog or a manual column, or be started; nothing else. */
+  const draftCanGo = (c: Column) => !c.rule || c.rule === "note" || c.rule === "working";
+
   function moveTo(tk: Task, colId: string) {
-    if (tk.column === colId) return;
+    const col = columns.find((c) => c.id === colId);
+    if (!col || (tk.column || columns[0].id) === colId) return;
+    if (tk.draft && !draftCanGo(col)) return;
     if (tk.draft && colId === workingCol) onStartNow(tk);
     else onMove(tk, colId);
-    const col = columns.find((c) => c.id === colId);
-    if (col) live = t("raias.moved", { col: colName(col) });
+    live = t("raias.moved", { col: colName(col) });
   }
+
+  /** The column under a point, as the user sees it: one hidden under the side panel does not count. */
+  const colAt = (x: number, y: number) => (document.elementFromPoint(x, y) as HTMLElement | null)?.closest<HTMLElement>("[data-col]")?.dataset.col ?? null;
 
   function pointerDown(e: PointerEvent, tk: Task) {
     if (e.button !== 0) return;
@@ -80,46 +87,58 @@
     const r = card.getBoundingClientRect();
     const sx = e.clientX;
     const sy = e.clientY;
-    let rects: { id: string; r: DOMRect }[] = [];
     let frame = 0;
+    let last = e;
     const move = (ev: PointerEvent) => {
+      last = ev;
       if (!drag) {
         if (Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 5) return;
-        card.setPointerCapture(e.pointerId);
-        rects = [...document.querySelectorAll<HTMLElement>("[data-col]")].map((el) => ({ id: el.dataset.col!, r: el.getBoundingClientRect() }));
+        try {
+          card.setPointerCapture(e.pointerId);
+        } catch {}
         drag = { id: tk.id, title: tk.title, x: ev.clientX, y: ev.clientY, dx: sx - r.left, dy: sy - r.top, w: r.width, over: null };
       }
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
         if (!drag) return;
-        drag.x = ev.clientX;
-        drag.y = ev.clientY;
-        drag.over = rects.find((c) => ev.clientX >= c.r.left && ev.clientX <= c.r.right)?.id ?? null;
+        drag.x = last.clientX;
+        drag.y = last.clientY;
+        drag.over = colAt(last.clientX, last.clientY);
       });
     };
-    const end = (commit: boolean) => {
+    const end = (target: string | null, pointerStillDown = false) => {
       removeEventListener("pointermove", move);
       removeEventListener("pointerup", up);
+      removeEventListener("pointercancel", cancel);
       removeEventListener("keydown", key, true);
       cancelAnimationFrame(frame);
       if (drag) {
+        // The click that follows a drag must not open the card. After Esc the button is
+        // still down, so the guard stays until it is released.
         justDragged = true;
-        setTimeout(() => (justDragged = false));
-        if (commit && drag.over) moveTo(tk, drag.over);
+        const clear = () => setTimeout(() => (justDragged = false));
+        if (pointerStillDown) addEventListener("pointerup", clear, { once: true });
+        else clear();
+        try {
+          card.releasePointerCapture(e.pointerId);
+        } catch {}
+        if (target) moveTo(tk, target);
       }
       drag = null;
     };
-    const up = () => end(true);
+    const up = (ev: PointerEvent) => end(drag ? colAt(ev.clientX, ev.clientY) : null);
+    const cancel = () => end(null);
     const key = (ev: KeyboardEvent) => {
       if (ev.key === "Escape" && drag) {
         ev.preventDefault();
         ev.stopPropagation();
-        end(false);
+        end(null, true);
       }
     };
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
+    addEventListener("pointercancel", cancel);
     addEventListener("keydown", key, true);
   }
 
@@ -140,13 +159,51 @@
     document.querySelector<HTMLElement>(`[data-card="${tk.id}"] .card`)?.focus();
   }
 
+  // The "Mover para" menu is placed on the window (not inside the scrolling column), so it is never clipped.
   let menuFor = $state<string | null>(null);
-  function closeMenu(e: PointerEvent) {
-    if (!(e.target as HTMLElement).closest?.(".menu, .more")) menuFor = null;
+  let menuPos = $state({ x: 0, y: 0 });
+  let menuBtn: HTMLElement | null = null;
+  async function toggleMenu(e: MouseEvent, tk: Task) {
+    if (menuFor === tk.id) return closeMenu();
+    menuBtn = e.currentTarget as HTMLElement;
+    const r = menuBtn.getBoundingClientRect();
+    const count = menuCols(tk).length + (tk.draft ? 1 : 0);
+    const w = 190;
+    const h = count * 32 + 10;
+    menuPos = { x: Math.max(8, Math.min(r.right - w, innerWidth - w - 8)), y: r.bottom + 4 + h > innerHeight - 8 ? Math.max(8, r.top - h - 4) : r.bottom + 4 };
+    menuFor = tk.id;
+    await tick();
+    document.querySelector<HTMLElement>(".lane-menu button")?.focus();
+  }
+  function closeMenu(refocus = false) {
+    menuFor = null;
+    if (refocus) menuBtn?.focus();
+  }
+  const menuCols = (tk: Task) => columns.filter((c) => c.id !== (tk.column || columns[0].id) && (!tk.draft || (draftCanGo(c) && c.rule !== "working")));
+  async function menuMove(tk: Task, colId: string) {
+    closeMenu();
+    moveTo(tk, colId);
+    await tick();
+    document.querySelector<HTMLElement>(`[data-card="${tk.id}"] .card`)?.focus();
+  }
+  function menuKey(e: KeyboardEvent) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenu(true);
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const items = [...document.querySelectorAll<HTMLElement>(".lane-menu button")];
+      const i = items.indexOf(document.activeElement as HTMLElement);
+      items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+    }
+  }
+  function outside(e: PointerEvent) {
+    if (menuFor && !(e.target as HTMLElement).closest?.(".lane-menu, .more")) closeMenu();
   }
 </script>
 
-<svelte:window onpointerdown={closeMenu} />
+<svelte:window onpointerdown={outside} onresize={() => closeMenu()} />
 
 <div class="board" class:dragging={!!drag}>
   <div class="head">
@@ -170,7 +227,7 @@
       <section class="col" class:over={drag?.over === col.id} data-col={col.id} aria-labelledby="col-{col.id}">
         <h2 id="col-{col.id}"><span class="cdot" style="background:{col.color}"></span>{colName(col)}<span class="n">{cards.length}</span></h2>
         <p class="rule">{t(`raias.ruleDesc.${col.rule ?? "manual"}` as never)}</p>
-        <ol>
+        <ol onscroll={() => closeMenu()}>
           {#each cards as tk (tk.id)}
             {@const st = statusOf(tk)}
             {@const pr = prText(tk)}
@@ -181,12 +238,12 @@
                 <span class="st"><span class="dot {tk.draft ? 'idle' : st}"></span>{agentLabel[tk.agent]} · {tk.draft ? t("raias.notStarted") : t(`status.${st}`)}</span>
                 <span class="foot"><span>{ago(tk)}</span>{#if pr}<span class="pr {tk.pr?.state}">{pr}</span>{/if}</span>
               </button>
-              <button class="more" aria-label={t("raias.moveTo")} use:tip={t("raias.moveTo")} aria-haspopup="menu" aria-expanded={menuFor === tk.id} onclick={() => (menuFor = menuFor === tk.id ? null : tk.id)}>⋯</button>
+              <button class="more" aria-label={t("raias.moveTo")} use:tip={t("raias.moveTo")} aria-haspopup="menu" aria-expanded={menuFor === tk.id} onclick={(e) => toggleMenu(e, tk)}>⋯</button>
               {#if menuFor === tk.id}
-                <div class="menu" role="menu">
-                  {#if tk.draft}<button role="menuitem" class="strong" onclick={() => ((menuFor = null), onStart(tk))}>{t("raias.start")}</button>{/if}
-                  {#each columns.filter((c) => c.id !== (tk.column || columns[0].id)) as c (c.id)}
-                    <button role="menuitem" onclick={() => ((menuFor = null), moveTo(tk, c.id))}><span class="cdot" style="background:{c.color}"></span>{colName(c)}</button>
+                <div class="menu lane-menu" role="menu" tabindex="-1" style="left:{menuPos.x}px;top:{menuPos.y}px" onkeydown={menuKey}>
+                  {#if tk.draft}<button role="menuitem" class="strong" onclick={() => (closeMenu(), onStart(tk))}>{t("raias.start")}</button>{/if}
+                  {#each menuCols(tk) as c (c.id)}
+                    <button role="menuitem" onclick={() => menuMove(tk, c.id)}><span class="cdot" style="background:{c.color}"></span>{colName(c)}</button>
                   {/each}
                 </div>
               {/if}
@@ -347,7 +404,6 @@
     text-align: left;
     font: inherit;
     cursor: pointer;
-    touch-action: none;
   }
   .card:hover {
     border-color: #4a5260;
@@ -421,11 +477,10 @@
     color: var(--text);
   }
   .menu {
-    position: absolute;
-    top: 32px;
-    right: 4px;
-    z-index: 5;
-    min-width: 170px;
+    position: fixed;
+    z-index: 60;
+    width: 190px;
+    box-sizing: border-box;
     padding: 4px;
     border: 1px solid var(--line-2);
     border-radius: 9px;
@@ -447,6 +502,9 @@
     font-size: 12.5px;
     text-align: left;
     cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .menu button:hover,
   .menu button:focus-visible {
