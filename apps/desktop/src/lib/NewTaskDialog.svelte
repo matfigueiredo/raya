@@ -498,7 +498,20 @@
     border: 1px solid var(--line-2);
     border-radius: 12px;
     background: var(--raised);
+  }
+  /* Rows round with the list (12 px outside, 11 inside its border), so the chosen row's ring,
+     drawn over the list's own border, follows the corners instead of being cut by them. */
+  .arow {
+    position: relative;
     overflow: hidden;
+  }
+  .arow:first-child {
+    border-top-left-radius: 11px;
+    border-top-right-radius: 11px;
+  }
+  .arow:last-child {
+    border-bottom-left-radius: 11px;
+    border-bottom-right-radius: 11px;
   }
   .arow + .arow {
     border-top: 1px solid var(--line);
@@ -507,8 +520,10 @@
     border-top-color: var(--line-2);
   }
   .arow.on {
+    z-index: 1;
     background: var(--mint-bg);
-    box-shadow: inset 0 0 0 1px var(--mint);
+    box-shadow: 0 0 0 1px var(--mint);
+    border-top-color: transparent;
   }
   .arow.on + .arow {
     border-top-color: transparent;
