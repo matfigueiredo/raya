@@ -77,7 +77,7 @@ first becomes the lead: it hands out work to the others and gets back only their
 - **A session that comes back**: reopening a task resumes the agent where it stopped.
 - **A way to ship**: review the diff, merge into the base branch or open a pull request with `gh`.
 
-Raya notifies you when an agent needs you while the app is in the background. The interface is in English and
+Raya notifies you when an agent needs you while the app is in the background. The status bar shows how much of your Claude plan's 5-hour session and week is used, as Claude Code reports it. The interface is in English and
 Portuguese.
 
 ## Supported agents
