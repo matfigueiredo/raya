@@ -1,4 +1,4 @@
-//! Small status hooks in the user's own Gemini CLI and OpenCode setup, so their task cards
+//! Small status hooks in the user's own Gemini CLI, OpenCode and GitHub Copilot setup, so their task cards
 //! move like Claude Code's. They write to `$RAYA_STATUS_FILE`, and only when `$RAYA_AGENT`
 //! names them: Raya sets both in that agent's own terminal, so anywhere else (and for, say,
 //! a `gemini -p` run inside another agent's task) they do nothing. Installed when a task of
@@ -12,6 +12,7 @@ use serde_json::{json, Map, Value};
 /// Every command Raya puts in someone else's config carries this, so it can be found again.
 const MARK: &str = "RAYA_STATUS_FILE";
 const OPENCODE_PLUGIN: &str = "raya-status.js";
+const COPILOT_HOOKS: &str = "raya-status.json";
 
 /// The user's home on the project's side, as the app can open it.
 fn home(loc: &Location) -> Result<String> {
@@ -240,7 +241,55 @@ pub fn install_opencode(loc: &Location) -> Result<()> {
     write_atomic(&path, OPENCODE_PLUGIN_JS)
 }
 
-/// Takes Raya's hooks out of Gemini's settings and deletes the OpenCode plugin on one side.
+/// One GitHub Copilot hook: `bash` on Linux and WSL, `powershell` on Windows. Prints nothing.
+/// `asks`: only when the notification is a question to the user (Copilot sends the
+/// notification's JSON on stdin), not a reminder.
+fn copilot_hook(state: &str, asks: bool) -> Value {
+    let (bash, powershell) = if asks {
+        (
+            format!("[ \"$RAYA_AGENT\" = copilot ] && [ -n \"${MARK}\" ] && case \"$(cat)\" in *permission_prompt*|*elicitation_dialog*) printf {state} > \"${MARK}\";; esac; exit 0"),
+            format!("if ($env:RAYA_AGENT -eq 'copilot' -and $env:{MARK}) {{ if ([Console]::In.ReadToEnd() -match 'permission_prompt|elicitation_dialog') {{ Set-Content -NoNewline -LiteralPath $env:{MARK} -Value {state} }} }}"),
+        )
+    } else {
+        (
+            format!("[ \"$RAYA_AGENT\" = copilot ] && [ -n \"${MARK}\" ] && printf {state} > \"${MARK}\"; exit 0"),
+            format!("if ($env:RAYA_AGENT -eq 'copilot' -and $env:{MARK}) {{ Set-Content -NoNewline -LiteralPath $env:{MARK} -Value {state} }}"),
+        )
+    };
+    json!([{ "type": "command", "bash": bash, "powershell": powershell, "timeoutSec": 5 }])
+}
+
+/// Raya's own file in `~/.copilot/hooks/` (Copilot loads every `.json` there). Its hooks act
+/// only inside a Raya terminal of a Copilot task.
+pub fn copilot_hooks_json() -> String {
+    let v = json!({
+        "version": 1,
+        "hooks": {
+            "userPromptSubmitted": copilot_hook("working", false),
+            "postToolUse": copilot_hook("working", false),
+            "notification": copilot_hook("waiting", true),
+            "agentStop": copilot_hook("done", false),
+        }
+    });
+    serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"
+}
+
+fn copilot_hooks(loc: &Location) -> Result<String> {
+    Ok(host_path(&home(loc)?, &format!(".copilot/hooks/{COPILOT_HOOKS}")))
+}
+
+/// Writes Raya's GitHub Copilot hooks file (only when missing or different).
+pub fn install_copilot(loc: &Location) -> Result<()> {
+    let path = copilot_hooks(loc)?;
+    let text = copilot_hooks_json();
+    if std::fs::read_to_string(&path).ok().as_deref() == Some(text.as_str()) {
+        return Ok(());
+    }
+    write_atomic(&path, &text)
+}
+
+/// Takes Raya's hooks out of Gemini's settings and deletes the OpenCode plugin and the
+/// GitHub Copilot hooks file on one side.
 pub fn remove(loc: &Location) -> Result<()> {
     let mut errors = Vec::new();
     match gemini_settings(loc) {
@@ -259,7 +308,7 @@ pub fn remove(loc: &Location) -> Result<()> {
         }
         Err(e) => errors.push(e.to_string()),
     }
-    if let Ok(path) = opencode_plugin(loc) {
+    for path in [opencode_plugin(loc), copilot_hooks(loc)].into_iter().flatten() {
         match std::fs::remove_file(&path) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -369,6 +418,58 @@ mod tests {
         let out = std::process::Command::new("bash").args(["-c", &cmd]).env(MARK, &file).env("RAYA_AGENT", "gemini").output().unwrap();
         assert!(out.status.success() && out.stdout.is_empty());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "done");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copilot_hooks_file_has_every_state() {
+        let v: Value = serde_json::from_str(&copilot_hooks_json()).unwrap();
+        assert_eq!(v["version"], 1);
+        for (event, state) in [("userPromptSubmitted", "working"), ("postToolUse", "working"), ("notification", "waiting"), ("agentStop", "done")] {
+            let hook = &v["hooks"][event][0];
+            assert_eq!(hook["type"], "command");
+            for shell in ["bash", "powershell"] {
+                let cmd = hook[shell].as_str().unwrap();
+                assert!(cmd.contains(MARK) && cmd.contains("copilot") && cmd.contains(state), "{event} {shell}: {cmd}");
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn copilot_hooks_are_silent_and_harmless() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("raya-copilot-hook-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("status");
+        let v: Value = serde_json::from_str(&copilot_hooks_json()).unwrap();
+        let run = |event: &str, agent: &str, stdin: &str| {
+            let cmd = v["hooks"][event][0]["bash"].as_str().unwrap().to_string();
+            let mut child = std::process::Command::new("bash")
+                .args(["-c", &cmd])
+                .env(MARK, &file)
+                .env("RAYA_AGENT", agent)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            // A hook that does not read its input may be gone before the write.
+            let _ = child.stdin.take().unwrap().write_all(stdin.as_bytes());
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success() && out.stdout.is_empty());
+        };
+        // Another agent's terminal: nothing.
+        run("agentStop", "claude", "{}");
+        assert!(!file.exists());
+        run("agentStop", "copilot", "{}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "done");
+        // A reminder is not a question.
+        run("notification", "copilot", r#"{"notification_type":"agent_idle"}"#);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "done");
+        run("notification", "copilot", r#"{"notification_type":"permission_prompt","message":"Allow?"}"#);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "waiting");
+        run("postToolUse", "copilot", "{}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "working");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -102,7 +102,7 @@
 
   let branchMissing = $derived(project.git && where === "own" && (branchMode === "new" ? !branch.trim() : !existing));
 
-  const agentIds: Agent[] = ["claude", "codex", "gemini", "opencode", "shell"];
+  const agentIds: Agent[] = ["claude", "codex", "gemini", "opencode", "copilot", "shell"];
   // The agents installed on the project's side. Unknown (null) only the very first time; nothing waits on it.
   let installed = $state<Agent[] | null>(known.get(project.id) ?? null);
   if (installed && agent !== "shell" && !installed.includes(agent) && installed.length) agent = installed[0];

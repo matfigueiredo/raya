@@ -32,7 +32,7 @@ Every task gets its own git worktree, branch, port and terminal, so agents work 
 touching each other's files. Raya shows which agent is working, which one is waiting for you and which one is done,
 and takes you from there to the diff, the merge or the pull request.
 
-It works with Claude Code, Codex, Gemini CLI and OpenCode. It is free, has no account and sends nothing about you
+It works with Claude Code, Codex, Gemini CLI, OpenCode and GitHub Copilot. It is free, has no account and sends nothing about you
 or your code anywhere.
 
 ## Three ways to see your agents
@@ -88,12 +88,13 @@ Portuguese.
 | [Codex](https://github.com/openai/codex) | ✓ | ✓ | ✓ |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | ✓ | ✓ | ✓ |
 | [OpenCode](https://opencode.ai) | ✓ | ✓ | ✓ |
+| [GitHub Copilot CLI](https://github.com/github/copilot-cli) | ✓ | ✓ | ✓ |
 
 A task can also be a plain terminal, for any other tool. Raya lists the agents it finds installed. For a WSL project that means installed inside that distro. Pick one that
 is missing and Raya installs it with its official installer, in a terminal inside the dialog.
 
 Each agent tells Raya its state through its own hooks or notifications, so cards only move on a real signal. For
-Gemini CLI and OpenCode this takes a small entry in their global configuration, which does nothing outside Raya's
+Gemini CLI, OpenCode and GitHub Copilot this takes a small entry in their global configuration, which does nothing outside Raya's
 terminals. You can turn it off in **Settings**, and Raya removes it.
 
 ## Install

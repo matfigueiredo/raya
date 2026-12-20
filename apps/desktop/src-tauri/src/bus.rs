@@ -182,7 +182,7 @@ pub fn notify_lead(app: &App, lead: &str) {
             }
         }
         // The others have no such hook: the note is typed in once, when the agent is idle.
-        Some(Agent::Codex | Agent::Gemini | Agent::Opencode) => {
+        Some(Agent::Codex | Agent::Gemini | Agent::Opencode | Agent::Copilot) => {
             app.bus.lock().unwrap().notices.insert(lead.to_string(), format!("{text} (Just reply \"ok\"; no action needed now.)"));
         }
         _ => {}
@@ -224,6 +224,7 @@ fn agent_name(a: Agent) -> &'static str {
         Agent::Codex => "Codex",
         Agent::Gemini => "Gemini CLI",
         Agent::Opencode => "OpenCode",
+        Agent::Copilot => "GitHub Copilot",
         Agent::Shell => "terminal",
     }
 }

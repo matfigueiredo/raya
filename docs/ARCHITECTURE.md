@@ -34,8 +34,8 @@ All WSL commands use `wsl.exe --exec` so arguments reach Linux as-is, without be
    the main checkout, reserve a free port (3100–3999), write the per-task Claude settings file.
 2. **Start the agent** in a terminal with `PORT`, `RAYA_TASK_ID`, `RAYA_STATUS_FILE` and `RAYA_AGENT` set (`WSLENV` forwards them into Linux):
    optional dependency install → the agent with the task description as its first message, when there is one (`claude --settings <file> '…'`,
-   `codex '…'`, `gemini --prompt-interactive '…'`, `opencode --prompt '…'`) → a normal login shell when the agent exits.
-   Reopening a task resumes it (`claude --continue`, `codex resume --last`, `gemini --resume latest`, `opencode --continue`).
+   `codex '…'`, `gemini --prompt-interactive '…'`, `opencode --prompt '…'`, `copilot --session-id=<task id> --interactive='…'`) → a normal login shell when the agent exits.
+   Reopening a task resumes it (`claude --continue`, `codex resume --last`, `gemini --resume latest`, `opencode --continue`, `copilot --session-id=<task id>`).
 3. **State**: see "Agent state" below.
 4. **Review**: changes are `git diff --numstat <merge-base>` plus untracked files; "Open in VS Code" runs `code .`
    in the worktree (inside WSL this opens VS Code connected to WSL).
@@ -53,9 +53,10 @@ Every agent launch gets `RAYA_STATUS_FILE` (where to write) and `RAYA_AGENT` (wh
 | Codex | `-c notify=…` writes done; approval requests ring the terminal bell → waiting. |
 | Gemini CLI | `BeforeAgent` / `AfterAgent` / `Notification` hooks merged into `~/.gemini/settings.json`. |
 | OpenCode | A small plugin at `~/.config/opencode/plugins/raya-status.js`. |
+| GitHub Copilot | Raya's own hooks file at `~/.copilot/hooks/raya-status.json`: `userPromptSubmitted`/`postToolUse` → working, `notification` (permission prompt or question) → waiting, `agentStop` → done. |
 
-The Gemini and OpenCode entries are global files, so they check `RAYA_AGENT` and do nothing outside Raya's
-terminals. Settings has a switch that removes both.
+The Gemini, OpenCode and Copilot entries are global files, so they check `RAYA_AGENT` and do nothing outside Raya's
+terminals. Settings has a switch that removes them all.
 
 After a report, only what the user does can change the state without a new report: typing an answer after
 `waiting`, or pressing Enter after `done`, followed by sustained output, means working again. A plain terminal has

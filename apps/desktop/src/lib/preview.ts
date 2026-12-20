@@ -109,7 +109,7 @@ if (isPreview) {
         return 125; // what the real app showed with four tasks open
       case "available_agents": {
         const missing = new URLSearchParams(location.search).get("missing");
-        return ["claude", "codex", "gemini", "opencode"].filter((a) => a !== missing);
+        return ["claude", "codex", "gemini", "opencode", "copilot"].filter((a) => a !== missing);
       }
       case "claude_usage": {
         const now = Math.floor(Date.now() / 1000);
@@ -118,7 +118,14 @@ if (isPreview) {
       case "current_branch":
         return "main";
       case "agent_install_command":
-        return "npm install -g @google/gemini-cli";
+        // The same commands the app uses on WSL/Linux.
+        return {
+          claude: "curl -fsSL https://claude.ai/install.sh | bash",
+          codex: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+          gemini: "npm install -g @google/gemini-cli",
+          opencode: "curl -fsSL https://opencode.ai/v2/install | bash",
+          copilot: "curl -fsSL https://gh.io/copilot-install | bash",
+        }[(args as { agent: string }).agent] ?? null;
       case "task_move": {
         const tk = tasks.find((x) => x.id === (args as { taskId: string }).taskId)!;
         return { ...tk, column: (args as { columnId: string }).columnId, column_since: minsAgo(0), pinned: true };

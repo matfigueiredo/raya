@@ -644,6 +644,25 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
         } else {
             "opencode".to_string()
         }),
+        // GitHub Copilot: `--session-id` with the task's id (a UUID) starts a conversation
+        // under that id the first time and resumes that same one later, even when other
+        // tasks share the folder.
+        Agent::Copilot => Some({
+            let session = if task.own_session {
+                format!("copilot --session-id={}", task.id)
+            } else if resume && !shared_folder {
+                "copilot --continue".to_string()
+            } else if resume {
+                "copilot --resume".to_string() // a picker
+            } else {
+                "copilot".to_string()
+            };
+            if has_prompt {
+                format!("{session} {}", as_flag("--interactive"))
+            } else {
+                session
+            }
+        }),
         Agent::Shell => None,
     };
     let install = if task.install_deps && !resume { install_command(loc, &task.worktree) } else { None };
@@ -792,14 +811,14 @@ pub fn shell_launch(loc: &Location, folder: &str, task: Option<&Task>) -> Launch
 
 /// Which agent CLIs are installed on the project's side.
 pub fn available_agents(loc: &Location) -> Vec<Agent> {
-    let all = [Agent::Claude, Agent::Codex, Agent::Gemini, Agent::Opencode];
+    let all = [Agent::Claude, Agent::Codex, Agent::Gemini, Agent::Opencode, Agent::Copilot];
     match loc {
         Location::Windows { .. } => {
             all.into_iter().filter(|a| a.command().and_then(which_windows).is_some()).collect()
         }
         Location::Wsl { distro, .. } => {
             // A login, interactive shell sees the same PATH the agent's terminal will (nvm, ~/.local/bin…).
-            let script = "for c in claude codex gemini opencode; do command -v $c >/dev/null 2>&1 && echo $c; done; true";
+            let script = "for c in claude codex gemini opencode copilot; do command -v $c >/dev/null 2>&1 && echo $c; done; true";
             let Ok(out) = std::process::Command::new("wsl.exe")
                 .args(["-d", distro, "--exec", &exec::wsl_shell(distro), "-lic", script])
                 .creation_flags_hidden()
@@ -812,7 +831,7 @@ pub fn available_agents(loc: &Location) -> Vec<Agent> {
         }
         Location::Local { .. } => {
             // The same shell the agent's terminal uses, so the same PATH.
-            let script = "for c in claude codex gemini opencode; do command -v $c >/dev/null 2>&1 && echo $c; done; true";
+            let script = "for c in claude codex gemini opencode copilot; do command -v $c >/dev/null 2>&1 && echo $c; done; true";
             let Ok(out) = std::process::Command::new(exec::local_shell()).args(["-lic", script]).output() else {
                 return vec![];
             };
@@ -834,6 +853,8 @@ pub fn agent_installer(loc: &Location, agent: Agent) -> Option<&'static str> {
         (Agent::Gemini, _) => "npm install -g @google/gemini-cli",
         (Agent::Opencode, true) => "curl -fsSL https://opencode.ai/v2/install | bash",
         (Agent::Opencode, false) => "npm install -g @opencode/cli",
+        (Agent::Copilot, true) => "curl -fsSL https://gh.io/copilot-install | bash",
+        (Agent::Copilot, false) => "winget install GitHub.Copilot",
         (Agent::Shell, _) => return None,
     })
 }
@@ -931,7 +952,7 @@ mod tests {
             locations.push(Location::Local { path: "/home/dev/shop".into() });
         }
         for location in locations {
-            for agent in [Agent::Codex, Agent::Gemini, Agent::Opencode] {
+            for agent in [Agent::Codex, Agent::Gemini, Agent::Opencode, Agent::Copilot] {
                 if !has_wsl && matches!(agent, Agent::Codex) && matches!(location, Location::Wsl { .. }) {
                     continue;
                 }
@@ -947,6 +968,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn copilot_keeps_one_conversation_per_task() {
+        let location = Location::Wsl { distro: "Ubuntu".into(), path: "/home/dev/shop".into() };
+        let (project, task) = sample(Agent::Copilot, location, "fix the login");
+        let first = task_launch(&project, &task, false, false).unwrap();
+        let script = first.args.last().unwrap();
+        assert!(script.contains(&format!("copilot --session-id={} --interactive=\"$p\"", task.id)), "{script}");
+        // Reopening resumes the same conversation, even with other Copilot tasks in the folder.
+        let again = task_launch(&project, &task, true, true).unwrap();
+        let script = again.args.last().unwrap();
+        assert!(script.contains(&format!("copilot --session-id={};", task.id)), "{script}");
+        assert!(!script.contains("--interactive"));
     }
 
     #[test]

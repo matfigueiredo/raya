@@ -27,7 +27,7 @@
   async function save() {
     try {
       await saveSettings({ ...draft });
-      // Turned off: take Raya's hooks out of Gemini CLI's settings and OpenCode's plugins.
+      // Turned off: take Raya's hooks out of Gemini CLI's settings, OpenCode's plugins and GitHub Copilot's hooks.
       if (before.agent_hooks && !draft.agent_hooks) await api.agentHooksRemove();
       onSaved(t("set.saved"));
       onClose();
@@ -51,7 +51,7 @@
     checkForUpdate(false);
   }
 
-  const agents: Agent[] = ["claude", "codex", "gemini", "opencode", "shell"];
+  const agents: Agent[] = ["claude", "codex", "gemini", "opencode", "copilot", "shell"];
 </script>
 
 <Modal title={t("set.title")} width={560} onClose={cancel}>

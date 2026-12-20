@@ -548,7 +548,7 @@ fn pr_worker(handle: AppHandle) {
     }
 }
 
-/// Takes Raya's status hooks out of Gemini CLI's settings and deletes its OpenCode plugin,
+/// Takes Raya's status hooks out of Gemini CLI's settings and deletes its OpenCode plugin and GitHub Copilot hooks file,
 /// on this machine and in every WSL distro a project uses.
 #[tauri::command]
 async fn agent_hooks_remove(app: State<'_, App>) -> CmdResult<()> {
@@ -763,7 +763,7 @@ async fn open_task_terminal(
         .iter()
         .any(|t| t.id != task.id && t.draft.is_none() && t.project_id == task.project_id && t.agent == task.agent && t.worktree == task.worktree);
     bus::prepare(&app, &task, &project.location);
-    // Gemini CLI and OpenCode report their state through small hooks in the user's own
+    // Gemini CLI, OpenCode and GitHub Copilot report their state through small hooks in the user's own
     // setup; they act only inside Raya's terminals. Put in when first needed.
     // The user can turn them off in the settings (which also takes them out).
     if app.state.lock().unwrap().settings.agent_hooks {
@@ -773,6 +773,9 @@ async fn open_task_terminal(
             }
             Agent::Opencode => {
                 let _ = hooks::install_opencode(&project.location);
+            }
+            Agent::Copilot => {
+                let _ = hooks::install_copilot(&project.location);
             }
             _ => {}
         }
