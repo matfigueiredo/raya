@@ -101,8 +101,8 @@ Logic lives in the crates, outside the Tauri shell, so it can be tested without 
 - Tactics from day one: one window and one WebView, terminal scrollback capped at 5,000 lines, no heavy UI framework.
 - The board and the column editor are loaded only when opened, the per-minute clock runs only while a board is
   visible, and nothing is polled while the window is hidden.
-- `scripts/measure.ps1` measures memory and idle CPU. 0.4.0 idle: about 206 MB private including WebView2, 0.5% of
-  one core. Every feature is measured before and after.
+- `scripts/measure.ps1` measures memory and idle CPU. Idle, Raya sits around 100 MB with its WebView2 processes, and
+  well under 1% of one core. Every feature is measured before and after.
 - If real use lands far above that, the next step is drawing terminals in Rust (wgpu) and keeping the WebView
   for panels only. Measure first.
 
