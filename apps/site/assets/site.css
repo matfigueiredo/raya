@@ -579,6 +579,8 @@ p code, li code, dd code, .prose code {
 .lb__card small { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 11.5px; white-space: nowrap; overflow: hidden; }
 .lb__card--draft { border-style: dashed; background: transparent; }
 .lb__slot { height: 86px; flex: none; }
+/* Cards stack from the top: the card's old place closes as it leaves, its new one opens as it lands. */
+.lb__slot--to { height: 0; margin-bottom: calc(-1 * var(--cgap, 10px)); }
 .lb__pr { margin-left: auto; padding: 0 6px; border-radius: 5px; background: #1C2433; color: #9EC0F5; font-size: 10.5px; font-style: normal; }
 .lb__pr--merged { background: var(--mint-wash); color: var(--mint); }
 /* The travelling card: same width as a column, placed over In progress, moved by transform only. */
@@ -591,6 +593,18 @@ p code, li code, dd code, .prose code {
   .lb__mover { animation: lb-move 9s var(--ease, cubic-bezier(.2,.7,.2,1)) infinite; }
   .lb__s1 { animation: lb-s1 9s step-end infinite; }
   .lb__s2 { animation: lb-s2 9s step-end infinite; }
+  .lb .lb__slot--from { animation: lb-from 9s ease-in-out infinite; }
+  .lb .lb__slot--to { animation: lb-to 9s ease-in-out infinite; }
+}
+@keyframes lb-from {
+  0%, 38% { height: 86px; margin-bottom: 0; }
+  48%, 94% { height: 0; margin-bottom: -10px; }
+  96%, 100% { height: 86px; margin-bottom: 0; }
+}
+@keyframes lb-to {
+  0%, 46% { height: 0; margin-bottom: -10px; }
+  56%, 94% { height: 86px; margin-bottom: 0; }
+  96%, 100% { height: 0; margin-bottom: -10px; }
 }
 @keyframes lb-move {
   0%, 38% { transform: none; opacity: 1; }
@@ -615,7 +629,8 @@ p code, li code, dd code, .prose code {
 .hl__new { margin-left: auto; padding: 4px 10px; border-radius: 7px; background: var(--mint); color: var(--mint-ink); font-weight: 600; font-size: 11.5px; }
 .app__lanes .lb { flex: 1; min-width: 0; padding: 0; border: 0; background: none; --gap: 10px; align-items: stretch; }
 .app__lanes .lb__col { min-height: 0; padding: 10px; gap: 8px; }
-.app__lanes .lb__mover, .app__lanes .lb__s1, .app__lanes .lb__s2 { animation: none !important; }
+.app__lanes .lb__mover, .app__lanes .lb__s1, .app__lanes .lb__s2, .app__lanes .lb__slot { animation: none !important; }
+.app__lanes .lb__col { --cgap: 8px; }
 .app__lanes .lb__mover { margin-top: 40px; padding: 0 10px; }
 .seg__btn--lanes[aria-pressed="true"] { background: var(--mint-wash); color: var(--mint); box-shadow: inset 0 0 0 1px #2F4A3C; font-weight: 600; }
 @media (max-width: 760px) {

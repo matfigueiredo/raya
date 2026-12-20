@@ -567,6 +567,14 @@ var STRINGS = {
     var dx = slots.length > 1 ? slots[1].getBoundingClientRect().left - slots[0].getBoundingClientRect().left : 0;
     mover.style.transform = 'translateX(' + (dx * easeInOut(k)).toFixed(1) + 'px)';
     mover.style.opacity = String(op === undefined ? 1 : op);
+    // Cards stack from the top: the old place closes as the card leaves, the new one opens as it lands.
+    var e = easeInOut(k), from = 1 - clamp(e * 2), to = clamp(e * 2 - 1);
+    if (slots.length > 1) {
+      slots[0].style.height = (86 * from).toFixed(1) + 'px';
+      slots[0].style.marginBottom = (-8 * (1 - from)).toFixed(1) + 'px';
+      slots[1].style.height = (86 * to).toFixed(1) + 'px';
+      slots[1].style.marginBottom = (-8 * (1 - to)).toFixed(1) + 'px';
+    }
     var done = k >= 0.98;
     moverS1.style.opacity = done ? '0' : '1';
     moverS2.style.opacity = done ? '1' : '0';
