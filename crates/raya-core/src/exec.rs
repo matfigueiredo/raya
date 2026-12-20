@@ -267,6 +267,21 @@ pub fn windows_path() -> String {
     }
 }
 
+/// A variable of the user's environment on this machine, non-empty: Raya's own, else (on
+/// Windows) the one set since Raya started, as the registry has it now.
+pub fn user_env(name: &str) -> Option<String> {
+    if let Some(v) = std::env::var(name).ok().filter(|v| !v.trim().is_empty()) {
+        return Some(v);
+    }
+    #[cfg(windows)]
+    for user in [true, false] {
+        if let Some(v) = env_from_registry(user, name).map(|v| expand_env_vars(&v)).filter(|v| !v.trim().is_empty()) {
+            return Some(v);
+        }
+    }
+    None
+}
+
 /// A variable of the user's (or the machine's) environment as the registry has it now, unexpanded.
 #[cfg(windows)]
 fn env_from_registry(user: bool, name: &str) -> Option<String> {

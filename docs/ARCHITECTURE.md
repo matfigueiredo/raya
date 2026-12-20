@@ -53,7 +53,7 @@ Every agent launch gets `RAYA_STATUS_FILE` (where to write) and `RAYA_AGENT` (wh
 | Codex | `-c notify=…` writes done; approval requests ring the terminal bell → waiting. |
 | Gemini CLI | `BeforeAgent` / `AfterAgent` / `Notification` hooks merged into `~/.gemini/settings.json`. |
 | OpenCode | A small plugin at `~/.config/opencode/plugins/raya-status.js`. |
-| GitHub Copilot | Raya's own hooks file at `~/.copilot/hooks/raya-status.json`: `userPromptSubmitted`/`postToolUse` → working, `notification` (permission prompt or question) → waiting, `agentStop` → done. |
+| GitHub Copilot | Raya's own hooks file at `~/.copilot/hooks/raya-status.json`: `userPromptSubmitted` → working, `notification` (permission prompt or question) → waiting, `agentStop` → done. Reopening resumes `copilot --session-id=<task id>` when Copilot has that conversation on disk. |
 
 The Gemini, OpenCode and Copilot entries are global files, so they check `RAYA_AGENT` and do nothing outside Raya's
 terminals. Settings has a switch that removes them all.

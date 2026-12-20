@@ -523,6 +523,29 @@ fn claude_session_exists(loc: &Location, id: &str) -> bool {
     }
 }
 
+/// Whether GitHub Copilot already keeps a conversation under this id (a folder or file named
+/// after it in `session-state`).
+fn copilot_session_exists(loc: &Location, id: &str) -> bool {
+    match loc {
+        Location::Wsl { distro, .. } => exec::wsl_sh(
+            distro,
+            r#"for f in "${COPILOT_HOME:-$HOME/.copilot}"/session-state/"$1"*; do [ -e "$f" ] && exit 0; done; exit 1"#,
+            &[id],
+        )
+        .is_ok(),
+        Location::Windows { .. } | Location::Local { .. } => {
+            crate::hooks::copilot_dir(loc).is_ok_and(|dir| has_session(&host_path(&dir, "session-state"), id))
+        }
+    }
+}
+
+/// A folder holds an entry named after this session id (with or without an extension).
+fn has_session(dir: &str, id: &str) -> bool {
+    std::fs::read_dir(dir)
+        .map(|entries| entries.flatten().any(|e| e.file_name().to_string_lossy().starts_with(id)))
+        .unwrap_or(false)
+}
+
 fn install_command(loc: &Location, worktree: &str) -> Option<&'static str> {
     let has = |f: &str| Path::new(&host_view(loc, &join(loc, worktree, f))).exists();
     if !has("package.json") {
@@ -569,8 +592,13 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
     // typographic apostrophes or a leading dash in it cannot change the command.
     // Claude Code: the conversation is stored under the task's id, so "resume" is decided by
     // whether that conversation exists, not by whether a terminal was ever opened.
-    let own = task.agent == Agent::Claude && task.own_session;
-    let resume = if own { claude_session_exists(loc, &task.id) } else { resume };
+    // GitHub Copilot the same way.
+    let own = matches!(task.agent, Agent::Claude | Agent::Copilot) && task.own_session;
+    let resume = match (own, task.agent) {
+        (true, Agent::Claude) => claude_session_exists(loc, &task.id),
+        (true, Agent::Copilot) => copilot_session_exists(loc, &task.id),
+        _ => resume,
+    };
     let has_prompt = !resume && !task.prompt.is_empty() && task.agent != Agent::Shell;
     let (grab, as_arg, as_flag): (&str, &str, fn(&str) -> String) = match loc {
         Location::Wsl { .. } | Location::Local { .. } => ("p=$RAYA_PROMPT; unset RAYA_PROMPT", "-- \"$p\"", |flag| format!("{flag}=\"$p\"")),
@@ -648,7 +676,7 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
         // under that id the first time and resumes that same one later, even when other
         // tasks share the folder.
         Agent::Copilot => Some({
-            let session = if task.own_session {
+            let session = if own {
                 format!("copilot --session-id={}", task.id)
             } else if resume && !shared_folder {
                 "copilot --continue".to_string()
@@ -960,9 +988,12 @@ mod tests {
                 let launch = task_launch(&project, &task, false, false).unwrap();
                 assert!(launch.args.iter().all(|a| !a.contains("reboot")), "{:?}", launch.args);
                 assert!(launch.env.iter().any(|(k, v)| k == "RAYA_PROMPT" && v == nasty));
-                // Reopening never sends the prompt again.
-                let again = task_launch(&project, &task, true, false).unwrap();
-                assert!(again.env.iter().all(|(k, _)| k != "RAYA_PROMPT"));
+                // Reopening never sends the prompt again. (Copilot, like Claude Code, decides
+                // that by its own conversation on disk: see copilot_keeps_one_conversation_per_task.)
+                if agent != Agent::Copilot {
+                    let again = task_launch(&project, &task, true, false).unwrap();
+                    assert!(again.env.iter().all(|(k, _)| k != "RAYA_PROMPT"));
+                }
                 if std::env::var("RAYA_PRINT").is_ok() {
                     println!("{}", launch.args.last().unwrap());
                 }
@@ -972,16 +1003,18 @@ mod tests {
 
     #[test]
     fn copilot_keeps_one_conversation_per_task() {
-        let location = Location::Wsl { distro: "Ubuntu".into(), path: "/home/dev/shop".into() };
-        let (project, task) = sample(Agent::Copilot, location, "fix the login");
+        let location = Location::Windows { path: r"C:\shop".into() };
+        let (project, mut task) = sample(Agent::Copilot, location, "fix the login");
+        task.id = uuid::Uuid::new_v4().to_string(); // no conversation under it yet
         let first = task_launch(&project, &task, false, false).unwrap();
         let script = first.args.last().unwrap();
-        assert!(script.contains(&format!("copilot --session-id={} --interactive=\"$p\"", task.id)), "{script}");
-        // Reopening resumes the same conversation, even with other Copilot tasks in the folder.
-        let again = task_launch(&project, &task, true, true).unwrap();
-        let script = again.args.last().unwrap();
-        assert!(script.contains(&format!("copilot --session-id={};", task.id)), "{script}");
-        assert!(!script.contains("--interactive"));
+        assert!(script.contains(&format!("copilot --session-id={} \"--interactive=$p\"", task.id)), "{script}");
+        // A conversation under that id is resumed, prompt or not, whatever "started" says.
+        let dir = std::env::temp_dir().join(format!("raya-copilot-sessions-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(&task.id)).unwrap();
+        assert!(has_session(&dir.to_string_lossy(), &task.id));
+        assert!(!has_session(&dir.to_string_lossy(), "0cb916db-26aa-40f2-86b5-1ba81b225fd2"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

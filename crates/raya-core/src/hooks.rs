@@ -4,7 +4,7 @@
 //! a `gemini -p` run inside another agent's task) they do nothing. Installed when a task of
 //! that agent starts, unless the user turned them off in the settings; removable with `remove`.
 
-use crate::exec::{host_path, local_home, user_home_windows, wsl_home, wsl_unc};
+use crate::exec::{host_path, local_home, user_env, user_home_windows, wsl_home, wsl_sh, wsl_unc};
 use crate::model::Location;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Map, Value};
@@ -265,8 +265,9 @@ pub fn copilot_hooks_json() -> String {
     let v = json!({
         "version": 1,
         "hooks": {
+            // No per-tool hook: it would start a shell on every tool call of every Copilot
+            // session, Raya's or not. Typing an answer after "waiting" moves the card back.
             "userPromptSubmitted": copilot_hook("working", false),
-            "postToolUse": copilot_hook("working", false),
             "notification": copilot_hook("waiting", true),
             "agentStop": copilot_hook("done", false),
         }
@@ -274,8 +275,24 @@ pub fn copilot_hooks_json() -> String {
     serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"
 }
 
+/// GitHub Copilot's own folder on the project's side, as the app can open it: `$COPILOT_HOME`
+/// when the user set one, else `~/.copilot`.
+pub(crate) fn copilot_dir(loc: &Location) -> Result<String> {
+    Ok(match loc {
+        Location::Windows { .. } => user_env("COPILOT_HOME").unwrap_or_else(|| host_path(&user_home_windows(), ".copilot")),
+        Location::Local { .. } => user_env("COPILOT_HOME").unwrap_or_else(|| host_path(&local_home(), ".copilot")),
+        Location::Wsl { distro, .. } => {
+            let dir = wsl_sh(distro, r#"printf %s "${COPILOT_HOME:-$HOME/.copilot}""#, &[])?;
+            if !dir.starts_with('/') {
+                return Err(anyhow!("no Copilot folder in {distro}"));
+            }
+            wsl_unc(distro, &dir)
+        }
+    })
+}
+
 fn copilot_hooks(loc: &Location) -> Result<String> {
-    Ok(host_path(&home(loc)?, &format!(".copilot/hooks/{COPILOT_HOOKS}")))
+    Ok(host_path(&copilot_dir(loc)?, &format!("hooks/{COPILOT_HOOKS}")))
 }
 
 /// Writes Raya's GitHub Copilot hooks file (only when missing or different).
@@ -425,7 +442,8 @@ mod tests {
     fn copilot_hooks_file_has_every_state() {
         let v: Value = serde_json::from_str(&copilot_hooks_json()).unwrap();
         assert_eq!(v["version"], 1);
-        for (event, state) in [("userPromptSubmitted", "working"), ("postToolUse", "working"), ("notification", "waiting"), ("agentStop", "done")] {
+        assert!(v["hooks"].get("postToolUse").is_none());
+        for (event, state) in [("userPromptSubmitted", "working"), ("notification", "waiting"), ("agentStop", "done")] {
             let hook = &v["hooks"][event][0];
             assert_eq!(hook["type"], "command");
             for shell in ["bash", "powershell"] {
@@ -468,7 +486,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "done");
         run("notification", "copilot", r#"{"notification_type":"permission_prompt","message":"Allow?"}"#);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "waiting");
-        run("postToolUse", "copilot", "{}");
+        run("userPromptSubmitted", "copilot", "{}");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "working");
         let _ = std::fs::remove_dir_all(&dir);
     }
