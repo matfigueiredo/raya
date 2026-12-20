@@ -567,74 +567,94 @@ p code, li code, dd code, .prose code {
 .end__box .dl .dl-other { margin-top: 12px; color: var(--muted); }
 .end__box .cmd__code { text-align: left; }
 
-/* Raias (lanes) */
-.lb-scroll { margin-top: 48px; overflow-x: auto; }
-.lb { --gap: 12px; position: relative; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--gap); min-width: 760px; padding: 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--panel); }
-.lb__col { grid-row: 1; display: flex; flex-direction: column; gap: 10px; min-height: 250px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel-2); }
-.lb__col > b { display: flex; align-items: center; gap: 8px; height: 22px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+/* Raias (lanes): one board, in the #lanes section (a CSS loop) and in the hero window (moved by
+   the hero script). What moves does so with transform and opacity only: nothing is laid out again. */
+.lb-scroll { margin-top: 48px; }
+.lb { --gap: 12px; --cgap: 10px; --pad: 12px; --card: 86px; --travel: calc(200% + 2 * var(--gap)); position: relative; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--gap); padding: 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--panel); }
+.lb__col { grid-row: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--cgap); min-height: 250px; padding: var(--pad); border: 1px solid var(--border); border-radius: 12px; background: var(--panel-2); }
+.lb__col > b { display: flex; align-items: center; gap: 8px; min-width: 0; height: 22px; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .lb__col > b i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.lb__col > b span { overflow: hidden; text-overflow: ellipsis; }
 .lb__col:nth-child(1) { grid-column: 1; } .lb__col:nth-child(2) { grid-column: 2; } .lb__col:nth-child(3) { grid-column: 3; } .lb__col:nth-child(4) { grid-column: 4; } .lb__col:nth-child(5) { grid-column: 5; }
-.lb__card { display: grid; gap: 5px; height: 86px; box-sizing: border-box; padding: 10px; border: 1px solid var(--border-2); border-radius: 9px; background: var(--raised); font-size: 12px; position: relative; }
+.lb__card { display: grid; gap: 5px; height: var(--card); box-sizing: border-box; padding: 10px; border: 1px solid var(--border-2); border-radius: 9px; background: var(--raised); font-size: 12px; position: relative; }
 .lb__card strong { font-size: 13px; font-weight: 600; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lb__card small { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 11.5px; white-space: nowrap; overflow: hidden; }
 .lb__card--draft { border-style: dashed; background: transparent; }
-.lb__slot { height: 86px; flex: none; }
-/* Cards stack from the top: the card's old place closes as it leaves, its new one opens as it lands. */
-.lb__slot--to { height: 0; margin-bottom: calc(-1 * var(--cgap, 10px)); }
+/* The place the travelling card starts in. */
+.lb__slot { height: var(--card); flex: none; }
 .lb__pr { margin-left: auto; padding: 0 6px; border-radius: 5px; background: #1C2433; color: #9EC0F5; font-size: 10.5px; font-style: normal; }
 .lb__pr--merged { background: var(--mint-wash); color: var(--mint); }
-/* The travelling card: same width as a column, placed over In progress, moved by transform only. */
-.lb__mover { grid-column: 2; grid-row: 1; align-self: start; margin-top: 44px; padding: 0 12px; z-index: 2; pointer-events: none; }
+/* The travelling card: as wide as a column, laid over the slot (column border + padding + header + gap). */
+.lb__mover { grid-column: 2; grid-row: 1; align-self: start; margin-top: calc(1px + var(--pad) + 22px + var(--cgap)); padding: 0 calc(1px + var(--pad)); z-index: 2; pointer-events: none; }
 .lb__card--live { border-color: var(--mint); box-shadow: 0 14px 30px -14px rgba(0, 0, 0, .9); }
 .lb__card--live .lb__s1, .lb__card--live .lb__s2 { grid-area: 2 / 1; }
 .lb__who { color: var(--muted) !important; }
 .lb__s2 { opacity: 0; }
+/* Still (reduced motion, or before the hero script runs): the card under the slot waits below it. */
 @media (prefers-reduced-motion: no-preference) {
-  .lb__mover { animation: lb-move 9s var(--ease, cubic-bezier(.2,.7,.2,1)) infinite; }
-  .lb__s1 { animation: lb-s1 9s step-end infinite; }
-  .lb__s2 { animation: lb-s2 9s step-end infinite; }
-  .lb .lb__slot--from { animation: lb-from 9s ease-in-out infinite; }
-  .lb .lb__slot--to { animation: lb-to 9s ease-in-out infinite; }
+  .lb--loop .lb__mover { animation: lb-move 9s cubic-bezier(.2, .7, .2, 1) infinite; }
+  .lb--loop .lb__s1 { animation: lb-s1 9s step-end infinite; }
+  .lb--loop .lb__s2 { animation: lb-s2 9s step-end infinite; }
+  .lb--loop .lb__up { animation: lb-up 9s ease-in-out infinite; }
+  .lb--loop .lb__down { animation: lb-down 9s ease-in-out infinite; }
+  .lb--loop.is-paused .lb__mover, .lb--loop.is-paused .lb__s1, .lb--loop.is-paused .lb__s2, .lb--loop.is-paused .lb__up, .lb--loop.is-paused .lb__down { animation-play-state: paused; }
 }
-@keyframes lb-from {
-  0%, 38% { height: 86px; margin-bottom: 0; }
-  48%, 94% { height: 0; margin-bottom: -10px; }
-  96%, 100% { height: 86px; margin-bottom: 0; }
-}
-@keyframes lb-to {
-  0%, 46% { height: 0; margin-bottom: -10px; }
-  56%, 94% { height: 86px; margin-bottom: 0; }
-  96%, 100% { height: 0; margin-bottom: -10px; }
-}
+/* In progress → Review, a rest, fade out there, fade in back at the start. */
 @keyframes lb-move {
   0%, 38% { transform: none; opacity: 1; }
-  56%, 90% { transform: translateX(calc(200% + 2 * var(--gap))); opacity: 1; }
-  94% { transform: translateX(calc(200% + 2 * var(--gap))); opacity: 0; }
-  96% { transform: none; opacity: 0; }
+  56%, 90% { transform: translateX(var(--travel)); opacity: 1; }
+  94% { transform: translateX(var(--travel)); opacity: 0; }
+  95% { transform: none; opacity: 0; }
   100% { transform: none; opacity: 1; }
 }
-@keyframes lb-s1 { 0% { opacity: 1; } 56% { opacity: 0; } 96% { opacity: 1; } }
-@keyframes lb-s2 { 0% { opacity: 0; } 56% { opacity: 1; } 96% { opacity: 0; } }
+/* Cards always stack from the top: the card under the one that leaves takes its place (and gives
+   it back as the card fades in again); the card under the one that lands makes room for it. */
+@keyframes lb-up {
+  0%, 38% { transform: none; }
+  48%, 95% { transform: translateY(calc(-1 * (var(--card) + var(--cgap)))); }
+  100% { transform: none; }
+}
+@keyframes lb-down {
+  0%, 46% { transform: none; }
+  56%, 90% { transform: translateY(calc(var(--card) + var(--cgap))); }
+  94%, 100% { transform: none; }
+}
+@keyframes lb-s1 { 0% { opacity: 1; } 56% { opacity: 0; } 95% { opacity: 1; } }
+@keyframes lb-s2 { 0% { opacity: 0; } 56% { opacity: 1; } 95% { opacity: 0; } }
 .lb__points { list-style: none; margin: 40px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px; }
 .lb__points h3 { margin: 0; font-size: 17px; letter-spacing: -0.01em; }
 .lb__points p { margin: 6px 0 0; color: var(--text-2); font-size: 15.5px; }
 @media (max-width: 860px) { .lb__points { grid-template-columns: minmax(0, 1fr); gap: 24px; } }
 
-/* Hero: the Raias screen of the app window (moved by the hero script, not by CSS animation) */
+/* Hero: the Raias screen of the app window. */
 .app__lanes { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; gap: 12px; padding: 14px 16px 16px; background: var(--ground); }
 .hl__head { display: flex; align-items: center; gap: 10px; font-size: 12px; white-space: nowrap; }
 .hl__head b { font-size: 14px; }
 .hl__chip { padding: 1px 7px; border-radius: 5px; background: var(--mint-wash); color: var(--mint); font-size: 10.5px; font-weight: 600; }
 .hl__count { color: var(--muted); }
 .hl__new { margin-left: auto; padding: 4px 10px; border-radius: 7px; background: var(--mint); color: var(--mint-ink); font-weight: 600; font-size: 11.5px; }
-.app__lanes .lb { flex: 1; min-width: 0; padding: 0; border: 0; background: none; --gap: 10px; align-items: stretch; }
-.app__lanes .lb__col { min-height: 0; padding: 10px; gap: 8px; }
-.app__lanes .lb__mover, .app__lanes .lb__s1, .app__lanes .lb__s2, .app__lanes .lb__slot { animation: none !important; }
-.app__lanes .lb__col { --cgap: 8px; }
-.app__lanes .lb__mover { margin-top: 40px; padding: 0 10px; }
+.app__lanes .lb { --gap: 10px; --cgap: 8px; --pad: 10px; flex: 1; padding: 0; border: 0; background: none; align-items: stretch; }
+.app__lanes .lb__col { min-height: 0; }
 .seg__btn--lanes[aria-pressed="true"] { background: var(--mint-wash); color: var(--mint); box-shadow: inset 0 0 0 1px #2F4A3C; font-weight: 600; }
+
+/* Narrower screens show the lanes the card travels through: three, then two. The hidden
+   columns keep their (empty) tracks, so the card's path stays "two tracks to the right". */
+@media (max-width: 1139px) {
+  .lb { grid-template-columns: 0 repeat(3, minmax(0, 1fr)) 0; padding-inline: calc(16px - var(--gap)); }
+  .app__lanes .lb { padding-inline: 0; margin-inline: calc(-1 * var(--gap)); }
+  .lb__col:nth-child(1), .lb__col:nth-child(5) { display: none; }
+}
 @media (max-width: 760px) {
-  .app__lanes .lb { grid-template-columns: 0 repeat(3, minmax(0, 1fr)) 0; }
-  .app__lanes .lb__col:nth-child(1), .app__lanes .lb__col:nth-child(5) { display: none; }
+  .lb__card strong { font-size: 11px; }
   .hl__count { display: none; }
+}
+@media (max-width: 560px) {
+  .lb, .app__lanes .lb { --gap: 6px; --pad: 10px; --travel: calc(100% + 2 * var(--gap)); grid-template-columns: 0 minmax(0, 1fr) 0 minmax(0, 1fr) 0; }
+  .lb { padding: 12px calc(12px - var(--gap)); }
+  .app__lanes .lb { padding: 0; }
+  .lb__col:nth-child(3) { display: none; }
+  .lb__card { padding: 10px 8px; }
+  .lb__card strong { font-size: 10.5px; }
+  .lb__card small { font-size: 10.5px; gap: 4px; }
+  .lb__pr { padding: 0 4px; font-size: 10px; }
 }

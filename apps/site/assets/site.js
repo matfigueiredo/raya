@@ -2,7 +2,7 @@
    O HTML traz o inglês como fallback sem JavaScript; este dicionário é a fonte. */
 var STRINGS = {
   "en": {
-    "meta.title": "Raya: run coding agents in parallel on Windows and WSL",
+    "meta.title": "Raya: run coding agents in parallel on Windows, WSL and Linux",
     "nav.skip": "Skip to content",
     "nav.how": "How it works",
     "nav.features": "Features",
@@ -17,7 +17,6 @@ var STRINGS = {
     "lanes.notStarted": "not started",
     "lanes.waiting": "waiting for you",
     "lanes.done": "done",
-    "lanes.prOpen": "open",
     "lanes.merged": "merged",
     "lanes.p1t": "Jot it down now, start later",
     "lanes.p1p": "An idea goes to Backlog with no agent and no branch. When you’re ready, drag it to In progress: Raya creates the branch and the agent starts from the card’s text.",
@@ -130,7 +129,7 @@ var STRINGS = {
     "feat.canvas.tabs": "Tabs",
     "feat.canvas.free": "Canvas",
     "feat.status.t": "You hear about it when an agent stops",
-    "feat.status.p": "Every task shows whether it’s working, waiting for you or done. When an agent needs an answer, Windows tells you, even with Raya in the background.",
+    "feat.status.p": "Every task shows whether it’s working, waiting for you or done. When an agent needs an answer, you get a system notification, even with Raya in the background.",
     "st.wait": "waiting for you",
     "feat.env.t": "Tasks don’t step on each other",
     "feat.env.p": "Each task has its own worktree and branch, its own port for the dev server and its own copy of <code>.env</code>. Need separate data too? Give it a database of its own.",
@@ -183,7 +182,7 @@ var STRINGS = {
     "wsl.aria": "Projects in Raya"
   },
   "pt": {
-    "meta.title": "Raya: agentes de código em paralelo no Windows e no WSL",
+    "meta.title": "Raya: agentes de código em paralelo no Windows, no WSL e no Linux",
     "meta.description": "Raya é um app de desktop leve para rodar vários agentes de código ao mesmo tempo no Windows, no WSL e no Linux. Cada tarefa ganha sua própria worktree, branch e terminal.",
     "nav.skip": "Pular para o conteúdo",
     "nav.label": "Principal",
@@ -200,10 +199,9 @@ var STRINGS = {
     "lanes.notStarted": "não iniciada",
     "lanes.waiting": "esperando você",
     "lanes.done": "pronto",
-    "lanes.prOpen": "aberto",
     "lanes.merged": "juntado na main",
     "lanes.p1t": "Anote agora, comece depois",
-    "lanes.p1p": "Uma ideia vai para o Backlog sem agente e sem branch. Quando quiser, arraste para Em progresso: a Raya cria a branch e o agente começa com o texto do card.",
+    "lanes.p1p": "Uma ideia vai para o Backlog sem agente e sem branch. Quando quiser, arraste para Em progresso: o Raya cria a branch e o agente começa com o texto do card.",
     "lanes.p2t": "Colunas do seu jeito",
     "lanes.p2p": "Cada projeto tem as suas. Renomeie, crie uma coluna de QA e escolha para qual delas o card vai sozinho. Arrastar na mão sempre vale mais que a regra.",
     "lanes.p3t": "O terminal vem junto",
@@ -291,7 +289,7 @@ var STRINGS = {
     "feat.canvas.tabs": "Abas",
     "feat.canvas.free": "Tela livre",
     "feat.status.t": "Agente parado, você fica sabendo",
-    "feat.status.p": "Cada tarefa mostra se está trabalhando, esperando você ou pronta. Quando um agente precisa de resposta, o Windows avisa, mesmo com o Raya em segundo plano.",
+    "feat.status.p": "Cada tarefa mostra se está trabalhando, esperando você ou pronta. Quando um agente precisa de resposta, o sistema avisa, mesmo com o Raya em segundo plano.",
     "feat.env.t": "Uma tarefa não pisa na outra",
     "feat.env.p": "Cada tarefa tem sua worktree e sua branch, sua porta para o servidor dev e sua cópia do <code>.env</code>. Precisa de dados separados também? Dá pra criar um banco só pra ela.",
     "feat.env.aria": "Exemplo de ambiente de uma tarefa",
@@ -501,7 +499,16 @@ var STRINGS = {
   var lanesView = app.querySelector('.app__lanes');
   var mover = lanesView.querySelector('.hl__mover');
   var moverS1 = mover.querySelector('.lb__s1'), moverS2 = mover.querySelector('.lb__s2');
-  var slots = lanesView.querySelectorAll('.lb__slot');
+  var laneCols = lanesView.querySelectorAll('.lb__col');
+  var laneSlot = lanesView.querySelector('.lb__slot');
+  var upCard = lanesView.querySelector('.lb__up'), downCard = lanesView.querySelector('.lb__down');
+  // How far the card travels (In progress → Review) and how far its neighbours shift.
+  // Measured on load and on resize, never per frame.
+  var laneDx = 0, laneShift = 0;
+  function measureLanes() {
+    laneDx = laneCols[3].getBoundingClientRect().left - laneCols[1].getBoundingClientRect().left;
+    laneShift = laneSlot.offsetHeight + (parseFloat(getComputedStyle(laneCols[1]).rowGap) || 8);
+  }
 
   function clamp(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
   function easeOut(x) { return 1 - Math.pow(1 - x, 4); }
@@ -558,27 +565,27 @@ var STRINGS = {
     late.forEach(function (el) { el.style.opacity = lk; });
   }
 
-  // Raias: q = how visible the board is, k = how far the card went (Em progresso → Review).
+  // Raias: q = how visible the board is, k = how far the card went (Em progresso → Review),
+  // op = the card's own opacity (it fades out in Review and back in at the start of a loop).
+  // Cards always stack from the top: the one under the card's old place moves up as it leaves,
+  // the one under its new place moves down as it lands. Transforms only: nothing is laid out again.
   var lastQ = 1, lastK = 0;
   function setLanes(q, k, op) {
+    if (op === undefined) op = 1;
     lastQ = q; lastK = k;
     lanesView.style.opacity = String(q);
     lanesView.style.visibility = q <= 0 ? 'hidden' : 'visible';
-    var dx = slots.length > 1 ? slots[1].getBoundingClientRect().left - slots[0].getBoundingClientRect().left : 0;
-    mover.style.transform = 'translateX(' + (dx * easeInOut(k)).toFixed(1) + 'px)';
-    mover.style.opacity = String(op === undefined ? 1 : op);
-    // Cards stack from the top: the old place closes as the card leaves, the new one opens as it lands.
-    var e = easeInOut(k), from = 1 - clamp(e * 2), to = clamp(e * 2 - 1);
-    if (slots.length > 1) {
-      slots[0].style.height = (86 * from).toFixed(1) + 'px';
-      slots[0].style.marginBottom = (-8 * (1 - from)).toFixed(1) + 'px';
-      slots[1].style.height = (86 * to).toFixed(1) + 'px';
-      slots[1].style.marginBottom = (-8 * (1 - to)).toFixed(1) + 'px';
-    }
+    var e = easeInOut(k), from = (1 - clamp(e * 2)) * op, to = clamp(e * 2 - 1) * op;
+    mover.style.transform = 'translateX(' + (laneDx * e).toFixed(1) + 'px)';
+    mover.style.opacity = String(op);
+    upCard.style.transform = 'translateY(' + (-laneShift * (1 - from)).toFixed(1) + 'px)';
+    downCard.style.transform = 'translateY(' + (laneShift * to).toFixed(1) + 'px)';
     var done = k >= 0.98;
     moverS1.style.opacity = done ? '0' : '1';
     moverS2.style.opacity = done ? '1' : '0';
   }
+  // A card is never left mid-way when the loop stops (a click, or reduced motion turned on).
+  function restK() { return lastK >= 0.5 ? 1 : 0; }
 
   function center(el) {
     var r = el.getBoundingClientRect(), a = app.getBoundingClientRect();
@@ -654,17 +661,17 @@ var STRINGS = {
     manual = true; update();
     cursor.style.opacity = '0'; ring.style.opacity = '0';
     setMode(m);
-    var fromP = lastP, fromQ = lastQ;
+    var fromP = lastP, fromQ = lastQ, rest = restK();
     var toQ = m === 'lanes' ? 1 : 0;
     var toP = m === 'canvas' ? 1 : m === 'tabs' ? 0 : fromP;
     if (tween) cancelAnimationFrame(tween);
-    if (reduce.matches) { setProgress(toP); setLanes(toQ, lastK); return; }
+    if (reduce.matches) { setProgress(toP); setLanes(toQ, rest); return; }
     var t0 = null;
     function step(now) {
       if (t0 === null) t0 = now;
       var k = clamp((now - t0) / 900);
       setProgress(fromP + (toP - fromP) * k);
-      setLanes(fromQ + (toQ - fromQ) * clamp(k * 1.6), lastK);
+      setLanes(fromQ + (toQ - fromQ) * clamp(k * 1.6), rest);
       if (k < 1) tween = requestAnimationFrame(step);
     }
     tween = requestAnimationFrame(step);
@@ -674,10 +681,13 @@ var STRINGS = {
   });
 
   layout();
+  measureLanes();
   setProgress(0);
-  setLanes(1, 0);
-  window.addEventListener('resize', function () { layout(); if (manual || reduce.matches) { setProgress(mode === 'canvas' ? 1 : 0); setLanes(mode === 'lanes' ? 1 : 0, lastK); } });
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(layout);
+  // With the loop about to run, the card starts hidden and fades in (no flash on load).
+  setLanes(1, 0, reduce.matches ? 1 : 0);
+  function settle() { setProgress(mode === 'canvas' ? 1 : 0); setLanes(mode === 'lanes' ? 1 : 0, restK()); cursor.style.opacity = '0'; ring.style.opacity = '0'; }
+  window.addEventListener('resize', function () { layout(); measureLanes(); if (manual || reduce.matches) settle(); });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { layout(); measureLanes(); });
 
   if ('IntersectionObserver' in window) {
     new IntersectionObserver(function (entries) {
@@ -685,13 +695,28 @@ var STRINGS = {
     }, { threshold: 0.15 }).observe(app);
   }
   document.addEventListener('visibilitychange', update);
-  if (reduce.addEventListener) reduce.addEventListener('change', update);
+  if (reduce.addEventListener) reduce.addEventListener('change', function () { if (reduce.matches) settle(); update(); });
   update();
 
   // Usado só para gerar as imagens de prévia (preview/): desenha o instante t parado.
   window.rayaDemo = {
     length: L,
-    seek: function (t) { manual = true; update(); layout(); frame(t); },
-    show: function (m) { manual = true; update(); layout(); setMode(m); setProgress(m === 'canvas' ? 1 : 0); setLanes(m === 'lanes' ? 1 : 0, lastK); cursor.style.opacity = '0'; ring.style.opacity = '0'; }
+    seek: function (t) { manual = true; update(); layout(); measureLanes(); frame(t); },
+    show: function (m) { manual = true; update(); layout(); measureLanes(); setMode(m); settle(); }
   };
+})();
+
+/* Loops that are off-screen are paused, so they cost nothing while you read the rest. */
+(function () {
+  if (!('IntersectionObserver' in window)) return;
+  var board = document.querySelector('.lb--loop');
+  var crew = document.querySelector('.crew__lines');
+  var io = new IntersectionObserver(function (entries) {
+    entries.forEach(function (en) {
+      if (en.target === board) board.classList.toggle('is-paused', !en.isIntersecting);
+      else if (crew.pauseAnimations) { if (en.isIntersecting) crew.unpauseAnimations(); else crew.pauseAnimations(); }
+    });
+  });
+  if (board) io.observe(board);
+  if (crew) io.observe(crew);
 })();

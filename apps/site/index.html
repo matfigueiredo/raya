@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title data-i18n="meta.title">Raya: run coding agents in parallel on Windows and WSL</title>
-<meta name="claude:search" content="Landing page for Raya, a desktop app for running several AI coding agents in parallel on Windows and WSL. Dark product page in English and Portuguese with an animated app window that switches between tabs and a free canvas view. Similar to developer-tool landing pages.">
+<title data-i18n="meta.title">Raya: run coding agents in parallel on Windows, WSL and Linux</title>
+<meta name="claude:search" content="Landing page for Raya, a desktop app for running several AI coding agents in parallel on Windows, WSL and Linux. Dark product page in English and Portuguese with an animated app window that switches between a lanes (kanban) board, tabs and a free canvas view. Similar to developer-tool landing pages.">
 
 <meta name="description" data-i18n-content="meta.description" content="Raya is a light desktop app for running several coding agents at once on Windows, WSL and Linux. Each task gets its own git worktree, branch and terminal.">
 <meta name="theme-color" content="#0E1013">
@@ -50,10 +50,10 @@
       <p class="lead" data-i18n="hero.sub">Each task gets its own git worktree, branch and terminal. Put Claude Code on three tasks, keep working on a fourth, and review every change when it’s ready.</p>
       <div class="dl dl--win">
         <div class="hero__actions">
-          <a class="btn btn--primary btn--dl" href="https://apps.microsoft.com/detail/9NC7S6DTB6CP"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5l7.5-1v7H3v-6zm0 13l7.5 1v-7H3v6zm8.5 1.1L21 21v-8.5h-9.5v7.1zm0-15.2v7.1H21V3l-9.5 1.4z"/></svg><span data-i18n="cta.download">Download for Windows</span></a>
+          <a class="btn btn--primary btn--dl" href="https://apps.microsoft.com/detail/9NC7S6DTB6CP"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5l7.5-1v7H3v-6zm0 13l7.5 1v-7H3v6zm8.5 1.1L21 21v-8.5h-9.5v7.1zm0-15.2v7.1H21V3l-9.5 1.4z"/></svg><span data-i18n="cta.download">Get it from Microsoft Store</span></a>
           <a class="btn btn--ghost" href="#how" data-i18n="cta.how">See how it works</a>
         </div>
-        <p class="dl-meta"><span data-i18n="dl.meta">Windows 10 and 11 · Free</span> · <span data-i18n="dl.direct">or get the <a href="/download/Raya-setup.exe" download>direct installer</a></span><br><span class="dl-note" data-i18n="dl.note">On first install, Windows may ask you to confirm: click “More info”, then “Run anyway”.</span></p>
+        <p class="dl-meta"><span data-i18n="dl.meta">Windows 10 and 11 · Free</span> · <span data-i18n="dl.direct">or get the <a href="/download/Raya-setup.exe" download>direct installer</a></span><br><span class="dl-note" data-i18n="dl.note">The direct installer may make Windows ask you to confirm: click “More info”, then “Run anyway”.</span></p>
         <p class="dl-other" data-i18n="dl.toLinux">On Linux? <a href="#download" data-os-pick="linux">Get Raya for Linux</a></p>
       </div>
       <div class="dl dl--linux">
@@ -237,9 +237,9 @@
             <div class="hl__head"><b>shop-web</b><span class="hl__chip">WSL · Ubuntu-24.04</span><span class="hl__count" data-i18n="app.lanesCount">6 tasks · 2 agents running</span><span class="hl__new">+ <span data-i18n="app.newtask">New task</span></span></div>
             <div class="lb">
               <div class="lb__col"><b><i style="background:#9aa3b2"></i><span data-i18n="lanes.c1">Backlog</span></b><div class="lb__card lb__card--draft"><strong>export-csv</strong><small><i class="dot dot--idle"></i><span data-i18n="lanes.notStarted">not started</span></small><small class="lb__who">Codex</small></div></div>
-              <div class="lb__col"><b><i style="background:#9ec0f5"></i><span data-i18n="lanes.c2">In progress</span></b><div class="lb__slot lb__slot--from"></div><div class="lb__card"><strong>coupon-field</strong><small><i class="dot dot--work"></i><span data-i18n="st.work">working</span></small><small class="lb__who">Codex</small></div></div>
+              <div class="lb__col"><b><i style="background:#9ec0f5"></i><span data-i18n="lanes.c2">In progress</span></b><div class="lb__slot"></div><div class="lb__card lb__up"><strong>coupon-field</strong><small><i class="dot dot--work"></i><span data-i18n="st.work">working</span></small><small class="lb__who">Codex</small></div></div>
               <div class="lb__col"><b><i style="background:#f2b661"></i><span data-i18n="lanes.c3">Waiting for you</span></b><div class="lb__card"><strong>login-loop</strong><small><i class="dot dot--wait"></i><span data-i18n="lanes.waiting">waiting for you</span></small><small class="lb__who">Claude Code</small></div></div>
-              <div class="lb__col"><b><i style="background:#7dd3a8"></i><span data-i18n="lanes.c4">Review</span></b><div class="lb__slot lb__slot--to"></div><div class="lb__card"><strong>api-types</strong><small><i class="dot dot--done"></i><span data-i18n="lanes.done">done</span></small><small class="lb__who">Claude Code<em class="lb__pr">#142 <span data-i18n="lanes.prOpen">open</span></em></small></div></div>
+              <div class="lb__col"><b><i style="background:#7dd3a8"></i><span data-i18n="lanes.c4">Review</span></b><div class="lb__card lb__down"><strong>api-types</strong><small><i class="dot dot--done"></i><span data-i18n="lanes.done">done</span></small><small class="lb__who">Claude Code<em class="lb__pr">#142</em></small></div></div>
               <div class="lb__col"><b><i style="background:#6b7380"></i><span data-i18n="lanes.c5">Done</span></b><div class="lb__card"><strong>header-mobile</strong><small><i class="dot dot--idle"></i><span data-i18n="lanes.merged">merged</span></small><small class="lb__who">Gemini<em class="lb__pr lb__pr--merged">#139</em></small></div></div>
               <div class="lb__mover hl__mover"><div class="lb__card lb__card--live"><strong>checkout-webhook</strong><small class="lb__s1"><i class="dot dot--work"></i><span data-i18n="st.work">working</span></small><small class="lb__s2"><i class="dot dot--done"></i><span data-i18n="lanes.done">done</span></small><small class="lb__who">Claude Code</small></div></div>
             </div>
@@ -311,20 +311,19 @@
       <h2 class="sec__title" data-i18n="lanes.title">Every agent in its own lane</h2>
       <p class="team__lead" data-i18n="lanes.p">In Lanes, each task is a card on the project’s board. When the agent starts, the card moves to In progress. When it asks for permission, to Waiting for you. When it finishes, to Review. One look tells you where every agent is.</p>
     </div>
-    <div class="lb-scroll"><div class="lb" aria-hidden="true">
+    <div class="lb-scroll"><div class="lb lb--loop" aria-hidden="true">
       <div class="lb__col"><b><i style="background:#9aa3b2"></i><span data-i18n="lanes.c1">Backlog</span></b>
         <div class="lb__card lb__card--draft"><strong>export-csv</strong><small><i class="dot dot--idle"></i><span data-i18n="lanes.notStarted">not started</span></small><small class="lb__who">Codex</small></div>
       </div>
       <div class="lb__col"><b><i style="background:#9ec0f5"></i><span data-i18n="lanes.c2">In progress</span></b>
-        <div class="lb__slot lb__slot--from"></div>
-        <div class="lb__card"><strong>coupon-field</strong><small><i class="dot dot--work"></i><span data-i18n="st.work">working</span></small><small class="lb__who">Codex</small></div>
+        <div class="lb__slot"></div>
+        <div class="lb__card lb__up"><strong>coupon-field</strong><small><i class="dot dot--work"></i><span data-i18n="st.work">working</span></small><small class="lb__who">Codex</small></div>
       </div>
       <div class="lb__col"><b><i style="background:#f2b661"></i><span data-i18n="lanes.c3">Waiting for you</span></b>
         <div class="lb__card"><strong>login-loop</strong><small><i class="dot dot--wait"></i><span data-i18n="lanes.waiting">waiting for you</span></small><small class="lb__who">Claude Code</small></div>
       </div>
       <div class="lb__col"><b><i style="background:#7dd3a8"></i><span data-i18n="lanes.c4">Review</span></b>
-        <div class="lb__slot lb__slot--to"></div>
-        <div class="lb__card"><strong>api-types</strong><small><i class="dot dot--done"></i><span data-i18n="lanes.done">done</span></small><small class="lb__who">Claude Code<em class="lb__pr">#142 <span data-i18n="lanes.prOpen">open</span></em></small></div>
+        <div class="lb__card lb__down"><strong>api-types</strong><small><i class="dot dot--done"></i><span data-i18n="lanes.done">done</span></small><small class="lb__who">Claude Code<em class="lb__pr">#142</em></small></div>
       </div>
       <div class="lb__col"><b><i style="background:#6b7380"></i><span data-i18n="lanes.c5">Done</span></b>
         <div class="lb__card"><strong>header-mobile</strong><small><i class="dot dot--idle"></i><span data-i18n="lanes.merged">merged</span></small><small class="lb__who">Gemini<em class="lb__pr lb__pr--merged">#139</em></small></div>
@@ -397,8 +396,8 @@
 
       <article class="tile tile--canvas">
         <div class="tile__text">
-          <h3 data-i18n="feat.canvas.t">Use tabs to focus, or a canvas to spread out</h3>
-          <p data-i18n="feat.canvas.p">Two views over the same work. Tabs keep one agent in front of you. Canvas lets you lay out terminals, notes and a live preview freely, the way you’d spread papers on a desk.</p>
+          <h3 data-i18n="feat.canvas.t">Lanes, tabs or a canvas</h3>
+          <p data-i18n="feat.canvas.p">Three views over the same work. Lanes show the project’s board. Tabs keep one agent in front of you. Canvas lets you lay out terminals, notes and a live preview freely, the way you’d spread papers on a desk.</p>
         </div>
         <div class="views" aria-hidden="true">
           <div class="view">
@@ -429,7 +428,7 @@
       <article class="tile tile--status">
         <div class="tile__text">
           <h3 data-i18n="feat.status.t">You hear about it when an agent stops</h3>
-          <p data-i18n="feat.status.p">Every task shows whether it’s working, waiting for you or done. When an agent needs an answer, Windows tells you, even with Raya in the background.</p>
+          <p data-i18n="feat.status.p">Every task shows whether it’s working, waiting for you or done. When an agent needs an answer, you get a system notification, even with Raya in the background.</p>
         </div>
         <div class="toast" aria-hidden="true">
           <div class="toast__app"><img src="assets/raya-icone.svg" width="14" height="14" alt="">Raya</div>
@@ -540,7 +539,7 @@
       <p data-i18n="end.p" data-i18n-linux="end.pLinux">Windows 10 and 11, with WSL or without it. It updates itself when a new version is out.</p>
       <div class="dl dl--win">
         <div class="hero__actions hero__actions--center">
-          <a class="btn btn--primary btn--dl" href="https://apps.microsoft.com/detail/9NC7S6DTB6CP"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5l7.5-1v7H3v-6zm0 13l7.5 1v-7H3v6zm8.5 1.1L21 21v-8.5h-9.5v7.1zm0-15.2v7.1H21V3l-9.5 1.4z"/></svg><span data-i18n="cta.download">Download for Windows</span></a>
+          <a class="btn btn--primary btn--dl" href="https://apps.microsoft.com/detail/9NC7S6DTB6CP"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5l7.5-1v7H3v-6zm0 13l7.5 1v-7H3v6zm8.5 1.1L21 21v-8.5h-9.5v7.1zm0-15.2v7.1H21V3l-9.5 1.4z"/></svg><span data-i18n="cta.download">Get it from Microsoft Store</span></a>
         </div>
         <p class="dl-meta"><span data-i18n="dl.meta">Windows 10 and 11 · Free</span> · <span data-i18n="dl.direct">or get the <a href="/download/Raya-setup.exe" download>direct installer</a></span></p>
         <p class="dl-other" data-i18n="dl.toLinux">On Linux? <a href="#download" data-os-pick="linux">Get Raya for Linux</a></p>
