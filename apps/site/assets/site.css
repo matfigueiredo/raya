@@ -136,7 +136,16 @@ p code, li code, dd code, .prose code {
 .hero__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 36px; }
 .hero__actions--center { justify-content: center; margin-top: 28px; }
 .soon { flex-basis: 100%; display: flex; align-items: center; gap: 10px; margin-bottom: 6px; font-size: 15px; color: var(--text-2); }
-.hero__meta { margin-top: 22px; font-size: 14px; color: var(--muted); }
+.hero__meta { margin-top: 22px; font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.hero__gh { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); text-decoration: none; transition: color .2s ease; }
+.hero__gh:hover, .hero__gh:focus-visible { color: var(--text, #E8ECEF); }
+.hero__gh svg { flex: none; }
+.nav__gh { display: inline-flex; align-items: center; gap: 7px; }
+.end__gh { margin-top: 28px; display: inline-flex; align-items: center; gap: 8px; }
+.end__box .end__ghp { margin-top: 12px; font-size: 14px; color: var(--muted); }
+.foot__by { color: var(--muted); font-size: 13px; opacity: .75; }
+.foot__by a { color: inherit; text-decoration: none; }
+.foot__by a:hover, .foot__by a:focus-visible { color: var(--text, #E8ECEF); text-decoration: underline; }
 
 .shot { margin: 72px 0 0; }
 .shot figcaption { margin-top: 14px; font-size: 13px; color: var(--muted); }
@@ -410,6 +419,8 @@ p code, li code, dd code, .prose code {
   .problem .wrap { background-position: 20px 0; background-size: calc(100% - 40px) 1px; }
   .nav__inner { gap: 16px; height: 60px; }
   .nav__follow { display: none; }
+  .nav__gh span { display: none; }
+  .nav__gh { padding: 0 10px; }
   .hero { padding-top: 48px; }
   .hero h1 { font-size: 2.3rem; letter-spacing: -0.03em; }
   .hero__actions .btn { flex: 1 1 100%; }
