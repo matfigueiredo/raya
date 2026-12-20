@@ -71,6 +71,11 @@
       0 30px 80px rgba(0, 0, 0, 0.6);
     overflow: auto;
   }
+  /* A short window scrolls the dialog; its parts keep their full height instead of shrinking
+     and clipping what is inside them. */
+  .dialog > :global(*) {
+    flex-shrink: 0;
+  }
   header {
     display: flex;
     align-items: center;
