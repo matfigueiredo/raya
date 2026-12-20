@@ -130,6 +130,15 @@ pub(crate) fn raya_dir(loc: &Location) -> Result<(String, String)> {
     }
 }
 
+/// The user's home on the project's side, as the app can open it.
+pub(crate) fn user_settings_home(loc: &Location) -> Result<String> {
+    Ok(match loc {
+        Location::Windows { .. } => user_home_windows(),
+        Location::Local { .. } => local_home(),
+        Location::Wsl { distro, .. } => exec::wsl_unc(distro, &wsl_home(distro)?),
+    })
+}
+
 pub(crate) fn join(loc: &Location, a: &str, b: &str) -> String {
     match loc {
         Location::Windows { .. } => format!(r"{a}\{b}"),
@@ -477,7 +486,7 @@ fn claude_settings(loc: &Location, task_id: &str) -> Result<String> {
     };
     let cmd = |c: String| serde_json::json!({ "type": "command", "command": c });
     let entry = |state: &str| serde_json::json!([{ "hooks": [cmd(hook(state))] }]);
-    let settings = serde_json::json!({
+    let mut settings = serde_json::json!({
         // Links: the lead runs `raya` without a prompt for each message. Only this command;
         // everything else keeps asking as usual.
         "permissions": { "allow": ["Bash(raya:*)", "Bash(raya *)"] },
@@ -489,6 +498,10 @@ fn claude_settings(loc: &Location, task_id: &str) -> Result<String> {
             "Stop": [{ "hooks": [cmd(hook("done")), cmd(save_turn)] }],
         }
     });
+    // Plan usage (5-hour session, week) for Raya's status bar; the user's own line still shows.
+    if let Ok(Some(line)) = crate::usage::statusline(loc) {
+        settings["statusLine"] = line;
+    }
     std::fs::write(host_path(&host, &format!("settings/{task_id}.json")), serde_json::to_vec_pretty(&settings)?)?;
     // Start every run from a clean slate.
     let _ = std::fs::remove_file(host_path(&host, &format!("status/{task_id}")));
@@ -664,6 +677,9 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
     Ok(match loc {
         Location::Wsl { distro, .. } => {
             let script = posix_script();
+            if let Some(b) = wsl_browser(loc) {
+                env.push(("BROWSER".into(), b));
+            }
             env.push(wslenv(&env));
             Launch {
                 program: "wsl.exe".into(),
@@ -720,12 +736,26 @@ fn parent_path(path: &str) -> Option<&str> {
     trimmed.rfind(['/', '\\']).map(|i| &trimmed[..i])
 }
 
+/// `$BROWSER` for a WSL terminal: Raya's helper that opens links in Windows (see links.rs).
+/// Unless the user already set one on the Windows side; one set in their shell profile wins
+/// anyway, since the profile runs after this.
+fn wsl_browser(loc: &Location) -> Option<String> {
+    if std::env::var("BROWSER").is_ok_and(|b| !b.is_empty()) {
+        return None;
+    }
+    let (inside, _) = raya_dir(loc).ok()?;
+    Some(format!("{inside}/bin/raya-open"))
+}
+
 /// Lets those variables cross from Windows into WSL.
 fn wslenv(env: &[(String, String)]) -> (String, String) {
     let current = std::env::var("WSLENV").unwrap_or_default();
     let mut extra = String::from("PORT/u:RAYA_TASK_ID/u:RAYA_PROMPT/u:RAYA_STATUS_FILE/u:RAYA_AGENT/u");
     if env.iter().any(|(k, _)| k == "COMPOSE_PROJECT_NAME") {
         extra.push_str(":COMPOSE_PROJECT_NAME/u");
+    }
+    if env.iter().any(|(k, _)| k == "BROWSER") {
+        extra.push_str(":BROWSER/u");
     }
     ("WSLENV".into(), if current.is_empty() { extra.into() } else { format!("{current}:{extra}") })
 }
@@ -736,6 +766,9 @@ pub fn shell_launch(loc: &Location, folder: &str, task: Option<&Task>) -> Launch
     let mut env = task.map(|t| task_env(loc, t)).unwrap_or_default();
     match loc {
         Location::Wsl { distro, .. } => {
+            if let Some(b) = wsl_browser(loc) {
+                env.push(("BROWSER".into(), b));
+            }
             if !env.is_empty() {
                 env.push(wslenv(&env));
             }

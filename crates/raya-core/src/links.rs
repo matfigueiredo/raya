@@ -71,8 +71,10 @@ pub fn prepare(loc: &Location, task_id: &str) -> Result<()> {
             std::fs::write(host_path(&host, "bin/raya.cmd"), CLI_CMD)?;
         }
         Location::Wsl { distro, .. } => {
+            // Links an agent or a tool opens go to the Windows browser ($BROWSER, see tasks.rs).
+            std::fs::write(host_path(&host, "bin/raya-open"), OPEN_WSL)?;
             let (inside, _) = raya_dir(loc)?;
-            exec::wsl_sh(distro, r#"chmod +x "$1/bin/raya""#, &[&inside])?;
+            exec::wsl_sh(distro, r#"chmod +x "$1/bin/raya" "$1/bin/raya-open""#, &[&inside])?;
         }
         Location::Local { .. } => {
             #[cfg(unix)]
@@ -84,6 +86,31 @@ pub fn prepare(loc: &Location, task_id: &str) -> Result<()> {
     }
     Ok(())
 }
+
+/// Only the browser helper, for a plain shell opened before any task terminal on that side.
+pub fn prepare_open(loc: &Location) -> Result<()> {
+    if let Location::Wsl { distro, .. } = loc {
+        let (inside, host) = raya_dir(loc)?;
+        std::fs::create_dir_all(host_path(&host, "bin"))?;
+        std::fs::write(host_path(&host, "bin/raya-open"), OPEN_WSL)?;
+        exec::wsl_sh(distro, r#"chmod +x "$1/bin/raya-open""#, &[&inside])?;
+    }
+    Ok(())
+}
+
+/// `$BROWSER` in Raya's WSL terminals: WSL has no Linux browser to open, so `xdg-open` and
+/// the tools that use it (an agent showing a page, a login link) open the Windows one.
+pub const OPEN_WSL: &str = "#!/bin/sh\n\
+# raya-open: opens links in the Windows default browser (Raya sets it as $BROWSER in WSL).\n\
+for u in \"$@\"; do\n\
+  case \"$u\" in\n\
+    http://*|https://*|mailto:*) ;;\n\
+    *) p=$(wslpath -w \"$u\" 2>/dev/null) && u=\"$p\" ;;\n\
+  esac\n\
+  e=$(command -v explorer.exe || echo /mnt/c/Windows/explorer.exe)\n\
+  \"$e\" \"$u\" >/dev/null 2>&1\n\
+done\n\
+exit 0\n";
 
 /// The `raya` command the lead agent runs. POSIX sh: works in WSL and in Git Bash on Windows
 /// (which is what Claude Code uses there). It only writes a request file and waits for the reply.

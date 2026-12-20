@@ -111,6 +111,10 @@ if (isPreview) {
         const missing = new URLSearchParams(location.search).get("missing");
         return ["claude", "codex", "gemini", "opencode"].filter((a) => a !== missing);
       }
+      case "claude_usage": {
+        const now = Math.floor(Date.now() / 1000);
+        return { session: { used: 23, resets_at: now + 2 * 3600 }, week: { used: 84, resets_at: now + 3 * 86400 }, updated: now - 120 };
+      }
       case "current_branch":
         return "main";
       case "agent_install_command":

@@ -10,5 +10,6 @@ pub mod model;
 pub mod ports;
 pub mod store;
 pub mod tasks;
+pub mod usage;
 
 pub use model::*;

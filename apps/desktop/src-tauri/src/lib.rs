@@ -68,6 +68,9 @@ struct Activity {
     /// Set when a bell was reported as "waiting": output that is part of the same screen
     /// update must not flip the task back to "working" (and notify twice).
     held: Option<Instant>,
+    /// A task with no agent of its own ("terminal only"): output means busy, quiet means idle,
+    /// a bell means nothing, and the echo of what the user types is not work.
+    plain: bool,
     /// What the agent last wrote to its status file (hooks, plugin or notify), and when the
     /// app saw it. Once an agent reports, its report wins over the activity guess.
     file_status: Option<String>,
@@ -84,6 +87,7 @@ impl Activity {
             input_at: None,
             submit_at: None,
             held: None,
+            plain: false,
             file_status: None,
             file_mtime: None,
             file_at: Instant::now(),
@@ -251,6 +255,7 @@ async fn add_project(app: State<'_, App>, path: String, distro: Option<String>, 
 #[tauri::command]
 async fn save_settings(app: State<'_, App>, settings: Settings) -> CmdResult<()> {
     let mut st = app.state.lock().unwrap();
+    raya_core::usage::set_enabled(settings.claude_usage);
     st.settings = settings;
     app.save(&st)
 }
@@ -689,8 +694,13 @@ fn spawn_terminal(
                     // bring the entry back (the task would show "waiting" forever).
                     let mut map = app.activity.lock().unwrap();
                     if let Some(a) = map.get_mut(tid) {
-                        a.last_output = Instant::now();
-                        if a.scan.feed(&bytes) {
+                        let echo = a.plain
+                            && a.input_at.is_some_and(|t| t.elapsed() < Duration::from_millis(200))
+                            && a.submit_at.is_none_or(|s| Some(s) < a.input_at);
+                        if !echo {
+                            a.last_output = Instant::now();
+                        }
+                        if a.scan.feed(&bytes) && !a.plain {
                             a.bell = true;
                         }
                     }
@@ -768,8 +778,14 @@ async fn open_task_terminal(
         }
     }
     let launch = tasks::task_launch(&project, &task, task.started, shared_folder).map_err(err)?;
-    let by_activity = task.agent != Agent::Shell && !task.agent.has_hooks();
+    // A plain terminal is followed by its activity too (someone may run an agent in it by hand).
+    let by_activity = task.agent == Agent::Shell || !task.agent.has_hooks();
     spawn_terminal(&handle, &app, &term_id, launch, cols, rows, on_data, Some(task_id.clone()), by_activity)?;
+    if task.agent == Agent::Shell {
+        if let Some(a) = app.activity.lock().unwrap().get_mut(&task_id) {
+            a.plain = true;
+        }
+    }
     // Every agent may write its state to the status file (Claude Code always does).
     if task.agent != Agent::Shell {
         if let Ok(file) = tasks::status_file(&project.location, &task.id) {
@@ -817,6 +833,8 @@ async fn open_shell(
         let folder = task.as_ref().map(|t| t.worktree.clone()).unwrap_or_else(|| p.location.path().to_string());
         (p.location.clone(), folder, task)
     };
+    // The browser helper ($BROWSER) may not be there yet if no task terminal opened on this side.
+    let _ = raya_core::links::prepare_open(&location);
     let launch = tasks::shell_launch(&location, &folder, task.as_ref());
     spawn_terminal(&handle, &app, &term_id, launch, cols, rows, on_data, None, false)
 }
@@ -886,6 +904,80 @@ fn pty_write(app: State<'_, App>, id: String, data: String) -> CmdResult<()> {
         }
     }
     app.pty.write(&id, data.as_bytes()).map_err(err)
+}
+
+/// How much of the Claude plan's session and weekly limits is used, from the last report a
+/// Claude task's status line kept (WSL distros and Linux). None: off, or nothing reported yet.
+#[tauri::command]
+async fn claude_usage(app: State<'_, App>) -> CmdResult<Option<raya_core::usage::ClaudeUsage>> {
+    let sides: Vec<Location> = {
+        let st = app.state.lock().unwrap();
+        if !st.settings.claude_usage {
+            return Ok(None);
+        }
+        let mut seen = HashSet::new();
+        st.projects
+            .iter()
+            .map(|p| p.location.clone())
+            .filter(|l| !matches!(l, Location::Windows { .. }) && seen.insert(side_key(l)))
+            .collect()
+    };
+    Ok(raya_core::usage::read(&sides))
+}
+
+#[derive(Serialize)]
+struct GitRefresh {
+    project: Project,
+    tasks: Vec<Task>,
+}
+
+/// A project added as a plain folder that has since become a git repository with a commit
+/// (`git init` by hand or by an agent): it turns into a git project, and its tasks, which work
+/// in the folder itself, follow the branch checked out there. None: nothing changed.
+/// Cheap (one `git` call), and only asked for projects without git, on a few events.
+#[tauri::command]
+async fn project_refresh_git(app: State<'_, App>, project_id: String) -> CmdResult<Option<GitRefresh>> {
+    let project = {
+        let st = app.state.lock().unwrap();
+        st.projects.iter().find(|p| p.id == project_id).cloned().ok_or("projeto não encontrado")?
+    };
+    if project.git {
+        return Ok(None);
+    }
+    let Ok(info) = git::repo_info(&project.location) else { return Ok(None) };
+    // The repository must be the folder itself, not a parent of it.
+    let norm = |p: &str| p.trim_end_matches(['/', '\\']).replace('\\', "/").to_lowercase();
+    if norm(&info.toplevel) != norm(project.location.path()) || !git::has_commits(&project.location) {
+        return Ok(None);
+    }
+    let mut st = app.state.lock().unwrap();
+    let Some(p) = st.projects.iter_mut().find(|p| p.id == project_id) else { return Ok(None) };
+    p.git = true;
+    p.base_branch = info.branch.clone();
+    let project = p.clone();
+    let path = project.location.path().to_string();
+    let mut changed = Vec::new();
+    for t in st.tasks.iter_mut().filter(|t| t.project_id == project_id && t.draft.is_none() && t.worktree == path) {
+        t.in_project = true;
+        t.branch = info.branch.clone();
+        changed.push(t.clone());
+    }
+    app.save(&st)?;
+    Ok(Some(GitRefresh { project, tasks: changed }))
+}
+
+/// Opens an http(s) address in the default browser (links clicked in a terminal).
+#[tauri::command]
+fn open_url(url: String) -> CmdResult<()> {
+    let web = url.starts_with("http://") || url.starts_with("https://");
+    if !web || url.chars().any(|c| c.is_control() || c == '"') {
+        return Err("endereço inválido".into());
+    }
+    #[cfg(windows)]
+    let opened = std::process::Command::new("explorer.exe").arg(&url).spawn();
+    #[cfg(not(windows))]
+    let opened = std::process::Command::new("xdg-open").arg(&url).spawn();
+    opened.map(|_| ()).map_err(err)
 }
 
 #[tauri::command]
@@ -1106,7 +1198,8 @@ fn start_status_watcher(handle: AppHandle) {
                 } else if a.last_output.elapsed() < QUIET_AFTER {
                     ("working".to_string(), false)
                 } else if statuses.get(task_id).map(String::as_str) == Some("working") {
-                    ("waiting".to_string(), false)
+                    // A plain terminal that went quiet is just idle, not asking anything.
+                    (if a.plain { "idle" } else { "waiting" }.to_string(), false)
                 } else {
                     continue;
                 };
@@ -1189,6 +1282,7 @@ pub fn run() {
             };
             let store = Store::new(&dir);
             let mut state = store.load();
+            raya_core::usage::set_enabled(state.settings.claude_usage);
             // Older lists: give every project its columns and every task its card's place.
             if board::migrate(&mut state) {
                 let _ = store.save(&state);
@@ -1235,6 +1329,9 @@ pub fn run() {
             open_vscode,
             available_agents,
             current_branch,
+            open_url,
+            claude_usage,
+            project_refresh_git,
             agent_install_command,
             agent_install,
             save_settings,

@@ -104,6 +104,10 @@
       <span id="t-hooks">{t("set.agentHooks")}<small>{t("set.agentHooksHint")}</small></span>
       <button type="button" class="switch" role="switch" aria-checked={draft.agent_hooks} aria-labelledby="t-hooks" onclick={() => (draft.agent_hooks = !draft.agent_hooks)}></button>
     </div>
+    <div class="toggle">
+      <span id="t-usage">{t("set.claudeUsage")}<small>{t("set.claudeUsageHint")}</small></span>
+      <button type="button" class="switch" role="switch" aria-checked={draft.claude_usage} aria-labelledby="t-usage" onclick={() => (draft.claude_usage = !draft.claude_usage)}></button>
+    </div>
     <div class="toggle" class:hidden={updater.store}>
       <span id="t-auto">{t("set.autoUpdate")}<small>{t("set.autoUpdateHint")}</small></span>
       <button type="button" class="switch" role="switch" aria-checked={draft.auto_update} aria-labelledby="t-auto" onclick={() => (draft.auto_update = !draft.auto_update)}></button>

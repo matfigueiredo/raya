@@ -12,7 +12,7 @@
   import DiffModal from "./lib/DiffModal.svelte";
   import SettingsDialog from "./lib/SettingsDialog.svelte";
   import CommandPalette, { type PaletteItem } from "./lib/CommandPalette.svelte";
-  import { api, agentLabel, errorText, locationLabel, type Column, type FileChange, type LinkLogEntry, type LinkView, type Project, type Status, type Task } from "./lib/api";
+  import { api, agentLabel, errorText, locationLabel, type ClaudeUsage, type Column, type FileChange, type LinkLogEntry, type LinkView, type Project, type Status, type Task } from "./lib/api";
   import { settings } from "./lib/settings.svelte";
   import { isPreview } from "./lib/env";
   import { i18n, t } from "./lib/i18n.svelte";
@@ -115,6 +115,19 @@
   let changesError = $state("");
   let busyAction = $state("");
   let memory = $state<number | null>(null);
+  let claudeUsage = $state<ClaudeUsage | null>(null);
+  const pct = (n: number) => Math.round(n);
+  const level = (n: number) => (n >= 95 ? "bad" : n >= 80 ? "warn" : "");
+  function usageTip(u: ClaudeUsage): string {
+    const lang = i18n.lang === "pt" ? "pt-BR" : "en";
+    const time = (s: number) => new Date(s * 1000).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" });
+    const day = (s: number) => new Date(s * 1000).toLocaleString(lang, { weekday: "short", hour: "2-digit", minute: "2-digit" });
+    const lines = [t("bar.claudeTip")];
+    if (u.session) lines.push(t("bar.claudeTipSession", { p: pct(u.session.used), at: time(u.session.resets_at) }));
+    if (u.week) lines.push(t("bar.claudeTipWeek", { p: pct(u.week.used), at: day(u.week.resets_at) }));
+    lines.push(t("bar.claudeTipRead", { at: time(u.updated) }));
+    return lines.join("\n");
+  }
   let toast = $state<{ text: string; bad: boolean; n: number } | null>(null);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   let termCounter = 0;
@@ -280,6 +293,23 @@
     } catch {}
   }
   const cycleMode = () => setMode(MODES[(MODES.indexOf(mode) + 1) % MODES.length]);
+
+  /** A project without git that has become a repository: it gets git from now on. */
+  const refreshingGit = new Set<string>();
+  function refreshGit(p: Project) {
+    if (isPreview || refreshingGit.has(p.id)) return;
+    refreshingGit.add(p.id);
+    api
+      .projectRefreshGit(p.id)
+      .then((r) => {
+        if (!r) return;
+        const i = projects.findIndex((x) => x.id === r.project.id);
+        if (i >= 0) projects[i] = r.project;
+        r.tasks.forEach(replaceTask);
+      })
+      .catch(() => {})
+      .finally(() => refreshingGit.delete(p.id));
+  }
 
   // ---------- Raias ----------
   function replaceTask(next: Task) {
@@ -1034,6 +1064,12 @@
     const un: Array<() => void> = [];
     listen<{ task_id: string; status: Status }>("task-status", (ev) => {
       statuses[ev.payload.task_id] = ev.payload.status;
+      // An agent in a folder without git may have just made it a repository.
+      if (ev.payload.status !== "working") {
+        const tk = tasks.find((x) => x.id === ev.payload.task_id);
+        const p = tk && projects.find((x) => x.id === tk.project_id);
+        if (p && !p.git) refreshGit(p);
+      }
       if (ev.payload.task_id === selectedTaskId && changesShown) refreshChanges();
     }).then((u) => un.push(u));
     listen<{ task_id: string; column: string; column_since: number; pinned: boolean }>("task-column", (ev) => {
@@ -1077,6 +1113,28 @@
     };
     tickMem();
     const memTimer = setInterval(tickMem, 5000);
+    // Claude's plan usage: a small local file, read twice a minute while the window shows.
+    const tickUsage = () => {
+      if (document.hidden) return;
+      if (!settings.claude_usage) {
+        claudeUsage = null;
+        return;
+      }
+      api
+        .claudeUsage()
+        .then((u) => (claudeUsage = u))
+        .catch(() => {});
+    };
+    tickUsage();
+    const usageTimer = setInterval(tickUsage, 30000);
+    window.addEventListener("focus", tickUsage);
+    un.push(() => {
+      clearInterval(usageTimer);
+      window.removeEventListener("focus", tickUsage);
+    });
+    const onFocus = () => projects.filter((p) => !p.git).forEach(refreshGit);
+    window.addEventListener("focus", onFocus);
+    un.push(() => window.removeEventListener("focus", onFocus));
     const changesTimer = setInterval(() => {
       if (!document.hidden && changesShown) refreshChanges();
     }, 4000);
@@ -1334,7 +1392,6 @@
           <div class="taskbar mono">
             {#if selectedTask.branch}<span class="hl">{selectedTask.branch}</span>{/if}
             <span title={selectedTask.worktree}>{selectedTask.worktree}</span>
-            <span>{t("task.port")} <span class="hl">{selectedTask.port}</span></span>
             <span>{selectedProject ? locationLabel(selectedProject.location) : ""}</span>
           </div>
         {/if}
@@ -1677,6 +1734,17 @@
     {#if platform.os !== "windows"}{:else if wslDistro}<span><span class="ok">●</span> WSL {wslDistro}</span>{:else}<span>{t("bar.noWsl")}</span>{/if}
     <span>{runningAgents === 1 ? t("bar.agent") : t("bar.agents", { n: runningAgents })}</span>
     {#if waitingCount > 0}<span class="warn">{t("bar.waiting", { n: waitingCount })}</span>{/if}
+    {#if claudeUsage && settings.claude_usage}
+      <span class="usage" use:tip={usageTip(claudeUsage)}>
+        <span class="u-name">Claude</span>
+        {#if claudeUsage.session}
+          <span class="u-item {level(claudeUsage.session.used)}">{t("bar.claudeSession")} <i class="u-bar"><b style="width:{pct(claudeUsage.session.used)}%"></b></i> {pct(claudeUsage.session.used)}%</span>
+        {/if}
+        {#if claudeUsage.week}
+          <span class="u-item {level(claudeUsage.week.used)}">{t("bar.claudeWeek")} <i class="u-bar"><b style="width:{pct(claudeUsage.week.used)}%"></b></i> {pct(claudeUsage.week.used)}%</span>
+        {/if}
+      </span>
+    {/if}
     <span class="mem" use:tip={t("bar.memHint")}>{memory === null ? "" : t("bar.mem", { n: memory })}</span>
   </footer>
 
@@ -3310,6 +3378,50 @@
   }
   .mem {
     margin-left: auto;
+  }
+  .usage {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    cursor: default;
+  }
+  .usage + .mem {
+    margin-left: 0;
+  }
+  .u-name {
+    color: var(--text-2);
+  }
+  .u-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-variant-numeric: tabular-nums;
+  }
+  .u-bar {
+    width: 34px;
+    height: 4px;
+    border-radius: 4px;
+    background: var(--line-2);
+    overflow: hidden;
+  }
+  .u-bar b {
+    display: block;
+    height: 100%;
+    border-radius: 4px;
+    background: var(--mint);
+  }
+  .u-item.warn {
+    color: var(--amber);
+  }
+  .u-item.warn .u-bar b {
+    background: var(--amber);
+  }
+  .u-item.bad {
+    color: var(--red);
+  }
+  .u-item.bad .u-bar b {
+    background: var(--red);
   }
   .update {
     position: fixed;

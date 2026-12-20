@@ -4,6 +4,7 @@
   import { Terminal } from "@xterm/xterm";
   import { FitAddon } from "@xterm/addon-fit";
   import { WebglAddon } from "@xterm/addon-webgl";
+  import { WebLinksAddon } from "@xterm/addon-web-links";
   import "@xterm/xterm/css/xterm.css";
   import { api, errorText } from "./api";
   import { isPreview } from "./env";
@@ -25,6 +26,10 @@
   const fontSize = (base: number, z: number) => Math.max(4, Math.round(base * z * 4) / 4);
 
   let host: HTMLDivElement;
+
+  function openLink(uri: string) {
+    if (/^https?:\/\//i.test(uri)) api.openUrl(uri).catch(() => {});
+  }
   let term: Terminal | undefined;
   let fit: FitAddon | undefined;
 
@@ -80,6 +85,9 @@
       cursorBlink: true,
       scrollback: 5000,
       allowProposedApi: true,
+      // Links an agent prints as hyperlinks (OSC 8) open in the browser on click, with no
+      // confirmation (the default asks, then the webview refuses to open a window).
+      linkHandler: { activate: (_e, uri) => openLink(uri), allowNonHttpProtocols: false },
       theme: {
         background: "#0B0D10",
         foreground: "#C9CED6",
@@ -106,6 +114,8 @@
     });
     fit = new FitAddon();
     term.loadAddon(fit);
+    // Plain http(s) addresses in the output open on click too.
+    term.loadAddon(new WebLinksAddon((_e, uri) => openLink(uri)));
     term.open(host);
     if (!isPreview) {
       try {

@@ -148,6 +148,19 @@ export interface NewTaskInput {
   in_project?: boolean;
 }
 
+/** One limit window: percent used and when it starts over (seconds since 1970). */
+export interface UsageWindow {
+  used: number;
+  resets_at: number;
+}
+export interface ClaudeUsage {
+  /** The 5-hour session limit. */
+  session: UsageWindow | null;
+  /** The weekly limit. */
+  week: UsageWindow | null;
+  updated: number;
+}
+
 export interface StartOptions {
   /** null: the branch choice saved with the idea. "" or a name: like the new-task dialog. */
   branch: string | null;
@@ -202,6 +215,13 @@ export const api = {
   ptyWrite: (id: string, data: string) => invoke<void>("pty_write", { id, data }),
   ptyResize: (id: string, cols: number, rows: number) => invoke<void>("pty_resize", { id, cols, rows }),
   ptyKill: (id: string) => invoke<void>("pty_kill", { id }),
+  /** A plain project that became a git repository since: the project and its tasks, updated. */
+  projectRefreshGit: (projectId: string) =>
+    invoke<{ project: Project; tasks: Task[] } | null>("project_refresh_git", { projectId }),
+  /** The Claude plan's usage, from the last report of a Claude task (null: off or none yet). */
+  claudeUsage: () => invoke<ClaudeUsage | null>("claude_usage"),
+  /** Opens an http(s) address in the default browser. */
+  openUrl: (url: string) => invoke<void>("open_url", { url }),
   taskChanges: (taskId: string) => invoke<FileChange[]>("task_changes", { taskId }),
   taskDiff: (taskId: string) => invoke<string>("task_diff", { taskId }),
   taskMerge: (taskId: string) => invoke<string>("task_merge", { taskId }),

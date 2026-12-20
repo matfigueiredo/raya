@@ -233,6 +233,8 @@ pub struct Settings {
     /// Keep small status hooks in the user's Gemini CLI and OpenCode setup, so their cards
     /// move by themselves in Raias. Off: Raya takes them out and does not put them back.
     pub agent_hooks: bool,
+    /// Show how much of the Claude plan's session and weekly limits is used, in the status bar.
+    pub claude_usage: bool,
 }
 
 impl Default for Settings {
@@ -247,6 +249,7 @@ impl Default for Settings {
             notifications: true,
             auto_update: true,
             agent_hooks: true,
+            claude_usage: true,
         }
     }
 }
