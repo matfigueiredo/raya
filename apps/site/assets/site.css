@@ -158,8 +158,8 @@ p code, li code, dd code, .prose code {
 .app kbd { font-size: 10.5px; padding: 2px 6px; border: 1px solid #2A2F37; border-radius: 4px; color: var(--muted); }
 .app__title { height: 42px; flex: none; display: flex; align-items: center; gap: 16px; padding-left: 14px; border-bottom: 1px solid var(--border); background: var(--panel); }
 .app__brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
-.seg { display: flex; padding: 2px; border: 1px solid #2A2F37; border-radius: 8px; background: var(--raised); }
-.seg__btn { padding: 4px 12px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: 400 11.5px/1.45 var(--sans); cursor: pointer; transition: background-color .2s ease, color .2s ease; }
+.seg { flex: none; display: flex; padding: 2px; border: 1px solid #2A2F37; border-radius: 8px; background: var(--raised); }
+.seg__btn { white-space: nowrap; padding: 4px 12px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: 400 11.5px/1.45 var(--sans); cursor: pointer; transition: background-color .2s ease, color .2s ease; }
 .seg__btn:hover { color: var(--text); }
 .seg__btn[aria-pressed="true"] { background: #2A2F37; color: var(--text); font-weight: 500; }
 .seg__btn:focus-visible { outline-offset: 1px; }
