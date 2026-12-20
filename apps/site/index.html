@@ -12,8 +12,8 @@
 <meta property="og:description" data-i18n-content="meta.description" content="Raya is a light desktop app for running several coding agents at once on Windows, WSL and Linux. Each task gets its own git worktree, branch and terminal.">
 <link rel="icon" type="image/svg+xml" href="assets/raya-logo-cor.svg">
 <link rel="preload" href="assets/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="assets/site.css?v=0.5.1-2">
-<script src="assets/site.js?v=0.5.1-2" defer></script>
+<link rel="stylesheet" href="assets/site.css?v=0.5.1-3">
+<script src="assets/site.js?v=0.5.1-3" defer></script>
 </head>
 <body>
 <a class="skip" href="#main" data-i18n="nav.skip">Skip to content</a>
@@ -47,6 +47,7 @@
 <section class="hero">
   <div class="wrap">
     <div class="hero__copy">
+      <a class="rust-badge" href="#light"><span class="rust-badge__crab" aria-hidden="true">🦀</span><span data-i18n="hero.rust">Written in Rust</span><span class="rust-badge__sep" aria-hidden="true"></span><span class="rust-badge__more" data-i18n="hero.rustMore">around 100 MB idle</span></a>
       <h1 data-i18n="hero.title" data-i18n-linux="hero.titleLinux">Run coding agents in parallel on Windows and WSL.</h1>
       <p class="lead" data-i18n="hero.sub">Each task gets its own git worktree, branch and terminal. Put Claude Code on three tasks, keep working on a fourth, and review every change when it’s ready.</p>
       <div class="dl dl--win">
@@ -66,7 +67,7 @@
         <div class="cmd"><span class="cmd__label" data-i18n="dl.cmd">Or in the terminal:</span><code class="cmd__code">curl -fsSL https://useraya.io/install.sh | sh</code><button type="button" class="cmd__copy" data-copy="curl -fsSL https://useraya.io/install.sh | sh" data-i18n="dl.copy">Copy</button></div>
         <p class="dl-other" data-i18n="dl.toWindows">Also for Windows: <a href="/download/Raya-setup.exe" download>installer</a> · <a href="https://apps.microsoft.com/detail/9NC7S6DTB6CP">Microsoft Store</a></p>
       </div>
-      <p class="hero__meta"><span data-i18n="hero.meta">Written in Rust</span> · <a class="hero__gh" href="https://github.com/matfigueiredo/raya" target="_blank" rel="noopener"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span data-i18n="hero.code">Open source on GitHub</span></a></p>
+      <p class="hero__meta"><a class="hero__gh" href="https://github.com/matfigueiredo/raya" target="_blank" rel="noopener"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span data-i18n="hero.code">Open source on GitHub</span></a></p>
     </div>
   </div>
 
@@ -514,17 +515,22 @@
 </section>
 
 <!-- Light -->
-<section class="sec light">
+<section class="sec light" id="light">
   <div class="wrap split">
-    <h2 data-i18n="light.title">Light enough to leave open all day</h2>
+    <div>
+      <p class="kicker" data-i18n="light.kicker">Written in Rust</p>
+      <h2 data-i18n="light.title">Light enough to leave open all day</h2>
+    </div>
     <div>
       <div class="prose">
         <p data-i18n="light.p1">Raya is written in Rust. It opens fast and stays out of your way while the agents do the heavy lifting.</p>
-        <p data-i18n="light.p2">Idle, it uses around 100 MB of RAM.</p>
+      </div>
+      <div class="figs">
+        <div class="fig"><b>Rust</b><span data-i18n="light.figCore">from the core up</span></div>
+        <div class="fig"><b>~100 MB</b><span data-i18n="light.figMem">of RAM, idle</span></div>
+        <div class="fig"><b>&lt; 3 MB</b><span data-i18n="light.figSize">to download</span></div>
       </div>
       <dl class="spec">
-        <div><dt data-i18n="light.core">Core</dt><dd>Rust</dd></div>
-        <div><dt data-i18n="light.mem">Memory</dt><dd data-i18n="light.memv">around 100 MB idle</dd></div>
         <div><dt data-i18n="light.plat">Platforms</dt><dd data-i18n="light.platv">Windows, WSL and Linux · Mac later</dd></div>
       </dl>
     </div>
