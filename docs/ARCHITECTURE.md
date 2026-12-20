@@ -1,14 +1,14 @@
-# Raya architecture (v0)
+# Raya architecture
 
-> Updated 2026-12-19, after the first working build. v0 targets the author's daily use on Windows 11 + WSL.
+> Updated 2026-12-20, for 0.4.0 (Windows, WSL and Linux).
 
 ## In one sentence
 
 A **Tauri v2** app with its core in **Rust** that opens real terminals (ConPTY on Windows, `wsl.exe` inside ConPTY
-for WSL), creates **one git worktree per task**, runs the agent (Claude Code, Codex) inside it, and learns the
-agent's state from the agent's own **hooks**.
+for WSL, a native PTY on Linux), creates **one git worktree per task**, runs the agent (Claude Code, Codex,
+Gemini CLI, OpenCode) inside it, and learns the agent's state from the agent's own **hooks and notifications**.
 
-![Architecture](img/arquitetura-v0.png)
+![Architecture of the first version](img/arquitetura-v0.png)
 
 ## Decisions
 
@@ -21,10 +21,10 @@ agent's state from the agent's own **hooks**.
 | Output to the UI | Tauri binary channel (`ipc::Channel` + raw bytes) | No JSON per chunk; the fast path for streams in Tauri v2. |
 | Git and worktrees | The user's own `git` CLI (not libgit2) | Respects their config and credentials; inside WSL it is Linux git. |
 | Worktree location | WSL: `~/raya/<project>/<task>` on the Linux disk. Windows: `%USERPROFILE%\raya\<project>\<task>` | The Linux disk avoids slow `/mnt/c` access. |
-| Agent state | Claude Code hooks (passed with `claude --settings <file>`) write `working` / `waiting` / `done` to `~/.raya/status/<task>`; the app polls that file (from Windows via `\\wsl.localhost\…`) | Verified on a real machine: `--settings` hooks fire and add to the user's own settings. Simple and works the same on both sides. |
-| App data | One JSON file in the app data folder | Enough for v0; move to SQLite when needed. |
-| Notifications | `tauri-plugin-notification` (Windows toast), only when the window is not focused | |
-| Updates (after v0) | `tauri-plugin-updater` + GitHub Releases | Tauri standard, signed. |
+| Agent state | Each agent reports through its own mechanism into one status file per task (`~/.raya/status/<task>`): `working` / `waiting` / `done`. The app polls that file (from Windows via `\\wsl.localhost\…`). | Exact, and no terminal scraping. See "Agent state" below. |
+| App data | One JSON file in the app data folder | Enough for now; move to SQLite when needed. |
+| Notifications | `tauri-plugin-notification`, only when the window is not focused | |
+| Updates | `tauri-plugin-updater` with a signed feed at `useraya.io/updates/latest.json` | Tauri standard, signed. |
 
 All WSL commands use `wsl.exe --exec` so arguments reach Linux as-is, without being re-parsed by a shell.
 
@@ -32,19 +32,48 @@ All WSL commands use `wsl.exe --exec` so arguments reach Linux as-is, without be
 
 1. **Create** (New task dialog): `git worktree add -b <branch> <dir> <base>` on the right side, copy `.env*` from
    the main checkout, reserve a free port (3100–3999), write the per-task Claude settings file.
-2. **Start the agent** in a ConPTY with `PORT` and `RAYA_TASK_ID` set (`WSLENV` forwards them into Linux):
-   optional dependency install → the agent with the task description as its first message (`claude --settings <file> '…'`,
+2. **Start the agent** in a terminal with `PORT`, `RAYA_TASK_ID`, `RAYA_STATUS_FILE` and `RAYA_AGENT` set (`WSLENV` forwards them into Linux):
+   optional dependency install → the agent with the task description as its first message, when there is one (`claude --settings <file> '…'`,
    `codex '…'`, `gemini --prompt-interactive '…'`, `opencode --prompt '…'`) → a normal login shell when the agent exits.
    Reopening a task resumes it (`claude --continue`, `codex resume --last`, `gemini --resume latest`, `opencode --continue`).
-3. **State**: `UserPromptSubmit`/`PostToolUse` → working, `Notification` → waiting for you, `Stop` → done.
-   Agents without such hooks (Codex, Gemini CLI, OpenCode) are read from terminal activity instead: output in the
-   last 2.5 s means working; silence after that, or a terminal bell (BEL), means waiting for you. Less exact than
-   hooks (typing also counts as output), but it works for any CLI agent.
+3. **State**: see "Agent state" below.
 4. **Review**: changes are `git diff --numstat <merge-base>` plus untracked files; "Open in VS Code" runs `code .`
    in the worktree (inside WSL this opens VS Code connected to WSL).
 5. **Deliver**: merge into the base branch in the main checkout (refuses if either side has uncommitted work), or
    push and `gh pr create --fill`.
 6. **Delete**: `git worktree remove --force`; the branch is kept.
+
+## Agent state
+
+Every agent launch gets `RAYA_STATUS_FILE` (where to write) and `RAYA_AGENT` (who is expected to write).
+
+| Agent | How it reports |
+|---|---|
+| Claude Code | Hooks passed per session with `claude --settings <file>`: `UserPromptSubmit`/`PostToolUse` → working, `Notification` → waiting, `Stop` → done. |
+| Codex | `-c notify=…` writes done; approval requests ring the terminal bell → waiting. |
+| Gemini CLI | `BeforeAgent` / `AfterAgent` / `Notification` hooks merged into `~/.gemini/settings.json`. |
+| OpenCode | A small plugin at `~/.config/opencode/plugins/raya-status.js`. |
+
+The Gemini and OpenCode entries are global files, so they check `RAYA_AGENT` and do nothing outside Raya's
+terminals. Settings has a switch that removes both.
+
+After a report, only what the user does can change the state without a new report: typing an answer after
+`waiting`, or pressing Enter after `done`, followed by sustained output, means working again. A plain terminal has
+no reports, so its state is a guess from activity, and **a guess never moves a card**.
+
+## Lanes (the board)
+
+Each project has a board (`Project.board`): ordered columns with a name, a color and an optional rule
+(`note`, `working`, `waiting`, `done`). The logic is pure Rust in `crates/raya-core/src/board.rs`.
+
+- A reported state moves the card to the column with the matching rule.
+- Dragging a card pins it where the user put it. Working or waiting clears the pin; done does not pull a pinned card.
+- A draft (a card in a `note` column) has no agent, branch or worktree. Moving it to a column that starts work
+  creates them and launches the agent.
+- Pull request state comes from `gh`, fetched only while a board shows it.
+
+The three views (Lanes, Tabs, Canvas) share one set of terminals. Switching views repositions them with CSS and
+never remounts them, because unmounting would end the terminal process.
 
 ## Repository layout
 
@@ -56,30 +85,34 @@ raya/
 │  │  └─ src-tauri/     Tauri shell in Rust (window, commands, status watcher, memory meter)
 │  └─ site/             Static landing page (EN/PT)
 ├─ crates/
-│  ├─ raya-core/        projects, tasks, JSON store, git, WSL bridge, launch commands, agent hooks
-│  └─ raya-pty/         terminals (ConPTY)
+│  ├─ raya-core/        projects, tasks, board, JSON store, git, WSL bridge, launch commands, agent hooks
+│  └─ raya-pty/         terminals (ConPTY on Windows, native PTY on Linux)
 └─ docs/
 ```
 
 Logic lives in the crates, outside the Tauri shell, so it can be tested without a window
-(`crates/raya-core/tests/wsl_smoke.rs` runs a full task round trip against a real WSL distro).
+(`crates/raya-core/tests/wsl_smoke.rs` runs a full task round trip against a real WSL distro, `local_smoke.rs` does the same on the machine's own disk).
 
-## The 100 MB goal
+## Staying light
 
 - On Windows, Tauri uses **WebView2**, a multi-process Chromium. Published numbers for idle Tauri apps on Windows
   sit around 70–120 MB including WebView2. Orca (Electron) has been measured at 400–800 MB with a few agents.
 - The status bar shows Raya's own memory: its process plus the WebView2 processes it started, not the terminals.
 - Tactics from day one: one window and one WebView, terminal scrollback capped at 5,000 lines, no heavy UI framework.
-- If real use lands far above the goal, the next step is drawing terminals in Rust (wgpu) and keeping the WebView
+- The board and the column editor are loaded only when opened, the per-minute clock runs only while a board is
+  visible, and nothing is polled while the window is hidden.
+- `scripts/measure.ps1` measures memory and idle CPU. 0.4.0 idle: about 206 MB private including WebView2, 0.5% of
+  one core. Every feature is measured before and after.
+- If real use lands far above that, the next step is drawing terminals in Rust (wgpu) and keeping the WebView
   for panels only. Measure first.
 
 ## Known risks
 
 1. Real memory use under load (see above).
-2. ConPTY quirks on older Windows builds; Windows 11 is the v0 target.
+2. ConPTY quirks on older Windows builds; Windows 11 is the main target.
 3. WSL2 forwards `localhost` to Windows by default; unusual network modes may need manual port forwarding.
 
-## Not in v0
+## Not yet
 
-Canvas view, hook-level status for Codex / Gemini / OpenCode, split view, signed installer and auto-update, native Linux, per-task databases,
-SSH/remote machines, mobile companion. All tracked as P1/P2 on the board.
+Split view, code-signed Windows installer, per-task databases, SSH/remote machines, macOS, mobile companion.
+Tracked as issues with P1/P2 labels.

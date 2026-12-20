@@ -44,30 +44,34 @@ const draft = (id: string, title: string, agent: string, mins: number) => ({
   started: false,
   draft: { branch: null, existing_branch: false, install_deps: true },
 });
+// Sample texts follow `?lang=en`, so screenshots can be taken in either language.
+const en = typeof location !== "undefined" && new URLSearchParams(location.search).get("lang") === "en";
+const L = (pt: string, enText: string) => (en ? enText : pt);
 const tasks = [
-  task("t1", "p1", "Pagamento via Pix no checkout", "claude", 3101, "pagamento-via-pix-no-checkout", "progress", 12),
-  task("t2", "p1", "Corrigir loop no login", "claude", 3102, "corrigir-loop-no-login", "waiting", 2),
-  task("t3", "p1", "Tipos da API", "codex", 3103, "tipos-da-api", "review", 25, { number: 142, state: "open", url: "", checked_at: 0 }),
-  task("t4", "p2", "Página de preços", "claude", 3104, "pagina-de-precos", "review", 40),
-  task("t5", "p1", "Frete grátis acima de R$ 200", "opencode", 3105, "frete-gratis", "review", 65),
-  task("t6", "p1", "Ajustar o header no mobile", "gemini", 3106, "header-mobile", "done", 1500, { number: 139, state: "merged", url: "", checked_at: 0 }),
-  task("t7", "p1", "Webhook do gateway de pagamento", "codex", 3107, "webhook-gateway", "progress", 4),
-  draft("t8", "Exportar pedidos em CSV", "codex", 1440),
-  draft("t9", "Tela de cupons no checkout", "claude", 180),
+  task("t1", "p1", L("Pagamento via Pix no checkout", "Pix payment at checkout"), "claude", 3101, L("pagamento-via-pix-no-checkout", "pix-payment-at-checkout"), "progress", 12),
+  task("t2", "p1", L("Corrigir loop no login", "Fix the login redirect loop"), "claude", 3102, L("corrigir-loop-no-login", "fix-login-redirect-loop"), "waiting", 2),
+  task("t3", "p1", L("Tipos da API", "API types"), "codex", 3103, L("tipos-da-api", "api-types"), "review", 25, { number: 142, state: "open", url: "", checked_at: 0 }),
+  task("t4", "p2", L("Página de preços", "Pricing page"), "claude", 3104, L("pagina-de-precos", "pricing-page"), "review", 40),
+  task("t5", "p1", L("Frete grátis acima de R$ 200", "Free shipping over $50"), "opencode", 3105, L("frete-gratis", "free-shipping"), "review", 65),
+  task("t6", "p1", L("Ajustar o header no mobile", "Fix the header on mobile"), "gemini", 3106, L("header-mobile", "mobile-header"), "done", 1500, { number: 139, state: "merged", url: "", checked_at: 0 }),
+  task("t7", "p1", L("Webhook do gateway de pagamento", "Payment gateway webhook"), "codex", 3107, "webhook-gateway", "progress", 4),
+  draft("t8", L("Exportar pedidos em CSV", "Export orders as CSV"), "codex", 1440),
+  draft("t9", L("Tela de cupons no checkout", "Coupons at checkout"), "claude", 180),
 ];
 
+const pad = (text: string) => text.padEnd(45, " ");
 export const previewOutput = [
-  "\x1b[32mdev@ubuntu\x1b[0m:\x1b[90m~/raya/shop-web/pagamento-via-pix-no-checkout$\x1b[0m claude\r\n\r\n",
-  "\x1b[90m╭────────────────────────────────────────────────────────────────╮\x1b[0m\r\n",
-  "\x1b[90m│\x1b[0m > Pagamento via Pix no checkout                                 \x1b[90m│\x1b[0m\r\n",
-  "\x1b[90m╰────────────────────────────────────────────────────────────────╯\x1b[0m\r\n\r\n",
-  "\x1b[32m●\x1b[0m Lendo src/checkout/PaymentStep.tsx\r\n",
-  "\x1b[32m●\x1b[0m Lendo src/api/payments.ts\r\n",
-  "\x1b[32m●\x1b[0m Editando src/api/payments.ts \x1b[32m+48\x1b[0m \x1b[31m-6\x1b[0m\r\n",
-  "\x1b[32m●\x1b[0m Rodando npm test -- payments\r\n",
-  "    \x1b[90m14 testes passaram\x1b[0m\r\n",
-  "\x1b[32m●\x1b[0m Editando src/checkout/PaymentStep.tsx \x1b[32m+73\x1b[0m \x1b[31m-12\x1b[0m\r\n",
-  "\x1b[33m◐\x1b[0m Criando src/checkout/PixQrCode.tsx …\r\n",
+  `\x1b[32mdev@ubuntu\x1b[0m:\x1b[90m~/raya/shop-web/${tasks[0].branch.slice(5)}$\x1b[0m claude\r\n\r\n`,
+  "\x1b[90m╭──────────────────────────────────────────────╮\x1b[0m\r\n",
+  `\x1b[90m│\x1b[0m ${pad("> " + tasks[0].title)}\x1b[90m│\x1b[0m\r\n`,
+  "\x1b[90m╰──────────────────────────────────────────────╯\x1b[0m\r\n\r\n",
+  `\x1b[32m●\x1b[0m ${L("Lendo", "Reading")} src/checkout/PaymentStep.tsx\r\n`,
+  `\x1b[32m●\x1b[0m ${L("Lendo", "Reading")} src/api/payments.ts\r\n`,
+  `\x1b[32m●\x1b[0m ${L("Editando", "Editing")} src/api/payments.ts \x1b[32m+48\x1b[0m \x1b[31m-6\x1b[0m\r\n`,
+  `\x1b[32m●\x1b[0m ${L("Rodando", "Running")} npm test -- payments\r\n`,
+  `    \x1b[90m${L("14 testes passaram", "14 tests passed")}\x1b[0m\r\n`,
+  `\x1b[32m●\x1b[0m ${L("Editando", "Editing")} src/checkout/PaymentStep.tsx \x1b[32m+73\x1b[0m \x1b[31m-12\x1b[0m\r\n`,
+  `\x1b[33m◐\x1b[0m ${L("Criando", "Creating")} src/checkout/PixQrCode.tsx …\r\n`,
 ].join("");
 
 if (isPreview) {
@@ -81,7 +85,7 @@ if (isPreview) {
           statuses: { t1: "working", t2: "waiting", t3: "done", t4: "idle", t5: "done", t6: "idle", t7: "working" },
           distros: ["Ubuntu-22.04"],
           links: new URLSearchParams(location.search).get("links") ? [{ id: "l1", from: "t1", to: "t2", msgs: 2, tokens: 75 }] : [],
-          handles: { t1: "pagamento-via-pix", t2: "corrigir-loop", t3: "tipos-api", t4: "pagina-precos" },
+          handles: { t1: L("pagamento-via-pix", "pix-payment"), t2: L("corrigir-loop", "fix-login-loop"), t3: L("tipos-api", "api-types"), t4: L("pagina-precos", "pricing-page") },
           links_paused: false,
           settings: { language: new URLSearchParams(location.search).get("lang") ?? "auto", ui_font: "Inter", term_font: "JetBrains Mono", term_font_size: 13, default_agent: "claude", install_deps: true, notifications: true, auto_update: true, agent_hooks: true },
         };
@@ -92,16 +96,16 @@ if (isPreview) {
           { path: "src/checkout/PixQrCode.tsx", added: null, removed: null, kind: "new" },
         ];
       case "list_branches":
-        return ["main", "feat/novo-checkout", "fix/login-timeout"];
+        return ["main", L("feat/novo-checkout", "feat/new-checkout"), "fix/login-timeout"];
       case "link_log":
         return [
-          { dir: "to", text: "[from @pagamento-via-pix via Raya; your final reply goes back to them] Corrija o loop de login quando o token expira.", tokens: 40, at: 0 },
-          { dir: "from", text: "@corrigir-loop finished (1m 12s):\nO refresh do token agora roda uma vez só. 3 testes passando.", tokens: 35, at: 0 },
+          { dir: "to", text: `[from @${L("pagamento-via-pix", "pix-payment")} via Raya; your final reply goes back to them] ${L("Corrija o loop de login quando o token expira.", "Fix the login loop when the token expires.")}`, tokens: 40, at: 0 },
+          { dir: "from", text: `@${L("corrigir-loop", "fix-login-loop")} finished (1m 12s):\n${L("O refresh do token agora roda uma vez só. 3 testes passando.", "The token refresh now runs only once. 3 tests passing.")}`, tokens: 35, at: 0 },
         ];
       case "link_create":
-        return { links: [{ id: "l1", from: "t1", to: "t2", msgs: 0, tokens: 0 }], handles: { t1: "pagamento-via-pix", t2: "corrigir-loop" } };
+        return { links: [{ id: "l1", from: "t1", to: "t2", msgs: 0, tokens: 0 }], handles: { t1: L("pagamento-via-pix", "pix-payment"), t2: L("corrigir-loop", "fix-login-loop") } };
       case "memory_mb":
-        return 74;
+        return 125; // what the real app showed with four tasks open
       case "available_agents":
         return ["claude", "codex", "gemini", "opencode"];
       case "task_move": {

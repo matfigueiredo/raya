@@ -1019,7 +1019,7 @@
         if (view === "canvas") {
           openTask(tasks[1]);
           openShell();
-          notes = [{ id: "n1", text: "Plano\n- webhook de pagamento\n- testes\n- revisar antes do merge", x: 0, y: 0, w: 250, h: 190 }];
+          notes = [{ id: "n1", text: i18n.lang === "en" ? "Plan\n- payment webhook\n- tests\n- review before merging" : "Plano\n- webhook de pagamento\n- testes\n- revisar antes do merge", x: 0, y: 0, w: 250, h: 190 }];
           previews = [{ id: "p1", url: "http://localhost:3101/", taskPort: 3101, nonce: 0, state: "up", editing: false, draft: "", x: 0, y: 0, w: 420, h: 300 }];
           setMode("canvas");
           arrange();
