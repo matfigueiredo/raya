@@ -191,6 +191,20 @@ pub struct Task {
     /// branch of its own. Deleting the task never touches the folder.
     #[serde(default)]
     pub in_project: bool,
+    /// Waits for another task to reach the project's base branch: then a backlog card starts by
+    /// itself, and an agent already working is told once to bring the base in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<After>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct After {
+    /// The task waited for.
+    pub task: String,
+    /// The base branch's commit when the wait began: that task's work already in it then
+    /// does not count as arriving.
+    #[serde(default)]
+    pub base: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]

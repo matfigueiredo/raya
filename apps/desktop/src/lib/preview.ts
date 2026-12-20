@@ -57,7 +57,7 @@ const tasks = [
   task("t6", "p1", L("Ajustar o header no mobile", "Fix the header on mobile"), "antigravity", 3106, L("header-mobile", "mobile-header"), "done", 1500, { number: 139, state: "merged", url: "", checked_at: 0 }),
   task("t7", "p1", L("Webhook do gateway de pagamento", "Payment gateway webhook"), "codex", 3107, "webhook-gateway", "progress", 4),
   draft("t8", L("Exportar pedidos em CSV", "Export orders as CSV"), "codex", 1440),
-  draft("t9", L("Tela de cupons no checkout", "Coupons at checkout"), "claude", 180),
+  { ...draft("t9", L("Tela de cupons no checkout", "Coupons at checkout"), "claude", 180), after: { task: "t3", base: "" } },
 ];
 
 const pad = (text: string) => text.padEnd(45, " ");
@@ -117,6 +117,8 @@ if (isPreview) {
       }
       case "current_branch":
         return "main";
+      case "base_status":
+        return { behind: { t1: 2, t7: 1 }, ready: [], told: [] };
       case "agent_install_command":
         // The same commands the app uses on WSL/Linux.
         return {

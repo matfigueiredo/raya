@@ -11,6 +11,8 @@
     projects: Project[];
     tasks: Task[];
     statuses: Record<string, Status>;
+    /** Task id → new commits on the base branch that the task does not have yet. */
+    behind?: Record<string, number>;
     selectedId: string | null;
     onProject: (id: string) => void;
     onOpen: (task: Task) => void;
@@ -20,8 +22,16 @@
     onAddDraft: () => void;
     onNewTask: () => void;
     onEditColumns: () => void;
+    onStopWaiting?: (task: Task) => void;
   }
-  let { project, projects, tasks, statuses, selectedId, onProject, onOpen, onMove, onStart, onStartNow, onAddDraft, onNewTask, onEditColumns }: Props = $props();
+  let { project, projects, tasks, statuses, behind = {}, selectedId, onProject, onOpen, onMove, onStart, onStartNow, onAddDraft, onNewTask, onEditColumns, onStopWaiting }: Props = $props();
+  /** How many cards wait for each task. */
+  let waiters = $derived.by(() => {
+    const n: Record<string, number> = {};
+    for (const tk of tasks) if (tk.after) n[tk.after.task] = (n[tk.after.task] ?? 0) + 1;
+    return n;
+  });
+  const titleOf = (id: string) => tasks.find((x) => x.id === id)?.title ?? "";
 
   onMount(useClock);
 
@@ -239,13 +249,25 @@
                 {:else}
                   <span class="branch mono">{tk.draft ? t("raias.noBranch") : !project.git ? t("raias.inFolder") : tk.branch}</span>
                 {/if}
-                <span class="st"><span class="dot {tk.draft ? 'idle' : st}"></span>{agentLabel[tk.agent]} · {tk.draft ? t("raias.notStarted") : t(`status.${st}`)}</span>
-                <span class="foot"><span>{ago(tk)}</span>{#if pr}<span class="pr {tk.pr?.state}">{pr}</span>{/if}</span>
+                {#if tk.after}
+                  <span class="chip wait">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+                    <span>{t("raias.waitsFor", { task: titleOf(tk.after.task) })}</span>
+                  </span>
+                {:else if !tk.draft && behind[tk.id]}
+                  <span class="chip behind" use:tip={behind[tk.id] === 1 ? t("base.behind1", { base: project.base_branch }) : t("base.behindN", { n: behind[tk.id], base: project.base_branch })}>
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>
+                    <span class="mono">{project.base_branch} +{behind[tk.id]}</span>
+                  </span>
+                {/if}
+                <span class="st"><span class="dot {tk.draft ? 'idle' : st}"></span>{agentLabel[tk.agent]} · {tk.draft ? (tk.after ? t("raias.autoStart") : t("raias.notStarted")) : t(`status.${st}`)}</span>
+                <span class="foot"><span>{ago(tk)}</span>{#if waiters[tk.id]}<span class="pr waiting">{waiters[tk.id] === 1 ? t("raias.waiting1") : t("raias.waitingN", { n: waiters[tk.id] })}</span>{:else if pr}<span class="pr {tk.pr?.state}">{pr}</span>{/if}</span>
               </button>
               <button class="more" aria-label={t("raias.moveTo")} use:tip={t("raias.moveTo")} aria-haspopup="menu" aria-expanded={menuFor === tk.id} onclick={(e) => toggleMenu(e, tk)}>⋯</button>
               {#if menuFor === tk.id}
                 <div class="menu lane-menu" role="menu" tabindex="-1" style="left:{menuPos.x}px;top:{menuPos.y}px" onkeydown={menuKey}>
                   {#if tk.draft}<button role="menuitem" class="strong" onclick={() => (closeMenu(), onStart(tk))}>{t("raias.start")}</button>{/if}
+                  {#if tk.after && onStopWaiting}<button role="menuitem" onclick={() => (closeMenu(), onStopWaiting(tk))}>{t("raias.stopWaiting")}</button>{/if}
                   {#each menuCols(tk) as c (c.id)}
                     <button role="menuitem" onclick={() => menuMove(tk, c.id)}><span class="cdot" style="background:{c.color}"></span>{colName(c)}</button>
                   {/each}
@@ -456,6 +478,41 @@
     border-radius: 5px;
     background: var(--blue-bg);
     color: var(--blue-text);
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    align-self: flex-start;
+    max-width: 100%;
+    padding: 2px 7px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 500;
+  }
+  .chip span {
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    line-height: 1.35;
+  }
+  .chip svg {
+    flex-shrink: 0;
+    align-self: flex-start;
+    margin-top: 2px;
+  }
+  .chip.behind {
+    background: var(--blue-bg);
+    color: var(--blue-text);
+  }
+  .chip.wait {
+    background: #221c12;
+    color: var(--amber);
+  }
+  .pr.waiting {
+    background: #221c12;
+    color: var(--amber);
   }
   .pr.merged {
     background: var(--mint-bg);

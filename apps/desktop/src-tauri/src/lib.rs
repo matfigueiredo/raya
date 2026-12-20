@@ -285,9 +285,25 @@ async fn list_branches(app: State<'_, App>, project_id: String) -> CmdResult<Vec
 #[tauri::command]
 async fn create_task(app: State<'_, App>, input: NewTask) -> CmdResult<Task> {
     if input.draft {
+        // Waiting for another task: remember where the base branch is now, so only that
+        // task's work arriving later counts.
+        let wait = match input.after.as_deref() {
+            Some(id) => {
+                let project = app.state.lock().unwrap().projects.iter().find(|p| p.id == input.project_id).cloned().ok_or("projeto não encontrado")?;
+                let base = git::commit_of(&project.location, &project.base_branch).unwrap_or_default();
+                Some(raya_core::After { task: id.to_string(), base })
+            }
+            None => None,
+        };
         let mut st = app.state.lock().unwrap();
         let project = st.projects.iter().find(|p| p.id == input.project_id).cloned().ok_or("projeto não encontrado")?;
-        let task = tasks::create_draft(&project, &input);
+        let mut task = tasks::create_draft(&project, &input);
+        if let Some(w) = wait {
+            if !st.tasks.iter().any(|t| t.id == w.task && t.project_id == project.id && t.draft.is_none()) {
+                return Err("a tarefa escolhida para esperar não existe mais".into());
+            }
+            task.after = Some(w);
+        }
         st.tasks.push(task.clone());
         app.save(&st)?;
         return Ok(task);
@@ -366,6 +382,7 @@ fn start_draft(app: &App, task_id: &str, branch: Option<String>, existing_branch
         install_deps,
         draft: false,
         in_project,
+        after: None,
     };
     let mut task = tasks::start_draft(&snapshot, &project, &card, &input).map_err(err)?;
     let mut st = app.state.lock().unwrap();
@@ -1024,6 +1041,104 @@ async fn task_diff(app: State<'_, App>, task_id: String) -> CmdResult<String> {
     git::diff(&task_location(&project, &task), &project.base_branch).map_err(err)
 }
 
+#[derive(Serialize, Default)]
+struct BaseStatus {
+    /// Commits the base branch has that the task's branch does not (only tasks behind).
+    behind: HashMap<String, u32>,
+    /// Backlog cards whose awaited task reached the base: the window starts them.
+    ready: Vec<String>,
+    /// Working tasks whose agent was just told the awaited task arrived.
+    told: Vec<String>,
+}
+
+/// Where each task stands against the project's base branch, and what waiting tasks do now
+/// that the task they wait for may have arrived. Asked on focus and when an agent stops, never
+/// on a timer.
+#[tauri::command]
+async fn base_status(app: State<'_, App>, project_id: String) -> CmdResult<BaseStatus> {
+    let (project, list) = {
+        let st = app.state.lock().unwrap();
+        let p = st.projects.iter().find(|p| p.id == project_id).cloned().ok_or("projeto não encontrado")?;
+        let list: Vec<Task> = st.tasks.iter().filter(|t| t.project_id == p.id).cloned().collect();
+        (p, list)
+    };
+    if !project.git || project.base_branch.is_empty() {
+        return Ok(BaseStatus::default());
+    }
+    let (repo, base) = (&project.location, project.base_branch.as_str());
+    let own = |t: &Task| t.draft.is_none() && !t.in_project && !t.branch.is_empty() && t.branch != base;
+    let branches: Vec<String> = list.iter().filter(|t| own(t)).map(|t| t.branch.clone()).collect();
+    let counts = git::behind(repo, base, &branches);
+    let behind = list
+        .iter()
+        .filter(|t| own(t))
+        .filter_map(|t| counts.get(&t.branch).filter(|n| **n > 0).map(|n| (t.id.clone(), *n)))
+        .collect();
+
+    let (mut ready, mut told, mut settled) = (Vec::new(), Vec::new(), Vec::new());
+    for t in list.iter().filter(|t| t.after.is_some()) {
+        let wait = t.after.as_ref().unwrap();
+        let Some(pre) = list.iter().find(|p| p.id == wait.task) else {
+            settled.push(t.id.clone()); // the awaited task was deleted: stop waiting
+            continue;
+        };
+        if !own(pre) {
+            continue;
+        }
+        let arrived = git::is_ancestor(repo, &pre.branch, base) && (wait.base.is_empty() || !git::is_ancestor(repo, &pre.branch, &wait.base));
+        if !arrived {
+            continue;
+        }
+        if t.draft.is_some() {
+            ready.push(t.id.clone());
+        } else {
+            let text = format!("Raya: \"{}\" was merged into {base}. Run git merge {base}, fix any conflicts, then continue.", pre.title);
+            bus::tell(&app, t, repo, &text, false);
+            told.push(t.id.clone());
+            settled.push(t.id.clone());
+        }
+    }
+    if !settled.is_empty() {
+        let mut st = app.state.lock().unwrap();
+        for t in st.tasks.iter_mut().filter(|t| settled.contains(&t.id)) {
+            t.after = None;
+        }
+        app.save(&st)?;
+    }
+    Ok(BaseStatus { behind, ready, told })
+}
+
+/// Stops a card from waiting for another task.
+#[tauri::command]
+async fn task_stop_waiting(app: State<'_, App>, task_id: String) -> CmdResult<Task> {
+    let mut st = app.state.lock().unwrap();
+    let t = st.tasks.iter_mut().find(|t| t.id == task_id).ok_or("tarefa não encontrada")?;
+    t.after = None;
+    let task = t.clone();
+    app.save(&st)?;
+    Ok(task)
+}
+
+/// Brings the project's base branch into the task's own branch (in its worktree).
+#[tauri::command]
+async fn task_sync_base(app: State<'_, App>, task_id: String) -> CmdResult<git::SyncOutcome> {
+    let (project, task) = app.started_task(&task_id)?;
+    if task.in_project {
+        return Err("esta tarefa trabalha direto na pasta do projeto".into());
+    }
+    git::merge_base_in(&task_location(&project, &task), &project.base_branch).map_err(err)
+}
+
+/// Asks the task's agent to bring the base branch in itself (it can resolve conflicts).
+#[tauri::command]
+async fn task_ask_sync(app: State<'_, App>, task_id: String) -> CmdResult<()> {
+    let (project, task) = app.started_task(&task_id)?;
+    let base = &project.base_branch;
+    let text = format!("Raya: {base} has new commits. Run git merge {base}, fix any conflicts, then continue.");
+    bus::tell(&app, &task, &project.location, &text, true);
+    Ok(())
+}
+
 #[tauri::command]
 async fn task_merge(app: State<'_, App>, task_id: String) -> CmdResult<String> {
     let (project, task) = app.started_task(&task_id)?;
@@ -1313,6 +1428,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state,
+            base_status,
+            task_stop_waiting,
+            task_sync_base,
+            task_ask_sync,
             add_project,
             remove_project,
             create_task,

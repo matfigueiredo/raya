@@ -7,7 +7,7 @@
 </script>
 
 <span class="mark" style:color={mark.tint} style:background={mark.bg} aria-hidden="true">
-  <svg viewBox="0 0 24 24">
+  <svg viewBox={mark.viewBox ?? "0 0 24 24"}>
     {#if mark.fill}
       <path fill="currentColor" fill-rule={mark.evenodd ? "evenodd" : "nonzero"} d={mark.fill} />
     {:else if mark.stroke}

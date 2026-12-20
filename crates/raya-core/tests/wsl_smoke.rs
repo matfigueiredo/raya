@@ -33,6 +33,7 @@ fn wsl_task_roundtrip() {
         install_deps: false,
         draft: false,
         in_project: false,
+        after: None,
     };
     let task = tasks::create_task(&AppState::default(), &project, &input).unwrap();
     println!("worktree: {} branch: {}", task.worktree, task.branch);
@@ -101,7 +102,7 @@ fn wsl_plain_folder_and_init() {
 
     // Plain mode: a task works in the folder itself and removing it touches nothing.
     let project = Project { id: "p".into(), name: "plain".into(), location: loc.clone(), base_branch: String::new(), git: false, board: Default::default() };
-    let input = NewTask { project_id: "p".into(), prompt: "tarefa".into(), agent: Agent::Shell, branch: None, existing_branch: false, install_deps: false, draft: false, in_project: false };
+    let input = NewTask { project_id: "p".into(), prompt: "tarefa".into(), agent: Agent::Shell, branch: None, existing_branch: false, install_deps: false, draft: false, in_project: false, after: None };
     let task = tasks::create_task(&AppState::default(), &project, &input).unwrap();
     assert_eq!(task.worktree, dir);
     tasks::remove_task(&project, &task).unwrap();

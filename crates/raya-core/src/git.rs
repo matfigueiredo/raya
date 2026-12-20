@@ -179,6 +179,84 @@ pub fn merge_into_base(repo: &Location, wt: &Location, base: &str, branch: &str)
     })
 }
 
+/// How many commits `base` has that each branch does not have yet. One git run per branch on
+/// Windows; one shell for all of them on Linux and WSL (a single `wsl.exe`). A branch that
+/// cannot be read is left out.
+pub fn behind(repo: &Location, base: &str, branches: &[String]) -> std::collections::HashMap<String, u32> {
+    let mut out = std::collections::HashMap::new();
+    if branches.is_empty() {
+        return out;
+    }
+    match repo {
+        Location::Windows { .. } => {
+            for b in branches {
+                if let Some(n) = run(repo, "git", &["rev-list", "--count", &format!("{b}..{base}")]).ok().and_then(|n| n.trim().parse().ok()) {
+                    out.insert(b.clone(), n);
+                }
+            }
+        }
+        Location::Wsl { .. } | Location::Local { .. } => {
+            let script = r#"base=$1; shift; for b in "$@"; do n=$(git rev-list --count "$b..$base" 2>/dev/null) && printf '%s\t%s\n' "$n" "$b"; done; true"#;
+            let mut args = vec!["-c", script, "raya", base];
+            args.extend(branches.iter().map(String::as_str));
+            if let Ok(text) = run(repo, "sh", &args) {
+                for line in text.lines() {
+                    if let Some((n, b)) = line.split_once('\t') {
+                        if let Ok(n) = n.trim().parse() {
+                            out.insert(b.to_string(), n);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether commit `a` is already contained in `b`.
+pub fn is_ancestor(repo: &Location, a: &str, b: &str) -> bool {
+    run(repo, "git", &["merge-base", "--is-ancestor", a, b]).is_ok()
+}
+
+/// The commit a branch (or any name) points to.
+pub fn commit_of(repo: &Location, name: &str) -> Option<String> {
+    run(repo, "git", &["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// What bringing the base branch into a task's worktree did.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SyncOutcome {
+    Merged,
+    /// Conflicts: the merge was undone and the folder is as it was.
+    Conflict,
+    /// Uncommitted changes in the way: nothing was done.
+    Dirty,
+}
+
+/// Merges the base branch into a task's worktree. Never leaves the folder in the middle of a
+/// merge: one that stops on conflicts is undone.
+pub fn merge_base_in(wt: &Location, base: &str) -> Result<SyncOutcome> {
+    ensure_worktree(wt)?;
+    match run(wt, "git", &["merge", "--no-edit", base]) {
+        Ok(_) => Ok(SyncOutcome::Merged),
+        Err(e) => {
+            if run(wt, "git", &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok() {
+                let _ = run(wt, "git", &["merge", "--abort"]);
+                return Ok(SyncOutcome::Conflict);
+            }
+            let text = e.to_string();
+            if text.contains("would be overwritten") || text.contains("commit your changes") {
+                return Ok(SyncOutcome::Dirty);
+            }
+            Err(e)
+        }
+    }
+}
+
 /// Pushes the branch and opens a pull request with the GitHub CLI.
 pub fn open_pr(wt: &Location, branch: &str, base: &str) -> Result<String> {
     ensure_worktree(wt)?;
@@ -210,4 +288,74 @@ pub fn pr_json(wt: &Location, branch: &str) -> Result<String> {
         &["pr", "list", "--head", branch, "--state", "all", "--limit", "1", "--json", "number,state,isDraft,url"],
         &GH_ENV,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A throwaway repository on `main` with one commit, plus a worktree on `task`.
+    fn repo(name: &str) -> (std::path::PathBuf, Location, Location) {
+        let dir = std::env::temp_dir().join(format!("raya-git-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let main = dir.join("main");
+        std::fs::create_dir_all(&main).unwrap();
+        let at = |p: &std::path::Path| {
+            let path = p.to_string_lossy().to_string();
+            if cfg!(windows) { Location::Windows { path } } else { Location::Local { path } }
+        };
+        let m = at(&main);
+        let git = |loc: &Location, args: &[&str]| run(loc, "git", args).unwrap();
+        git(&m, &["init", "-q", "-b", "main"]);
+        git(&m, &["config", "user.email", "t@example.com"]);
+        git(&m, &["config", "user.name", "t"]);
+        std::fs::write(main.join("a.txt"), "one\n").unwrap();
+        git(&m, &["add", "."]);
+        git(&m, &["commit", "-qm", "start"]);
+        let wt = dir.join("task");
+        git(&m, &["worktree", "add", "-q", "-b", "task", &wt.to_string_lossy(), "main"]);
+        (dir, m, at(&wt))
+    }
+
+    #[test]
+    fn base_moves_merges_and_conflicts() {
+        let (dir, m, wt) = repo("sync");
+        let git = |loc: &Location, args: &[&str]| run(loc, "git", args).unwrap();
+        let base_then = commit_of(&m, "main").unwrap();
+        assert_eq!(behind(&m, "main", &["task".into()]).get("task"), Some(&0));
+
+        // Two commits land on main: the task is two behind, and a clean merge brings them in.
+        for n in ["b", "c"] {
+            std::fs::write(std::path::Path::new(m.path()).join(format!("{n}.txt")), n).unwrap();
+            git(&m, &["add", "."]);
+            git(&m, &["commit", "-qm", n]);
+        }
+        assert_eq!(behind(&m, "main", &["task".into(), "nope".into()]), [("task".to_string(), 2)].into());
+        assert_eq!(merge_base_in(&wt, "main").unwrap(), SyncOutcome::Merged);
+        assert_eq!(behind(&m, "main", &["task".into()]).get("task"), Some(&0));
+
+        // The task's work reaching main: only then does it count as arrived.
+        std::fs::write(std::path::Path::new(wt.path()).join("t.txt"), "t").unwrap();
+        git(&wt, &["add", "."]);
+        git(&wt, &["commit", "-qm", "task work"]);
+        assert!(!is_ancestor(&m, "task", "main"));
+        git(&m, &["merge", "-q", "--no-edit", "task"]);
+        assert!(is_ancestor(&m, "task", "main") && !is_ancestor(&m, "task", &base_then));
+
+        // A conflict is undone: no merge in progress, the file as it was.
+        std::fs::write(std::path::Path::new(m.path()).join("a.txt"), "main side\n").unwrap();
+        git(&m, &["commit", "-qam", "main edit"]);
+        std::fs::write(std::path::Path::new(wt.path()).join("a.txt"), "task side\n").unwrap();
+        git(&wt, &["commit", "-qam", "task edit"]);
+        assert_eq!(merge_base_in(&wt, "main").unwrap(), SyncOutcome::Conflict);
+        assert!(run(&wt, "git", &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_err());
+        assert_eq!(std::fs::read_to_string(std::path::Path::new(wt.path()).join("a.txt")).unwrap().replace("\r\n", "\n"), "task side\n");
+
+        // Uncommitted changes in the way: nothing is done.
+        git(&wt, &["reset", "-q", "--hard", "HEAD~1"]);
+        std::fs::write(std::path::Path::new(wt.path()).join("a.txt"), "dirty\n").unwrap();
+        assert_eq!(merge_base_in(&wt, "main").unwrap(), SyncOutcome::Dirty);
+        let _ = run(&m, "git", &["worktree", "remove", "--force", wt.path()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

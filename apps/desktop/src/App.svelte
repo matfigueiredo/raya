@@ -311,6 +311,83 @@
       .finally(() => refreshingGit.delete(p.id));
   }
 
+  // ---------- The base branch: what each task is missing, and tasks that wait for another ----------
+  // Asked on window focus, when an agent stops and after a merge: never on a timer.
+  let behind = $state<Record<string, number>>({});
+  const checkingBase = new Set<string>();
+  const baseCheckedAt = new Map<string, number>();
+  function checkBase(p: Project | null | undefined, force = false) {
+    if (!p || !p.git || checkingBase.has(p.id)) return;
+    if (!tasks.some((tk) => tk.project_id === p.id && (!tk.draft || tk.after))) return;
+    if (!force && Date.now() - (baseCheckedAt.get(p.id) ?? 0) < 5000) return;
+    baseCheckedAt.set(p.id, Date.now());
+    checkingBase.add(p.id);
+    api
+      .baseStatus(p.id)
+      .then((r) => {
+        const next: Record<string, number> = {};
+        for (const [id, n] of Object.entries(behind)) if (tasks.find((tk) => tk.id === id)?.project_id !== p.id) next[id] = n;
+        behind = { ...next, ...r.behind };
+        for (const id of r.told) {
+          const tk = tasks.find((x) => x.id === id);
+          if (tk) {
+            tk.after = null;
+            say(t("base.told", { task: tk.title, base: p.base_branch }));
+          }
+        }
+        for (const id of r.ready) {
+          const tk = tasks.find((x) => x.id === id);
+          if (tk) startWaiting(tk, p);
+        }
+      })
+      .catch(() => {})
+      .finally(() => checkingBase.delete(p.id));
+  }
+  /** A card that waited for another task starts now, without taking the screen. */
+  async function startWaiting(task: Task, p: Project) {
+    if (startingIds.has(task.id)) return;
+    startingIds.add(task.id);
+    try {
+      const started = replaceTask(await api.startTask(task.id, { branch: null, existing_branch: false, install_deps: settings.install_deps, in_project: false }));
+      openTask(started, true);
+      say(t("base.started", { task: started.title, base: p.base_branch }));
+    } catch (e) {
+      say(errorText(e), true);
+    } finally {
+      startingIds.delete(task.id);
+    }
+  }
+  let syncing = $state("");
+  let drBaseH = $state(0);
+  async function syncBase(task: Task, ask: boolean) {
+    const base = projects.find((p) => p.id === task.project_id)?.base_branch ?? "main";
+    syncing = task.id;
+    try {
+      if (ask) {
+        await api.askSync(task.id);
+        say(t("base.asked"));
+        return;
+      }
+      const out = await api.syncBase(task.id);
+      if (out === "merged") {
+        say(t("base.merged", { base }));
+        delete behind[task.id];
+        refreshChanges();
+      } else say(t(out === "conflict" ? "base.conflict" : "base.dirty", { base }), true);
+    } catch (e) {
+      say(errorText(e), true);
+    } finally {
+      syncing = "";
+    }
+  }
+  async function stopWaiting(task: Task) {
+    try {
+      replaceTask(await api.stopWaiting(task.id));
+    } catch (e) {
+      say(errorText(e), true);
+    }
+  }
+
   // ---------- Raias ----------
   function replaceTask(next: Task) {
     const i = tasks.findIndex((tk) => tk.id === next.id);
@@ -703,12 +780,14 @@
   }
 
   // ---------- Tasks and tabs ----------
-  function openTask(task: Task) {
+  /** `background`: the terminal starts (and its agent runs) without taking the screen. */
+  function openTask(task: Task, background = false) {
     // A jotted-down task has no terminal yet: opening it means starting it.
     if (task.draft) return newTask(projects.find((p) => p.id === task.project_id) ?? null, "start", task);
-    selectedTaskId = task.id;
+    if (!background) selectedTaskId = task.id;
     const existing = tabs.find((tb) => tb.kind === "agent" && tb.taskId === task.id && tb.alive);
     if (existing) {
+      if (background) return;
       activeTabId = existing.id;
       if (mode === "canvas") bringToFront(existing.id);
       return;
@@ -726,6 +805,7 @@
         task.started = true;
       },
     });
+    if (background) return;
     activeTabId = id;
     if (mode === "canvas") ensureBox(id);
   }
@@ -1037,6 +1117,7 @@
     initUpdater();
     load()
       .then(() => {
+        projects.filter((p) => p.git).forEach((p) => checkBase(p, true));
         if (!isPreview || !tasks[0]) return;
         const view = new URLSearchParams(location.search).get("view");
         if (view === "welcome") return;
@@ -1069,6 +1150,7 @@
         const tk = tasks.find((x) => x.id === ev.payload.task_id);
         const p = tk && projects.find((x) => x.id === tk.project_id);
         if (p && !p.git) refreshGit(p);
+        else if (p) checkBase(p, true);
       }
       if (ev.payload.task_id === selectedTaskId && changesShown) refreshChanges();
     }).then((u) => un.push(u));
@@ -1132,7 +1214,10 @@
       clearInterval(usageTimer);
       window.removeEventListener("focus", tickUsage);
     });
-    const onFocus = () => projects.filter((p) => !p.git).forEach(refreshGit);
+    const onFocus = () => {
+      projects.filter((p) => !p.git).forEach(refreshGit);
+      projects.filter((p) => p.git).forEach((p) => checkBase(p));
+    };
     window.addEventListener("focus", onFocus);
     un.push(() => window.removeEventListener("focus", onFocus));
     const changesTimer = setInterval(() => {
@@ -1166,6 +1251,28 @@
 
 {#snippet plus(size: number)}
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+{/snippet}
+
+{#snippet baseBanner(task: Task)}
+  {@const n = behind[task.id]}
+  {@const base = projects.find((p) => p.id === task.project_id)?.base_branch ?? "main"}
+  {#if n && !task.in_project && !task.draft}
+    <div class="base-note" role="status">
+      <p><strong>{n === 1 ? t("base.behind1", { base }) : t("base.behindN", { n, base })}</strong> {t("base.panel")}</p>
+      <div class="base-actions">
+        <button class="btn ico primary" disabled={syncing === task.id} onclick={() => syncBase(task, false)}>
+          {#if syncing === task.id}<span class="spin" aria-hidden="true"></span>{:else}
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="12" r="2" /><path d="M6 7v10M6 9c0 3 3 3 10 3" /></svg>
+          {/if}
+          {t("base.pull", { base })}
+        </button>
+        <button class="btn ico" disabled={syncing === task.id} onclick={() => syncBase(task, true)}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z" /></svg>
+          {t("base.ask")}
+        </button>
+      </div>
+    </div>
+  {/if}
 {/snippet}
 
 {#snippet xIcon()}
@@ -1318,6 +1425,7 @@
                 {projects}
                 {tasks}
                 {statuses}
+                {behind}
                 selectedId={drawerTask?.id ?? null}
                 onProject={(id) => {
                   boardProjectId = id;
@@ -1330,6 +1438,7 @@
                 onAddDraft={() => newTask(boardProject, "draft")}
                 onNewTask={() => newTask(boardProject)}
                 onEditColumns={() => (editColumnsFor = boardProject)}
+                onStopWaiting={stopWaiting}
               />
             {/await}
           {:else}
@@ -1364,6 +1473,7 @@
               {/if}
             </div>
             <div class="dr-term"></div>
+            {#if behind[drawerTask.id]}<div class="dr-base" bind:offsetHeight={drBaseH}>{@render baseBanner(drawerTask)}</div>{/if}
             <div class="dr-foot">
               <button class="btn ghost" onclick={showDiff} disabled={!boardProject?.git}>
                 {t("lanes.viewDiff")}{#if changes.length}&nbsp;<span class="add mono">+{totals.added}</span>&nbsp;<span class="del mono">−{totals.removed}</span>{/if}
@@ -1399,6 +1509,7 @@
 
       <div
         class="stage"
+        style:--drb="{drawerTask && behind[drawerTask.id] ? drBaseH : 0}px"
         class:is-canvas={mode === "canvas"}
         class:is-lanes={mode === "lanes"}
         class:drawer-open={!!drawerTask}
@@ -1650,6 +1761,7 @@
         {:else if selectedTask}
           <section>
             <h2>{t("panel.changes")} · {changes.length === 1 ? t("panel.file") : t("panel.files", { n: changes.length })}</h2>
+            {@render baseBanner(selectedTask)}
             {#if changesError}
               <p class="muted small err-text">{changesError}</p>
             {:else if changes.length === 0}
@@ -1678,7 +1790,7 @@
                 {t("panel.vscode")}
               </button>
               {#if !selectedTask.in_project}
-              <button class="btn ico primary" disabled={busyAction !== ""} onclick={() => action("merge", () => api.taskMerge(selectedTask!.id), t("panel.merged", { b: selectedProject?.base_branch ?? "main" }))}>
+              <button class="btn ico primary" disabled={busyAction !== ""} onclick={() => action("merge", () => api.taskMerge(selectedTask!.id), t("panel.merged", { b: selectedProject?.base_branch ?? "main" })).then(() => checkBase(selectedProject, true))}>
                 {#if busyAction === "merge"}<span class="spin" aria-hidden="true"></span>{:else}
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="12" r="2" /><path d="M6 7v10M6 9c0 3 3 3 10 3" /></svg>
                 {/if}
@@ -1798,12 +1910,14 @@
     variant={newTaskVariant}
     draftTask={draftToStart}
     hereTask={tasks.find((tk) => tk.project_id === newTaskFor!.id && tk.in_project && !tk.draft && newTaskFor!.git)?.title ?? null}
+    waitable={tasks.filter((tk) => tk.project_id === newTaskFor!.id && !tk.draft && !tk.in_project && tk.branch && tk.branch !== newTaskFor!.base_branch)}
     onClose={() => (newTaskFor = null)}
     onCreated={(task) => {
       const variant = newTaskVariant;
       newTaskFor = null;
       const tk = replaceTask(task);
       if (variant === "draft") return say(t("msg.draftSaved"));
+      if (task.draft) return say(t("base.waitSaved", { task: tasks.find((x) => x.id === task.after?.task)?.title ?? "", base: projects.find((p) => p.id === task.project_id)?.base_branch ?? "main" }));
       if (mode === "lanes") openFromBoard(tk);
       else openTask(tk);
     }}
@@ -2070,7 +2184,8 @@
   .stage.is-lanes {
     position: absolute;
     top: 118px;
-    bottom: 58px;
+    /* Above the drawer's foot, and above the base-branch notice when there is one. */
+    bottom: calc(58px + var(--drb, 0px));
     right: 0;
     width: calc(var(--dw) - 7px);
     flex: none;
@@ -3434,6 +3549,35 @@
   }
   .u-item.bad .u-bar b {
     background: var(--red);
+  }
+  .base-note {
+    margin: 4px 0 12px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: var(--blue-bg);
+    border: 1px solid #2b3a55;
+  }
+  .base-note p {
+    margin: 0 0 10px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: #c8d9f7;
+  }
+  .base-note strong {
+    color: #e2ecfd;
+    font-weight: 600;
+  }
+  .base-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .dr-base {
+    flex-shrink: 0;
+    padding: 12px 16px 0;
+  }
+  .dr-base .base-note {
+    margin: 0;
   }
   .update {
     position: fixed;

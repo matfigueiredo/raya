@@ -74,6 +74,8 @@ export interface Task {
   pr: PrInfo | null;
   /** Works right in the project folder, on the branch checked out there (no worktree of its own). */
   in_project: boolean;
+  /** Waits for another task to reach the base branch (a backlog card then starts by itself). */
+  after?: { task: string; base: string } | null;
 }
 
 /** Event `task-column`: a card moved (or lost its hand-placed mark). */
@@ -146,7 +148,20 @@ export interface NewTaskInput {
   draft?: boolean;
   /** True: right in the project folder, on its current branch (no worktree, no new branch). */
   in_project?: boolean;
+  /** A backlog card that starts by itself once this task reaches the base branch. */
+  after?: string | null;
 }
+
+/** Where a project's tasks stand against its base branch. */
+export interface BaseStatus {
+  /** Task id → commits the base has that the task's branch does not (only tasks behind). */
+  behind: Record<string, number>;
+  /** Backlog cards whose awaited task arrived: start them now. */
+  ready: string[];
+  /** Working tasks whose agent was just told the awaited task arrived. */
+  told: string[];
+}
+export type SyncOutcome = "merged" | "conflict" | "dirty";
 
 /** One limit window: percent used and when it starts over (seconds since 1970). */
 export interface UsageWindow {
@@ -225,6 +240,10 @@ export const api = {
   taskChanges: (taskId: string) => invoke<FileChange[]>("task_changes", { taskId }),
   taskDiff: (taskId: string) => invoke<string>("task_diff", { taskId }),
   taskMerge: (taskId: string) => invoke<string>("task_merge", { taskId }),
+  baseStatus: (projectId: string) => invoke<BaseStatus>("base_status", { projectId }),
+  stopWaiting: (taskId: string) => invoke<Task>("task_stop_waiting", { taskId }),
+  syncBase: (taskId: string) => invoke<SyncOutcome>("task_sync_base", { taskId }),
+  askSync: (taskId: string) => invoke<void>("task_ask_sync", { taskId }),
   taskPr: (taskId: string) => invoke<string>("task_pr", { taskId }),
   openVscode: (taskId: string) => invoke<void>("open_vscode", { taskId }),
   memoryMb: () => invoke<number>("memory_mb"),

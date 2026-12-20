@@ -36,6 +36,9 @@ pub struct NewTask {
     /// True: work right in the project folder, on its current branch (no worktree, no new branch).
     #[serde(default)]
     pub in_project: bool,
+    /// A backlog card that starts by itself once this task reaches the base branch.
+    #[serde(default)]
+    pub after: Option<String>,
 }
 
 pub fn slugify(s: &str) -> String {
@@ -213,6 +216,7 @@ pub fn create_draft(project: &Project, input: &NewTask) -> Task {
         pinned: false,
         pr: None,
         in_project: false,
+        after: None,
     }
 }
 
@@ -283,6 +287,7 @@ fn create_task_named(state: &AppState, project: &Project, input: &NewTask, keep_
             pinned: false,
             pr: None,
             in_project: true,
+            after: None,
         });
     }
 
@@ -311,6 +316,7 @@ fn create_task_named(state: &AppState, project: &Project, input: &NewTask, keep_
             pinned: false,
             pr: None,
             in_project: true,
+            after: None,
         });
     }
 
@@ -389,6 +395,7 @@ fn create_task_named(state: &AppState, project: &Project, input: &NewTask, keep_
         pinned: false,
         pr: None,
         in_project: false,
+        after: None,
     })
 }
 
@@ -992,6 +999,7 @@ mod tests {
             pinned: false,
             pr: None,
             in_project: false,
+            after: None,
         };
         (project, task)
     }
@@ -1061,6 +1069,7 @@ mod tests {
             install_deps: true,
             draft: true,
             in_project: false,
+            after: None,
         };
         let draft = create_draft(&project, &input);
         assert_eq!((draft.port, draft.branch.as_str(), draft.worktree.as_str()), (0, "", ""));

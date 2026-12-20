@@ -22,10 +22,17 @@
     draftTask?: Task | null;
     /** A task already working right in this project's folder (its title), if any. */
     hereTask?: string | null;
+    /** Tasks of this project the new one may wait for (started, with a branch of their own). */
+    waitable?: Task[];
     onClose: () => void;
     onCreated: (task: Task) => void;
   }
-  let { project, variant = "new", draftTask = null, hereTask = null, onClose, onCreated }: Props = $props();
+  let { project, variant = "new", draftTask = null, hereTask = null, waitable = [], onClose, onCreated }: Props = $props();
+  /** "": start now. A task id: wait in Backlog until that task reaches the base branch. */
+  let after = $state("");
+  const waiting = $derived(variant === "new" && after !== "");
+  /** Written down for later (no branch, no folder yet): an idea, or a task that waits. */
+  const asDraft = $derived(variant === "draft" || waiting);
 
   let prompt = $state(draftTask?.prompt || draftTask?.title || "");
   let agent = $state<Agent>(draftTask?.agent ?? settings.default_agent);
@@ -191,12 +198,12 @@
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
-    if (busy || (variant !== "draft" && branchMissing)) return;
+    if (busy || (!asDraft && branchMissing)) return;
     if (variant !== "draft" && isMissing(agent)) {
       if (installCmd && install.state !== "running") runInstall();
       return;
     }
-    if (variant === "draft" && !prompt.trim()) {
+    if (asDraft && !prompt.trim()) {
       error = t("new.draftNeedsText");
       return;
     }
@@ -207,8 +214,8 @@
     try {
       const chosen = !project.git || where === "here" ? null : branchMode === "existing" ? existing : autoBranch ? null : branch.trim();
       let task: Task;
-      if (variant === "draft") {
-        task = await api.createDraft({ project_id: project.id, prompt, agent });
+      if (asDraft) {
+        task = await api.createDraft({ project_id: project.id, prompt, agent, after: waiting ? after : null });
       } else if (variant === "start" && draftTask) {
         if (prompt !== draftTask.prompt || agent !== draftTask.agent) {
           // Kept on the card even if starting then fails (a branch that already exists, say).
@@ -337,7 +344,18 @@
       </div>
     </div>
 
-    {#if project.git && variant !== "draft"}
+    {#if variant === "new" && project.git && waitable.length}
+      <div class="field-group">
+        <label class="label" for="after">{t("new.when")}</label>
+        <select id="after" class="field" bind:value={after}>
+          <option value="">{t("new.when.now")}</option>
+          {#each waitable as w (w.id)}<option value={w.id}>{t("new.when.after", { task: w.title })}</option>{/each}
+        </select>
+        {#if waiting}<p class="hint">{t("new.when.hint", { task: waitable.find((w) => w.id === after)?.title ?? "", base: project.base_branch })}</p>{/if}
+      </div>
+    {/if}
+
+    {#if project.git && !asDraft}
       <div class="field-group">
         <span class="label">{t("new.where")}</span>
         <div class="where-pick" role="radiogroup" aria-label={t("new.where")}>
@@ -359,7 +377,7 @@
       </div>
     {/if}
 
-    {#if variant === "draft"}
+    {#if asDraft}
       <!-- A draft gets its branch when it starts. -->
     {:else if project.git && where === "here"}
       <div class="here-box">
@@ -405,7 +423,7 @@
       <p class="hint plain">{t("new.plainHint")}</p>
     {/if}
 
-    {#if variant !== "draft" && where === "own"}
+    {#if !asDraft && where === "own"}
       <label class="check">
         <input type="checkbox" bind:checked={installDeps} />
         {t("new.install")}
@@ -416,8 +434,8 @@
 
     <div class="actions">
       <button type="button" class="btn ghost" onclick={close} disabled={install.state === "running"}>{t("common.cancel")}</button>
-      <button type="submit" class="btn primary" disabled={busy || (variant !== "draft" && branchMissing) || (variant !== "draft" && isMissing(agent) && (installCmd === null || install.state === "running"))}>
-        {busy ? t("new.creating") : variant === "draft" ? t("new.draftSave") : isMissing(agent) ? (install.state === "running" ? t("new.missing.installing", { agent: agentLabel[agent] }) : install.state === "failed" ? t("new.missing.retry") : t("new.installAgent", { agent: agentLabel[agent] })) : variant === "start" ? t("new.start") : t("new.create")}
+      <button type="submit" class="btn primary" disabled={busy || (!asDraft && branchMissing) || (variant !== "draft" && isMissing(agent) && (installCmd === null || install.state === "running"))}>
+        {busy ? t("new.creating") : variant === "draft" ? t("new.draftSave") : waiting && !isMissing(agent) ? t("new.waitSave") : isMissing(agent) ? (install.state === "running" ? t("new.missing.installing", { agent: agentLabel[agent] }) : install.state === "failed" ? t("new.missing.retry") : t("new.installAgent", { agent: agentLabel[agent] })) : variant === "start" ? t("new.start") : t("new.create")}
         {#if !busy}<span class="keys"><kbd>Ctrl</kbd><kbd>Enter</kbd></span>{/if}
       </button>
     </div>

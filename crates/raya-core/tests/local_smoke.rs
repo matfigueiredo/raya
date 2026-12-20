@@ -41,6 +41,7 @@ fn local_task_roundtrip() {
         install_deps: false,
         draft: false,
         in_project: false,
+        after: None,
     };
     let task = tasks::create_task(&AppState::default(), &project, &input).unwrap();
     // The worktree carries the project's own folder name; the folder around it, the task's.

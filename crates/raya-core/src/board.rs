@@ -240,6 +240,7 @@ mod tests {
             pinned: false,
             pr: None,
             in_project: false,
+            after: None,
         }
     }
 

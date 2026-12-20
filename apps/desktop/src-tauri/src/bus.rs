@@ -189,6 +189,35 @@ pub fn notify_lead(app: &App, lead: &str) {
     }
 }
 
+/// Tells a task's agent something. `now` false: Claude Code gets it along with the user's
+/// next message (no extra turn); the others get it typed in once, when the agent is quiet.
+/// `now` true (the user asked): typed in right away if the agent is quiet, else when it is.
+pub fn tell(app: &App, task: &Task, loc: &Location, text: &str, now: bool) {
+    if task.agent == Agent::Shell {
+        return;
+    }
+    if task.agent == Agent::Claude && !now {
+        if let Ok((_, win)) = links::bus_dir(loc, &task.id) {
+            let _ = std::fs::create_dir_all(&win);
+            let path = raya_core::exec::host_path(&win, "notice");
+            let before = std::fs::read_to_string(&path).unwrap_or_default();
+            let joined = if before.trim().is_empty() { text.to_string() } else { format!("{}\n{text}", before.trim_end()) };
+            let _ = std::fs::write(&path, joined);
+        }
+        return;
+    }
+    if now {
+        let term = app.agent_terms.lock().unwrap().get(&task.id).cloned();
+        let quiet = app.activity.lock().unwrap().get(&task.id).map(|a| a.last_output.elapsed() >= QUIET_AFTER).unwrap_or(true);
+        if let Some(term) = term {
+            if quiet && !links::screen_asks_user(&screen_text(app, &task.id)) && type_message(app, &term, text) {
+                return;
+            }
+        }
+    }
+    app.bus.lock().unwrap().notices.insert(task.id.clone(), text.to_string());
+}
+
 /// Types one pending note into an idle lead (agents without a prompt hook).
 fn deliver_notices(app: &App) {
     let pending: Vec<(String, String)> = app.bus.lock().unwrap().notices.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
