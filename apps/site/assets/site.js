@@ -31,6 +31,8 @@ var STRINGS = {
     "cta.soon": "Coming soon for Windows &amp; Linux",
     "cta.how": "See how it works",
     "hero.meta": "Written in Rust",
+    "app.lanes": "Lanes",
+    "app.lanesCount": "6 tasks · 2 agents running",
     "app.tabs": "Tabs",
     "app.canvas": "Canvas",
     "app.search": "Search tasks, projects or commands",
@@ -92,7 +94,7 @@ var STRINGS = {
     "app.s2": "2 agents running",
     "app.s3": "1 waiting for you",
     "app.s4": "Raya using 68 MB",
-    "hero.caption": "The main window switching between Tabs and Canvas. Projects and numbers on screen are examples.",
+    "hero.caption": "The main window switching between Lanes, Tabs and Canvas. Projects and numbers on screen are examples.",
     "problem.title": "The Mac got there first. Now it’s Windows’ turn.",
     "problem.p1": "Orca, Conductor and Maestri made running several agents side by side feel normal on macOS.",
     "problem.p2": "Raya brings that to Windows and WSL, made for them from day one.",
@@ -213,7 +215,9 @@ var STRINGS = {
     "hero.title": "Rode vários agentes de código ao mesmo tempo no Windows e no WSL.",
     "hero.sub": "Cada tarefa ganha sua própria worktree, branch e terminal. Você põe o Claude Code em três frentes, segue mexendo numa quarta e revisa cada mudança quando ela fica pronta.",
     "hero.meta": "Feito em Rust",
-    "hero.caption": "A janela principal trocando entre Abas e Tela livre. Os projetos e números na tela são exemplos.",
+    "hero.caption": "A janela principal trocando entre Raias, Abas e Tela livre. Os projetos e números na tela são exemplos.",
+    "app.lanes": "Raias",
+    "app.lanesCount": "6 tarefas · 2 agentes rodando",
     "app.tabs": "Abas",
     "app.canvas": "Tela livre",
     "app.search": "Buscar tarefa, projeto ou comando",
@@ -480,7 +484,7 @@ var STRINGS = {
   var app = document.querySelector('.app');
   if (!app) return;
 
-  var L = 10000;                       // duração de um ciclo (ms)
+  var L = 15000;                       // duração de um ciclo (ms)
   var STAGE_W = 1160, STAGE_H = 530;
   var tabsView = app.querySelector('.app__tabsview');
   var canvas = app.querySelector('.app__canvas');
@@ -494,6 +498,10 @@ var STRINGS = {
   var cursor = app.querySelector('.demo-cursor');
   var ring = app.querySelector('.demo-click');
   var reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+  var lanesView = app.querySelector('.app__lanes');
+  var mover = lanesView.querySelector('.hl__mover');
+  var moverS1 = mover.querySelector('.lb__s1'), moverS2 = mover.querySelector('.lb__s2');
+  var slots = lanesView.querySelectorAll('.lb__slot');
 
   function clamp(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
   function easeOut(x) { return 1 - Math.pow(1 - x, 4); }
@@ -521,7 +529,7 @@ var STRINGS = {
     return { x: (r.left - v.left - offX) / scale, y: (r.top - v.top - offY) / scale, w: r.width / scale };
   }
 
-  var mode = 'tabs';
+  var mode = 'lanes';
   function setMode(m) {
     mode = m;
     app.setAttribute('data-mode', m);
@@ -550,6 +558,20 @@ var STRINGS = {
     late.forEach(function (el) { el.style.opacity = lk; });
   }
 
+  // Raias: q = how visible the board is, k = how far the card went (Em progresso → Review).
+  var lastQ = 1, lastK = 0;
+  function setLanes(q, k, op) {
+    lastQ = q; lastK = k;
+    lanesView.style.opacity = String(q);
+    lanesView.style.visibility = q <= 0 ? 'hidden' : 'visible';
+    var dx = slots.length > 1 ? slots[1].getBoundingClientRect().left - slots[0].getBoundingClientRect().left : 0;
+    mover.style.transform = 'translateX(' + (dx * easeInOut(k)).toFixed(1) + 'px)';
+    mover.style.opacity = String(op === undefined ? 1 : op);
+    var done = k >= 0.98;
+    moverS1.style.opacity = done ? '0' : '1';
+    moverS2.style.opacity = done ? '1' : '0';
+  }
+
   function center(el) {
     var r = el.getBoundingClientRect(), a = app.getBoundingClientRect();
     return { x: r.left - a.left + r.width / 2, y: r.top - a.top + r.height / 2 };
@@ -560,40 +582,47 @@ var STRINGS = {
     var W = app.clientWidth, H = app.clientHeight;
     var rest = { x: W * 0.62, y: H * 0.74 };
     var mid = { x: W * 0.44, y: H * 0.68 };
-    var cBtn = center(segBtns[1]), tBtn = center(segBtns[0]);
+    var lBtn = center(segBtns[0]), tBtn = center(segBtns[1]), cBtn = center(segBtns[2]);
 
-    // modo e progresso da troca
-    var p;
-    if (t < 2800) p = 0;
-    else if (t < 7850) p = seg(t, 2800, 3800);
-    else p = 1 - seg(t, 7850, 8650);
-    setMode(t >= 2800 && t < 7850 ? 'canvas' : 'tabs');
+    // Raias first (a card finishes and moves to Review), then Abas, then Tela livre, then back.
+    var q = t < 3700 ? 1 : t < 4200 ? 1 - seg(t, 3700, 4200) : t < 11400 ? 0 : seg(t, 11400, 11900);
+    var p = t < 6900 ? 0 : t < 11900 ? seg(t, 6900, 7900) : 0;
+    setMode(t < 3700 ? 'lanes' : t < 6950 ? 'tabs' : t < 11450 ? 'canvas' : 'lanes');
     setProgress(p);
+    var cardOp = t < 300 ? seg(t, 0, 300) : t > 14600 ? 1 - seg(t, 14600, 15000) : 1;
+    setLanes(q, t < 11000 ? seg(t, 900, 2100) : 1, cardOp);
 
     // cursor
     var pos, op = 1, press = 0;
-    if (t < 1300) { pos = rest; op = seg(t, 900, 1300); }
-    else if (t < 2700) pos = lerp(rest, cBtn, easeInOut(seg(t, 1300, 2700)));
-    else if (t < 3000) pos = cBtn;
-    else if (t < 4200) pos = lerp(cBtn, mid, easeInOut(seg(t, 3000, 4200)));
-    else if (t < 6600) pos = mid;
-    else if (t < 7800) pos = lerp(mid, tBtn, easeInOut(seg(t, 6600, 7800)));
-    else if (t < 8100) pos = tBtn;
-    else if (t < 9500) pos = lerp(tBtn, rest, easeInOut(seg(t, 8100, 9500)));
-    else { pos = rest; }
-    if (t >= 9200) op = 1 - seg(t, 9200, 9800);
-    if (t >= 2720 && t < 2920) press = 1;
-    if (t >= 7770 && t < 7970) press = 1;
+    if (t < 2600) { pos = rest; op = seg(t, 2200, 2600); }
+    else if (t < 3600) pos = lerp(rest, tBtn, easeInOut(seg(t, 2600, 3600)));
+    else if (t < 3800) pos = tBtn;
+    else if (t < 4800) pos = lerp(tBtn, mid, easeInOut(seg(t, 3800, 4800)));
+    else if (t < 5800) pos = mid;
+    else if (t < 6800) pos = lerp(mid, cBtn, easeInOut(seg(t, 5800, 6800)));
+    else if (t < 7000) pos = cBtn;
+    else if (t < 8200) pos = lerp(cBtn, mid, easeInOut(seg(t, 7000, 8200)));
+    else if (t < 10200) pos = mid;
+    else if (t < 11300) pos = lerp(mid, lBtn, easeInOut(seg(t, 10200, 11300)));
+    else if (t < 11500) pos = lBtn;
+    else if (t < 12800) pos = lerp(lBtn, rest, easeInOut(seg(t, 11500, 12800)));
+    else pos = rest;
+    if (t >= 12800) op = 1 - seg(t, 12800, 13400);
+    if ((t >= 3620 && t < 3780) || (t >= 6820 && t < 6980) || (t >= 11320 && t < 11480)) press = 1;
     cursor.style.opacity = String(op);
     cursor.style.transform = 'translate(' + (pos.x - 3).toFixed(1) + 'px,' + (pos.y - 2).toFixed(1) + 'px) scale(' + (press ? 0.86 : 1) + ')';
 
     // anel do clique
-    var ck = t >= 2760 && t < 3260 ? seg(t, 2760, 3260) : t >= 7810 && t < 8310 ? seg(t, 7810, 8310) : -1;
-    if (ck >= 0) {
-      var at = t < 5000 ? cBtn : tBtn;
-      ring.style.opacity = String(0.9 * (1 - ck));
-      ring.style.transform = 'translate(' + at.x.toFixed(1) + 'px,' + at.y.toFixed(1) + 'px) scale(' + (0.4 + ck * 0.9).toFixed(3) + ')';
-    } else ring.style.opacity = '0';
+    var clicks = [[3660, tBtn], [6860, cBtn], [11360, lBtn]], shown = false;
+    clicks.forEach(function (c) {
+      if (t >= c[0] && t < c[0] + 500) {
+        var ck = seg(t, c[0], c[0] + 500);
+        ring.style.opacity = String(0.9 * (1 - ck));
+        ring.style.transform = 'translate(' + c[1].x.toFixed(1) + 'px,' + c[1].y.toFixed(1) + 'px) scale(' + (0.4 + ck * 0.9).toFixed(3) + ')';
+        shown = true;
+      }
+    });
+    if (!shown) ring.style.opacity = '0';
   }
 
   // ---- laço ao vivo ----
@@ -617,15 +646,17 @@ var STRINGS = {
     manual = true; update();
     cursor.style.opacity = '0'; ring.style.opacity = '0';
     setMode(m);
-    var target = m === 'canvas' ? 1 : 0;
-    var from = lastP;
+    var fromP = lastP, fromQ = lastQ;
+    var toQ = m === 'lanes' ? 1 : 0;
+    var toP = m === 'canvas' ? 1 : m === 'tabs' ? 0 : fromP;
     if (tween) cancelAnimationFrame(tween);
-    if (reduce.matches) { setProgress(target); return; }
+    if (reduce.matches) { setProgress(toP); setLanes(toQ, lastK); return; }
     var t0 = null;
     function step(now) {
       if (t0 === null) t0 = now;
       var k = clamp((now - t0) / 900);
-      setProgress(from + (target - from) * k);
+      setProgress(fromP + (toP - fromP) * k);
+      setLanes(fromQ + (toQ - fromQ) * clamp(k * 1.6), lastK);
       if (k < 1) tween = requestAnimationFrame(step);
     }
     tween = requestAnimationFrame(step);
@@ -636,7 +667,8 @@ var STRINGS = {
 
   layout();
   setProgress(0);
-  window.addEventListener('resize', function () { layout(); if (manual || reduce.matches) setProgress(mode === 'canvas' ? 1 : 0); });
+  setLanes(1, 0);
+  window.addEventListener('resize', function () { layout(); if (manual || reduce.matches) { setProgress(mode === 'canvas' ? 1 : 0); setLanes(mode === 'lanes' ? 1 : 0, lastK); } });
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(layout);
 
   if ('IntersectionObserver' in window) {
@@ -652,6 +684,6 @@ var STRINGS = {
   window.rayaDemo = {
     length: L,
     seek: function (t) { manual = true; update(); layout(); frame(t); },
-    show: function (m) { manual = true; update(); layout(); setMode(m); setProgress(m === 'canvas' ? 1 : 0); cursor.style.opacity = '0'; ring.style.opacity = '0'; }
+    show: function (m) { manual = true; update(); layout(); setMode(m); setProgress(m === 'canvas' ? 1 : 0); setLanes(m === 'lanes' ? 1 : 0, lastK); cursor.style.opacity = '0'; ring.style.opacity = '0'; }
   };
 })();
