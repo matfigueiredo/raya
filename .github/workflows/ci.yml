@@ -1,0 +1,93 @@
+name: CI
+
+# Runs the tests on every pull request and on every push to master:
+# the Rust tests on Linux and on Windows, and the interface type check.
+# The packages themselves are built by build-linux.yml and build-windows.yml, on version tags.
+
+on:
+  pull_request:
+  push:
+    branches: ["master"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to the same pull request (or branch) cancels the run it replaces.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux (cargo test --workspace)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # Only master saves the cache; pull requests reuse it.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
+      # The Tauri shell embeds apps/desktop/dist when it compiles, so the interface
+      # has to be built before `cargo test` can build raya-desktop.
+      - name: Build the interface
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run build
+
+      - name: Test
+        run: cargo test --workspace
+
+  windows:
+    name: Windows (cargo test -p raya-core)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
+      - name: Test
+        run: cargo test -p raya-core
+
+  interface:
+    name: Interface (svelte-check)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Install dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
+      - name: Type check
+        working-directory: apps/desktop
+        run: npm run check

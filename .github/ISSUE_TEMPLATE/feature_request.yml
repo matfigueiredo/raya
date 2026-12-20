@@ -1,0 +1,38 @@
+name: Feature request
+description: An idea for something Raya could do.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. For bigger changes, agreeing on the direction here first saves everyone time.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: How you would like it to work.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Other ways to solve it, or how you work around it now.
+
+  - type: textarea
+    id: light
+    attributes:
+      label: How does it keep Raya light?
+      description: |
+        Raya has to stay light: every change is weighed by what it costs in memory and CPU, above all while the app is idle.
+        If you have a sense of the cost (a new dependency, something running in the background, a new screen), tell us here.

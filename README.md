@@ -53,6 +53,9 @@ A board for each project. Cards move by themselves: to **In progress** when the 
 One real terminal per task, with the changes beside it: files changed since the task started, the full diff,
 **Open in VS Code**, **Merge into main** and **Open PR**.
 
+Split the view (**Ctrl+Shift+D**) to watch two terminals side by side, such as two agents or an agent and its dev
+server. Drag the divider to resize; unsplitting keeps both running.
+
 <p align="center">
   <img src="docs/img/tabs.png" alt="Raya's Tabs view: the list of tasks on the left, an agent's terminal in the middle and the changes panel on the right" width="960" />
 </p>
@@ -179,12 +182,14 @@ How the pieces fit is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome.
+Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) has how to build, preview the
+interface in a browser and test before a pull request.
 
-- **Found a bug?** [Open an issue](https://github.com/matfigueiredo/raya/issues/new) with your system (Windows
-  version, WSL distro or Linux distribution), the agent you were using and what you expected to happen.
+- **Found a bug?** [Open a bug report](https://github.com/matfigueiredo/raya/issues/new?template=bug_report.yml) with
+  your system (Windows version, WSL distro or Linux distribution), the agent you were using and what you expected to
+  happen.
 - **Want to change something bigger?** Open an issue first, so we can agree on the direction before you write code.
-- **Before a pull request**, run the tests above.
+- **Before a pull request**, run the tests above. CI runs them on every pull request too.
 
 One rule shapes every change: **Raya has to stay light**. A feature is planned with its cost in memory and CPU, and
 `scripts/measure.ps1` measures the app idle before and after.

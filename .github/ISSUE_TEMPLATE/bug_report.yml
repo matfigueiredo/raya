@@ -1,0 +1,85 @@
+name: Bug report
+description: Something in Raya does not work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. The details below help us reproduce the problem quickly.
+
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      description: Where does Raya run, and where is the project?
+      options:
+        - Windows
+        - Windows + WSL
+        - Linux
+    validations:
+      required: true
+
+  - type: input
+    id: system-version
+    attributes:
+      label: Windows version, WSL distro or Linux distribution
+      placeholder: "Windows 11 24H2 / Ubuntu 24.04 in WSL / Fedora 41"
+    validations:
+      required: true
+
+  - type: input
+    id: raya-version
+    attributes:
+      label: Raya version
+      description: In Settings, under Updates.
+      placeholder: "0.6.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent
+      description: The agent the task was running, if any.
+      options:
+        - Claude Code
+        - Codex
+        - Antigravity CLI
+        - Gemini CLI
+        - OpenCode
+        - GitHub Copilot CLI
+        - Terminal only (no agent)
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected to happen
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Add a project in WSL
+        2. Create a task with Codex
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Optional. Error messages, terminal output or screenshots. Remove anything private first.
