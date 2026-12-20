@@ -215,7 +215,8 @@ pub fn tell(app: &App, task: &Task, loc: &Location, text: &str, now: bool) {
             }
         }
     }
-    app.bus.lock().unwrap().notices.insert(task.id.clone(), text.to_string());
+    // A note already waiting (a lead's, say) is kept: this one is added to it.
+    app.bus.lock().unwrap().notices.entry(task.id.clone()).and_modify(|n| *n = format!("{n}\n{text}")).or_insert_with(|| text.to_string());
 }
 
 /// Types one pending note into an idle lead (agents without a prompt hook).

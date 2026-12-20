@@ -250,14 +250,14 @@
                   <span class="branch mono">{tk.draft ? t("raias.noBranch") : !project.git ? t("raias.inFolder") : tk.branch}</span>
                 {/if}
                 {#if tk.after}
-                  <span class="chip wait">
+                  <span class="tchip wait" use:tip={t("raias.waitsFor", { task: titleOf(tk.after.task) })}>
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
                     <span>{t("raias.waitsFor", { task: titleOf(tk.after.task) })}</span>
                   </span>
                 {:else if !tk.draft && behind[tk.id]}
-                  <span class="chip behind" use:tip={behind[tk.id] === 1 ? t("base.behind1", { base: project.base_branch }) : t("base.behindN", { n: behind[tk.id], base: project.base_branch })}>
+                  <span class="tchip behind" use:tip={behind[tk.id] === 1 ? t("base.behind1", { base: project.base_branch }) : t("base.behindN", { n: behind[tk.id], base: project.base_branch })}>
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>
-                    <span class="mono">{project.base_branch} +{behind[tk.id]}</span>
+                    <span>{project.base_branch} +{behind[tk.id]}</span>
                   </span>
                 {/if}
                 <span class="st"><span class="dot {tk.draft ? 'idle' : st}"></span>{agentLabel[tk.agent]} · {tk.draft ? (tk.after ? t("raias.autoStart") : t("raias.notStarted")) : t(`status.${st}`)}</span>
@@ -268,6 +268,7 @@
                 <div class="menu lane-menu" role="menu" tabindex="-1" style="left:{menuPos.x}px;top:{menuPos.y}px" onkeydown={menuKey}>
                   {#if tk.draft}<button role="menuitem" class="strong" onclick={() => (closeMenu(), onStart(tk))}>{t("raias.start")}</button>{/if}
                   {#if tk.after && onStopWaiting}<button role="menuitem" onclick={() => (closeMenu(), onStopWaiting(tk))}>{t("raias.stopWaiting")}</button>{/if}
+                  {#if tk.draft || (tk.after && onStopWaiting)}<div class="msep" role="separator"></div>{/if}
                   {#each menuCols(tk) as c (c.id)}
                     <button role="menuitem" onclick={() => menuMove(tk, c.id)}><span class="cdot" style="background:{c.color}"></span>{colName(c)}</button>
                   {/each}
@@ -479,34 +480,37 @@
     background: var(--blue-bg);
     color: var(--blue-text);
   }
-  .chip {
+  /* A card's one-line chips: same size as the PR chip in its footer. */
+  .msep {
+    height: 1px;
+    margin: 4px 0;
+    background: var(--line);
+  }
+  .tchip {
     display: inline-flex;
     align-items: center;
     gap: 5px;
     align-self: flex-start;
     max-width: 100%;
-    padding: 2px 7px;
-    border-radius: 6px;
+    min-width: 0;
+    padding: 1px 6px;
+    border-radius: 5px;
     font-size: 11px;
-    font-weight: 500;
   }
-  .chip span {
+  .tchip span {
+    min-width: 0;
     overflow: hidden;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    line-height: 1.35;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .chip svg {
+  .tchip svg {
     flex-shrink: 0;
-    align-self: flex-start;
-    margin-top: 2px;
   }
-  .chip.behind {
+  .tchip.behind {
     background: var(--blue-bg);
     color: var(--blue-text);
   }
-  .chip.wait {
+  .tchip.wait {
     background: #221c12;
     color: var(--amber);
   }

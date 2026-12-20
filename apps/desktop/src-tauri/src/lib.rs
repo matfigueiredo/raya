@@ -61,6 +61,11 @@ struct PrQueue {
 struct Activity {
     last_output: Instant,
     bell: bool,
+    /// When that bell rang.
+    bell_at: Option<Instant>,
+    /// An agent that also rings at the end of a turn (Antigravity): its bell waits a moment,
+    /// so the "done" its hook writes at the same time wins and the card never flickers.
+    settle_bell: bool,
     scan: raya_core::bell::BellScan,
     /// When the user last typed in the terminal, and last pressed Enter in it.
     input_at: Option<Instant>,
@@ -83,6 +88,8 @@ impl Activity {
         Activity {
             last_output: Instant::now(),
             bell: false,
+            bell_at: None,
+            settle_bell: false,
             scan: Default::default(),
             input_at: None,
             submit_at: None,
@@ -290,7 +297,8 @@ async fn create_task(app: State<'_, App>, input: NewTask) -> CmdResult<Task> {
         let wait = match input.after.as_deref() {
             Some(id) => {
                 let project = app.state.lock().unwrap().projects.iter().find(|p| p.id == input.project_id).cloned().ok_or("projeto não encontrado")?;
-                let base = git::commit_of(&project.location, &project.base_branch).unwrap_or_default();
+                let base = git::commit_of(&project.location, &project.base_branch)
+                    .ok_or_else(|| format!("não deu para ler a branch {} do projeto", project.base_branch))?;
                 Some(raya_core::After { task: id.to_string(), base })
             }
             None => None,
@@ -719,6 +727,7 @@ fn spawn_terminal(
                         }
                         if a.scan.feed(&bytes) && !a.plain {
                             a.bell = true;
+                            a.bell_at = Some(Instant::now());
                         }
                     }
                     drop(map);
@@ -804,10 +813,9 @@ async fn open_task_terminal(
     // A plain terminal is followed by its activity too (someone may run an agent in it by hand).
     let by_activity = task.agent == Agent::Shell || !task.agent.has_hooks();
     spawn_terminal(&handle, &app, &term_id, launch, cols, rows, on_data, Some(task_id.clone()), by_activity)?;
-    if task.agent == Agent::Shell {
-        if let Some(a) = app.activity.lock().unwrap().get_mut(&task_id) {
-            a.plain = true;
-        }
+    if let Some(a) = app.activity.lock().unwrap().get_mut(&task_id) {
+        a.plain = task.agent == Agent::Shell;
+        a.settle_bell = task.agent == Agent::Antigravity;
     }
     // Every agent may write its state to the status file (Claude Code always does).
     if task.agent != Agent::Shell {
@@ -1069,10 +1077,12 @@ async fn base_status(app: State<'_, App>, project_id: String) -> CmdResult<BaseS
     let own = |t: &Task| t.draft.is_none() && !t.in_project && !t.branch.is_empty() && t.branch != base;
     let branches: Vec<String> = list.iter().filter(|t| own(t)).map(|t| t.branch.clone()).collect();
     let counts = git::behind(repo, base, &branches);
+    // A branch with nothing of its own beyond the base (merged already, or no commits yet)
+    // has nothing to bring in worth a notice.
     let behind = list
         .iter()
         .filter(|t| own(t))
-        .filter_map(|t| counts.get(&t.branch).filter(|n| **n > 0).map(|n| (t.id.clone(), *n)))
+        .filter_map(|t| counts.get(&t.branch).filter(|(ahead, n)| *ahead > 0 && *n > 0).map(|(_, n)| (t.id.clone(), *n)))
         .collect();
 
     let (mut ready, mut told, mut settled) = (Vec::new(), Vec::new(), Vec::new());
@@ -1085,12 +1095,20 @@ async fn base_status(app: State<'_, App>, project_id: String) -> CmdResult<BaseS
         if !own(pre) {
             continue;
         }
-        let arrived = git::is_ancestor(repo, &pre.branch, base) && (wait.base.is_empty() || !git::is_ancestor(repo, &pre.branch, &wait.base));
+        // Merged here (its commits are in the base now, and were not when the wait began), or
+        // merged as a pull request (squash and rebase merges included) and the base has moved
+        // since: the base the waiting task starts from has that work.
+        let merged_here = git::is_ancestor(repo, &pre.branch, base) && !git::is_ancestor(repo, &pre.branch, &wait.base);
+        let merged_pr = pre.pr.as_ref().is_some_and(|p| p.state == PrState::Merged)
+            && git::commit_of(repo, base).is_some_and(|now| now != wait.base);
+        let arrived = merged_here || merged_pr;
         if !arrived {
             continue;
         }
         if t.draft.is_some() {
+            // It starts now from the updated base: nothing left to tell it.
             ready.push(t.id.clone());
+            settled.push(t.id.clone());
         } else {
             let text = format!("Raya: \"{}\" was merged into {base}. Run git merge {base}, fix any conflicts, then continue.", pre.title);
             bus::tell(&app, t, repo, &text, false);
@@ -1285,7 +1303,8 @@ fn start_status_watcher(handle: AppHandle) {
             let statuses = app.statuses.lock().unwrap();
             let settle = Duration::from_millis(1500);
             for (task_id, a) in activity.iter_mut() {
-                let (status, real) = if a.bell {
+                let settling = a.settle_bell && a.bell_at.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+                let (status, real) = if a.bell && !settling {
                     a.bell = false;
                     a.held = Some(Instant::now());
                     ("waiting".to_string(), true)

@@ -315,9 +315,15 @@
   // Asked on window focus, when an agent stops and after a merge: never on a timer.
   let behind = $state<Record<string, number>>({});
   const checkingBase = new Set<string>();
+  /** A forced check asked while one was running: it runs once more when that one ends. */
+  const baseAgain = new Set<string>();
   const baseCheckedAt = new Map<string, number>();
   function checkBase(p: Project | null | undefined, force = false) {
-    if (!p || !p.git || checkingBase.has(p.id)) return;
+    if (!p || !p.git) return;
+    if (checkingBase.has(p.id)) {
+      if (force) baseAgain.add(p.id);
+      return;
+    }
     if (!tasks.some((tk) => tk.project_id === p.id && (!tk.draft || tk.after))) return;
     if (!force && Date.now() - (baseCheckedAt.get(p.id) ?? 0) < 5000) return;
     baseCheckedAt.set(p.id, Date.now());
@@ -341,7 +347,10 @@
         }
       })
       .catch(() => {})
-      .finally(() => checkingBase.delete(p.id));
+      .finally(() => {
+        checkingBase.delete(p.id);
+        if (baseAgain.delete(p.id)) checkBase(p, true);
+      });
   }
   /** A card that waited for another task starts now, without taking the screen. */
   async function startWaiting(task: Task, p: Project) {
@@ -352,7 +361,9 @@
       openTask(started, true);
       say(t("base.started", { task: started.title, base: p.base_branch }));
     } catch (e) {
+      // Not again on every focus: the card stops waiting and stays in Backlog to start by hand.
       say(errorText(e), true);
+      api.stopWaiting(task.id).then(replaceTask, () => {});
     } finally {
       startingIds.delete(task.id);
     }
@@ -1150,7 +1161,8 @@
         const tk = tasks.find((x) => x.id === ev.payload.task_id);
         const p = tk && projects.find((x) => x.id === tk.project_id);
         if (p && !p.git) refreshGit(p);
-        else if (p) checkBase(p, true);
+        // A finished turn may have merged something: not on every "waiting".
+        else if (p && ev.payload.status === "done") checkBase(p, true);
       }
       if (ev.payload.task_id === selectedTaskId && changesShown) refreshChanges();
     }).then((u) => un.push(u));
@@ -1266,10 +1278,12 @@
           {/if}
           {t("base.pull", { base })}
         </button>
-        <button class="btn ico" disabled={syncing === task.id} onclick={() => syncBase(task, true)}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z" /></svg>
-          {t("base.ask")}
-        </button>
+        {#if task.agent !== "shell"}
+          <button class="btn ico" disabled={syncing === task.id} onclick={() => syncBase(task, true)}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z" /></svg>
+            {t("base.ask")}
+          </button>
+        {/if}
       </div>
     </div>
   {/if}
@@ -1910,7 +1924,7 @@
     variant={newTaskVariant}
     draftTask={draftToStart}
     hereTask={tasks.find((tk) => tk.project_id === newTaskFor!.id && tk.in_project && !tk.draft && newTaskFor!.git)?.title ?? null}
-    waitable={tasks.filter((tk) => tk.project_id === newTaskFor!.id && !tk.draft && !tk.in_project && tk.branch && tk.branch !== newTaskFor!.base_branch)}
+    waitable={tasks.filter((tk) => tk.project_id === newTaskFor!.id && !tk.draft && !tk.in_project && tk.branch && tk.branch !== newTaskFor!.base_branch && tk.pr?.state !== "merged")}
     onClose={() => (newTaskFor = null)}
     onCreated={(task) => {
       const variant = newTaskVariant;
@@ -3552,8 +3566,8 @@
   }
   .base-note {
     margin: 4px 0 12px;
-    padding: 12px 14px;
-    border-radius: 10px;
+    padding: 14px;
+    border-radius: 12px;
     background: var(--blue-bg);
     border: 1px solid #2b3a55;
   }
@@ -3568,13 +3582,17 @@
     font-weight: 600;
   }
   .base-actions {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
+  }
+  .base-actions .btn {
+    justify-content: center;
+    min-width: 0;
   }
   .dr-base {
     flex-shrink: 0;
-    padding: 12px 16px 0;
+    padding: 12px 12px 0;
   }
   .dr-base .base-note {
     margin: 0;

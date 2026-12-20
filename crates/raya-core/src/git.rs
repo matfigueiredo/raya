@@ -1,7 +1,7 @@
 //! Git through the user's own `git` (Windows git for Windows projects, Linux git inside WSL
 //! and on Linux).
 
-use crate::exec::{folder_exists, run};
+use crate::exec::{folder_exists, run, run_env};
 use crate::model::Location;
 use anyhow::{anyhow, Result};
 use serde::Serialize;
@@ -179,10 +179,10 @@ pub fn merge_into_base(repo: &Location, wt: &Location, base: &str, branch: &str)
     })
 }
 
-/// How many commits `base` has that each branch does not have yet. One git run per branch on
-/// Windows; one shell for all of them on Linux and WSL (a single `wsl.exe`). A branch that
-/// cannot be read is left out.
-pub fn behind(repo: &Location, base: &str, branches: &[String]) -> std::collections::HashMap<String, u32> {
+/// For each branch: (commits of its own the base lacks, commits of the base it lacks). One git
+/// run per branch on Windows; one shell for all of them on Linux and WSL (a single
+/// `wsl.exe`). A branch that cannot be read is left out.
+pub fn behind(repo: &Location, base: &str, branches: &[String]) -> std::collections::HashMap<String, (u32, u32)> {
     let mut out = std::collections::HashMap::new();
     if branches.is_empty() {
         return out;
@@ -190,19 +190,19 @@ pub fn behind(repo: &Location, base: &str, branches: &[String]) -> std::collecti
     match repo {
         Location::Windows { .. } => {
             for b in branches {
-                if let Some(n) = run(repo, "git", &["rev-list", "--count", &format!("{b}..{base}")]).ok().and_then(|n| n.trim().parse().ok()) {
+                if let Some(n) = run(repo, "git", &["rev-list", "--left-right", "--count", &format!("{b}...{base}")]).ok().and_then(|n| two(&n)) {
                     out.insert(b.clone(), n);
                 }
             }
         }
         Location::Wsl { .. } | Location::Local { .. } => {
-            let script = r#"base=$1; shift; for b in "$@"; do n=$(git rev-list --count "$b..$base" 2>/dev/null) && printf '%s\t%s\n' "$n" "$b"; done; true"#;
+            let script = r#"base=$1; shift; for b in "$@"; do n=$(git rev-list --left-right --count "$b...$base" 2>/dev/null) && printf '%s\t%s\n' "$n" "$b"; done; true"#;
             let mut args = vec!["-c", script, "raya", base];
             args.extend(branches.iter().map(String::as_str));
             if let Ok(text) = run(repo, "sh", &args) {
                 for line in text.lines() {
-                    if let Some((n, b)) = line.split_once('\t') {
-                        if let Ok(n) = n.trim().parse() {
+                    if let Some((n, b)) = line.rsplit_once('\t') {
+                        if let Some(n) = two(n) {
                             out.insert(b.to_string(), n);
                         }
                     }
@@ -211,6 +211,15 @@ pub fn behind(repo: &Location, base: &str, branches: &[String]) -> std::collecti
         }
     }
     out
+}
+
+/// "3\t5" (or "3 5") → (3, 5).
+fn two(text: &str) -> Option<(u32, u32)> {
+    let mut it = text.split_whitespace().map(|n| n.parse::<u32>());
+    match (it.next(), it.next()) {
+        (Some(Ok(a)), Some(Ok(b))) => Some((a, b)),
+        _ => None,
+    }
 }
 
 /// Whether commit `a` is already contained in `b`.
@@ -241,7 +250,8 @@ pub enum SyncOutcome {
 /// merge: one that stops on conflicts is undone.
 pub fn merge_base_in(wt: &Location, base: &str) -> Result<SyncOutcome> {
     ensure_worktree(wt)?;
-    match run(wt, "git", &["merge", "--no-edit", base]) {
+    // English messages whatever the user's language, so "would be overwritten" is found.
+    match run_env(wt, "git", &["merge", "--no-edit", base], &[("LC_ALL", "C")]) {
         Ok(_) => Ok(SyncOutcome::Merged),
         Err(e) => {
             if run(wt, "git", &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok() {
@@ -322,7 +332,7 @@ mod tests {
         let (dir, m, wt) = repo("sync");
         let git = |loc: &Location, args: &[&str]| run(loc, "git", args).unwrap();
         let base_then = commit_of(&m, "main").unwrap();
-        assert_eq!(behind(&m, "main", &["task".into()]).get("task"), Some(&0));
+        assert_eq!(behind(&m, "main", &["task".into()]).get("task"), Some(&(0, 0)));
 
         // Two commits land on main: the task is two behind, and a clean merge brings them in.
         for n in ["b", "c"] {
@@ -330,9 +340,9 @@ mod tests {
             git(&m, &["add", "."]);
             git(&m, &["commit", "-qm", n]);
         }
-        assert_eq!(behind(&m, "main", &["task".into(), "nope".into()]), [("task".to_string(), 2)].into());
+        assert_eq!(behind(&m, "main", &["task".into(), "nope".into()]), [("task".to_string(), (0, 2))].into());
         assert_eq!(merge_base_in(&wt, "main").unwrap(), SyncOutcome::Merged);
-        assert_eq!(behind(&m, "main", &["task".into()]).get("task"), Some(&0));
+        assert_eq!(behind(&m, "main", &["task".into()]).get("task"), Some(&(0, 0)));
 
         // The task's work reaching main: only then does it count as arrived.
         std::fs::write(std::path::Path::new(wt.path()).join("t.txt"), "t").unwrap();

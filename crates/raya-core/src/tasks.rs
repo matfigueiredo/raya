@@ -236,6 +236,8 @@ pub fn start_draft(state: &AppState, project: &Project, draft: &Task, input: &Ne
         draft: None,
         pinned: false,
         column_since: now(),
+        // Started by hand before the task it waits for arrived: its agent is told when it does.
+        after: draft.after.clone(),
         ..made
     })
 }
