@@ -1,4 +1,4 @@
-//! Small status hooks in the user's own Gemini CLI, OpenCode and GitHub Copilot setup, so their task cards
+//! Small status hooks in the user's own Antigravity, Gemini CLI, OpenCode and GitHub Copilot setup, so their task cards
 //! move like Claude Code's. They write to `$RAYA_STATUS_FILE`, and only when `$RAYA_AGENT`
 //! names them: Raya sets both in that agent's own terminal, so anywhere else (and for, say,
 //! a `gemini -p` run inside another agent's task) they do nothing. Installed when a task of
@@ -13,6 +13,8 @@ use serde_json::{json, Map, Value};
 const MARK: &str = "RAYA_STATUS_FILE";
 const OPENCODE_PLUGIN: &str = "raya-status.js";
 const COPILOT_HOOKS: &str = "raya-status.json";
+/// Raya's entry among Antigravity's named hooks.
+const AGY_KEY: &str = "raya-status";
 
 /// The user's home on the project's side, as the app can open it.
 fn home(loc: &Location) -> Result<String> {
@@ -241,6 +243,66 @@ pub fn install_opencode(loc: &Location) -> Result<()> {
     write_atomic(&path, OPENCODE_PLUGIN_JS)
 }
 
+/// The command Antigravity runs when a turn ends: `sh` on Linux and WSL, `cmd.exe` on
+/// Windows. Prints nothing and always succeeds.
+fn agy_command(windows: bool) -> String {
+    if windows {
+        format!(r#"(if "%RAYA_AGENT%"=="agy" if defined {MARK} (<nul set /p =done>"%{MARK}%")) & exit /b 0"#)
+    } else {
+        format!("[ \"$RAYA_AGENT\" = agy ] && [ -n \"${MARK}\" ] && printf done > \"${MARK}\"; exit 0")
+    }
+}
+
+/// Antigravity's `hooks.json` with Raya's entry in it (Ok(None): nothing to change; Err: not
+/// plain JSON, leave it alone). Only "done" has a hook: Antigravity has no event for a
+/// permission prompt (its bell covers that), and output covers "working".
+pub fn agy_merged(existing: Option<&str>, windows: bool) -> Result<Option<String>> {
+    let mut root: Value = match existing.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(text) => {
+            rewritable(text)?;
+            serde_json::from_str(text.trim_start_matches('\u{feff}'))?
+        }
+        None => json!({}),
+    };
+    let obj = root.as_object_mut().ok_or_else(|| anyhow!("hooks.json is not an object"))?;
+    let ours = json!({ "enabled": true, "Stop": [{ "type": "command", "command": agy_command(windows), "timeout": 5 }] });
+    if obj.get(AGY_KEY) == Some(&ours) {
+        return Ok(None);
+    }
+    obj.insert(AGY_KEY.to_string(), ours);
+    Ok(Some(serde_json::to_string_pretty(&root)? + "\n"))
+}
+
+/// Antigravity's `hooks.json` without Raya's entry. Ok(None): nothing of Raya's in it.
+pub fn agy_unmerged(existing: &str) -> Result<Option<String>> {
+    rewritable(existing)?;
+    let mut root: Value = serde_json::from_str(existing.trim().trim_start_matches('\u{feff}'))?;
+    let Some(obj) = root.as_object_mut() else { return Ok(None) };
+    if !obj.get(AGY_KEY).is_some_and(|v| v.to_string().contains(MARK)) {
+        return Ok(None);
+    }
+    obj.remove(AGY_KEY);
+    Ok(Some(serde_json::to_string_pretty(&root)? + "\n"))
+}
+
+fn agy_hooks(loc: &Location) -> Result<String> {
+    Ok(host_path(&home(loc)?, ".gemini/config/hooks.json"))
+}
+
+/// Puts Raya's entry in this side's Antigravity `hooks.json` (once; later calls change nothing).
+pub fn install_antigravity(loc: &Location) -> Result<()> {
+    let path = agy_hooks(loc)?;
+    let existing = match std::fs::read_to_string(&path) {
+        Ok(t) => Some(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    if let Some(text) = agy_merged(existing.as_deref(), matches!(loc, Location::Windows { .. }))? {
+        write_atomic(&path, &text)?;
+    }
+    Ok(())
+}
+
 /// One GitHub Copilot hook: `bash` on Linux and WSL, `powershell` on Windows. Prints nothing.
 /// `asks`: only when the notification is a question to the user (Copilot sends the
 /// notification's JSON on stdin), not a reminder.
@@ -324,6 +386,19 @@ pub fn remove(loc: &Location) -> Result<()> {
             }
         }
         Err(e) => errors.push(e.to_string()),
+    }
+    if let Ok(path) = agy_hooks(loc) {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            match agy_unmerged(&text) {
+                Ok(Some(clean)) => {
+                    if let Err(e) = write_atomic(&path, &clean) {
+                        errors.push(format!("{path}: {e}"));
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => errors.push(format!("{path}: {e}")),
+            }
+        }
     }
     for path in [opencode_plugin(loc), copilot_hooks(loc)].into_iter().flatten() {
         match std::fs::remove_file(&path) {
@@ -488,6 +563,38 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "waiting");
         run("userPromptSubmitted", "copilot", "{}");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "working");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn agy_merge_keeps_the_users_hooks() {
+        let mine = r#"{ "lint": { "enabled": true, "PostToolUse": [{ "matcher": "edit", "hooks": [{ "type": "command", "command": "npm run lint" }] }] } }"#;
+        for windows in [false, true] {
+            let merged = agy_merged(Some(mine), windows).unwrap().unwrap();
+            let v: Value = serde_json::from_str(&merged).unwrap();
+            assert_eq!(v["lint"]["PostToolUse"][0]["hooks"][0]["command"], "npm run lint");
+            assert!(v[AGY_KEY]["Stop"][0]["command"].as_str().unwrap().contains(MARK));
+            assert_eq!(agy_merged(Some(&merged), windows).unwrap(), None);
+            let clean: Value = serde_json::from_str(&agy_unmerged(&merged).unwrap().unwrap()).unwrap();
+            assert_eq!(clean, serde_json::from_str::<Value>(mine).unwrap());
+        }
+        // A hook of the user's that happens to share the name is not removed.
+        assert_eq!(agy_unmerged(r#"{"raya-status": {"enabled": true}}"#).unwrap(), None);
+        assert!(agy_merged(Some("{ // mine\n }"), false).is_err());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn agy_command_is_silent_and_harmless() {
+        let dir = std::env::temp_dir().join(format!("raya-agy-hook-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("status");
+        let cmd = agy_command(false);
+        let out = std::process::Command::new("sh").args(["-c", &cmd]).env(MARK, &file).env("RAYA_AGENT", "claude").output().unwrap();
+        assert!(out.status.success() && out.stdout.is_empty() && !file.exists());
+        let out = std::process::Command::new("sh").args(["-c", &cmd]).env(MARK, &file).env("RAYA_AGENT", "agy").output().unwrap();
+        assert!(out.status.success() && out.stdout.is_empty());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "done");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

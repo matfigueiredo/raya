@@ -5,7 +5,7 @@ export type Location =
   | { kind: "wsl"; distro: string; path: string }
   | { kind: "local"; path: string };
 
-export type Agent = "claude" | "codex" | "gemini" | "opencode" | "copilot" | "shell";
+export type Agent = "claude" | "codex" | "gemini" | "opencode" | "copilot" | "antigravity" | "shell";
 export type Status = "working" | "waiting" | "done" | "idle";
 
 /** What moves cards into a column by itself (null: only the user does). */
@@ -199,7 +199,7 @@ export const api = {
   setColumns: (projectId: string, columns: Column[]) => invoke<Project>("board_set_columns", { projectId, columns }),
   /** Looks up PRs in the background; changes arrive as `task-pr` events. */
   prStatus: (projectId: string) => invoke<void>("task_pr_status", { projectId }),
-  /** Removes Raya's status hooks from Gemini CLI's settings, its OpenCode plugin and its GitHub Copilot hooks file. */
+  /** Removes Raya's status hooks from Antigravity's and Gemini CLI's settings, its OpenCode plugin and its GitHub Copilot hooks file. */
   agentHooksRemove: () => invoke<void>("agent_hooks_remove"),
   deleteTask: (taskId: string) => invoke<void>("delete_task", { taskId }),
   openTaskTerminal: (taskId: string, termId: string, cols: number, rows: number, onData: Channel<unknown>) =>
@@ -256,6 +256,7 @@ export const agentLabel: Record<Agent, string> = {
   gemini: "Gemini CLI",
   opencode: "OpenCode",
   copilot: "GitHub Copilot",
+  antigravity: "Antigravity",
   shell: "Terminal",
 };
 

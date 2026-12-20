@@ -10,7 +10,7 @@ export interface Settings {
   install_deps: boolean;
   notifications: boolean;
   auto_update: boolean;
-  /** Small status hooks in the user's Gemini CLI, OpenCode and GitHub Copilot setup (their cards move by themselves). */
+  /** Small status hooks in the user's Antigravity, Gemini CLI, OpenCode and GitHub Copilot setup (their cards move by themselves). */
   agent_hooks: boolean;
   /** The Claude plan's session and weekly usage in the status bar. */
   claude_usage: boolean;

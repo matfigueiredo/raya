@@ -546,6 +546,20 @@ fn has_session(dir: &str, id: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Antigravity's settings for Raya's sessions only (`agy --settings <file>`, never saved in
+/// the user's own settings): its notifications ring the terminal bell when it asks for
+/// permission or an answer, which is how its card goes to "waiting".
+fn agy_settings(loc: &Location) -> Result<String> {
+    let (inside, host) = raya_dir(loc)?;
+    std::fs::create_dir_all(&host)?;
+    let text = "{\"notifications\": true}\n";
+    let path = host_path(&host, "agy-settings.json");
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(text) {
+        std::fs::write(&path, text)?;
+    }
+    Ok(join(loc, &inside, "agy-settings.json"))
+}
+
 fn install_command(loc: &Location, worktree: &str) -> Option<&'static str> {
     let has = |f: &str| Path::new(&host_view(loc, &join(loc, worktree, f))).exists();
     if !has("package.json") {
@@ -626,6 +640,19 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
         Agent::Codex if resume && shared_folder => Some("codex resume".to_string()), // no --last: let the user pick
         Agent::Gemini if resume && shared_folder => Some("gemini".to_string()),
         Agent::Opencode if resume && shared_folder => Some("opencode".to_string()),
+        // Antigravity: "--continue" is the latest conversation of this folder.
+        Agent::Antigravity => Some({
+            let base = format!("agy --settings {}", quote(loc, &agy_settings(loc)?));
+            if resume && shared_folder {
+                base
+            } else if resume {
+                format!("{base} --continue")
+            } else if has_prompt {
+                format!("{base} {}", as_flag("--prompt-interactive"))
+            } else {
+                base
+            }
+        }),
         Agent::Codex => {
             // Codex calls `notify` at the end of each turn with a JSON report (final answer
             // included): links read it from the turns file, and the card moves to "done".
@@ -839,14 +866,14 @@ pub fn shell_launch(loc: &Location, folder: &str, task: Option<&Task>) -> Launch
 
 /// Which agent CLIs are installed on the project's side.
 pub fn available_agents(loc: &Location) -> Vec<Agent> {
-    let all = [Agent::Claude, Agent::Codex, Agent::Gemini, Agent::Opencode, Agent::Copilot];
+    let all = [Agent::Claude, Agent::Codex, Agent::Antigravity, Agent::Gemini, Agent::Opencode, Agent::Copilot];
     match loc {
         Location::Windows { .. } => {
             all.into_iter().filter(|a| a.command().and_then(which_windows).is_some()).collect()
         }
         Location::Wsl { distro, .. } => {
             // A login, interactive shell sees the same PATH the agent's terminal will (nvm, ~/.local/bin…).
-            let script = "for c in claude codex gemini opencode copilot; do command -v $c >/dev/null 2>&1 && echo $c; done; true";
+            let script = "for c in claude codex agy gemini opencode copilot; do command -v $c >/dev/null 2>&1 && echo $c; done; true";
             let Ok(out) = std::process::Command::new("wsl.exe")
                 .args(["-d", distro, "--exec", &exec::wsl_shell(distro), "-lic", script])
                 .creation_flags_hidden()
@@ -859,7 +886,7 @@ pub fn available_agents(loc: &Location) -> Vec<Agent> {
         }
         Location::Local { .. } => {
             // The same shell the agent's terminal uses, so the same PATH.
-            let script = "for c in claude codex gemini opencode copilot; do command -v $c >/dev/null 2>&1 && echo $c; done; true";
+            let script = "for c in claude codex agy gemini opencode copilot; do command -v $c >/dev/null 2>&1 && echo $c; done; true";
             let Ok(out) = std::process::Command::new(exec::local_shell()).args(["-lic", script]).output() else {
                 return vec![];
             };
@@ -883,6 +910,8 @@ pub fn agent_installer(loc: &Location, agent: Agent) -> Option<&'static str> {
         (Agent::Opencode, false) => "npm install -g @opencode/cli",
         (Agent::Copilot, true) => "curl -fsSL https://gh.io/copilot-install | bash",
         (Agent::Copilot, false) => "winget install GitHub.Copilot",
+        (Agent::Antigravity, true) => "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        (Agent::Antigravity, false) => "irm https://antigravity.google/cli/install.ps1 | iex",
         (Agent::Shell, _) => return None,
     })
 }
@@ -970,7 +999,7 @@ mod tests {
     #[test]
     fn the_prompt_never_enters_the_command_text() {
         let nasty = "-don\u{2019}t; say \"hi\" $(reboot) `x` 'y'";
-        // Codex on WSL asks the distro for its home folder; CI machines have no WSL.
+        // Codex and Antigravity on WSL ask the distro for its home folder; CI machines have no WSL.
         let has_wsl = crate::exec::wsl_home("Ubuntu").is_ok();
         let mut locations = vec![
             Location::Wsl { distro: "Ubuntu".into(), path: "/home/dev/shop".into() },
@@ -980,8 +1009,8 @@ mod tests {
             locations.push(Location::Local { path: "/home/dev/shop".into() });
         }
         for location in locations {
-            for agent in [Agent::Codex, Agent::Gemini, Agent::Opencode, Agent::Copilot] {
-                if !has_wsl && matches!(agent, Agent::Codex) && matches!(location, Location::Wsl { .. }) {
+            for agent in [Agent::Codex, Agent::Gemini, Agent::Opencode, Agent::Copilot, Agent::Antigravity] {
+                if !has_wsl && matches!(agent, Agent::Codex | Agent::Antigravity) && matches!(location, Location::Wsl { .. }) {
                     continue;
                 }
                 let (project, task) = sample(agent, location.clone(), nasty);

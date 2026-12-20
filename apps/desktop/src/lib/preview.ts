@@ -54,7 +54,7 @@ const tasks = [
   task("t3", "p1", L("Tipos da API", "API types"), "codex", 3103, L("tipos-da-api", "api-types"), "review", 25, { number: 142, state: "open", url: "", checked_at: 0 }),
   task("t4", "p2", L("Página de preços", "Pricing page"), "claude", 3104, L("pagina-de-precos", "pricing-page"), "review", 40),
   task("t5", "p1", L("Frete grátis acima de R$ 200", "Free shipping over $50"), "opencode", 3105, L("frete-gratis", "free-shipping"), "review", 65),
-  task("t6", "p1", L("Ajustar o header no mobile", "Fix the header on mobile"), "gemini", 3106, L("header-mobile", "mobile-header"), "done", 1500, { number: 139, state: "merged", url: "", checked_at: 0 }),
+  task("t6", "p1", L("Ajustar o header no mobile", "Fix the header on mobile"), "antigravity", 3106, L("header-mobile", "mobile-header"), "done", 1500, { number: 139, state: "merged", url: "", checked_at: 0 }),
   task("t7", "p1", L("Webhook do gateway de pagamento", "Payment gateway webhook"), "codex", 3107, "webhook-gateway", "progress", 4),
   draft("t8", L("Exportar pedidos em CSV", "Export orders as CSV"), "codex", 1440),
   draft("t9", L("Tela de cupons no checkout", "Coupons at checkout"), "claude", 180),
@@ -109,7 +109,7 @@ if (isPreview) {
         return 125; // what the real app showed with four tasks open
       case "available_agents": {
         const missing = new URLSearchParams(location.search).get("missing");
-        return ["claude", "codex", "gemini", "opencode", "copilot"].filter((a) => a !== missing);
+        return ["claude", "codex", "antigravity", "opencode", "copilot"].filter((a) => a !== missing);
       }
       case "claude_usage": {
         const now = Math.floor(Date.now() / 1000);
@@ -125,6 +125,7 @@ if (isPreview) {
           gemini: "npm install -g @google/gemini-cli",
           opencode: "curl -fsSL https://opencode.ai/v2/install | bash",
           copilot: "curl -fsSL https://gh.io/copilot-install | bash",
+          antigravity: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
         }[(args as { agent: string }).agent] ?? null;
       case "task_move": {
         const tk = tasks.find((x) => x.id === (args as { taskId: string }).taskId)!;

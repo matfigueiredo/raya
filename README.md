@@ -32,7 +32,7 @@ Every task gets its own git worktree, branch, port and terminal, so agents work 
 touching each other's files. Raya shows which agent is working, which one is waiting for you and which one is done,
 and takes you from there to the diff, the merge or the pull request.
 
-It works with Claude Code, Codex, Gemini CLI, OpenCode and GitHub Copilot. It is free, has no account and sends nothing about you
+It works with Claude Code, Codex, Antigravity, OpenCode and GitHub Copilot (and Gemini CLI, for enterprise licences and API keys). It is free, has no account and sends nothing about you
 or your code anywhere.
 
 ## Three ways to see your agents
@@ -86,7 +86,8 @@ Portuguese.
 |---|:-:|:-:|:-:|
 | [Claude Code](https://code.claude.com/docs) | ✓ | ✓ | ✓ |
 | [Codex](https://github.com/openai/codex) | ✓ | ✓ | ✓ |
-| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | ✓ | ✓ | ✓ |
+| [Antigravity CLI](https://antigravity.google) | ✓ | ✓ | ✓ |
+| [Gemini CLI](https://github.com/google-gemini/gemini-cli) (enterprise licences and API keys; listed only when installed) | ✓ | ✓ | ✓ |
 | [OpenCode](https://opencode.ai) | ✓ | ✓ | ✓ |
 | [GitHub Copilot CLI](https://github.com/github/copilot-cli) | ✓ | ✓ | ✓ |
 
@@ -94,7 +95,7 @@ A task can also be a plain terminal, for any other tool. Raya lists the agents i
 is missing and Raya installs it with its official installer, in a terminal inside the dialog.
 
 Each agent tells Raya its state through its own hooks or notifications, so cards only move on a real signal. For
-Gemini CLI, OpenCode and GitHub Copilot this takes a small entry in their global configuration, which does nothing outside Raya's
+Antigravity, Gemini CLI, OpenCode and GitHub Copilot this takes a small entry in their global configuration, which does nothing outside Raya's
 terminals. You can turn it off in **Settings**, and Raya removes it.
 
 ## Install

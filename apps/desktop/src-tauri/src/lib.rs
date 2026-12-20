@@ -777,6 +777,9 @@ async fn open_task_terminal(
             Agent::Copilot => {
                 let _ = hooks::install_copilot(&project.location);
             }
+            Agent::Antigravity => {
+                let _ = hooks::install_antigravity(&project.location);
+            }
             _ => {}
         }
     }

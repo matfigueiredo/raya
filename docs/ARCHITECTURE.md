@@ -6,7 +6,7 @@
 
 A **Tauri v2** app with its core in **Rust** that opens real terminals (ConPTY on Windows, `wsl.exe` inside ConPTY
 for WSL, a native PTY on Linux), creates **one git worktree per task**, runs the agent (Claude Code, Codex,
-Gemini CLI, OpenCode) inside it, and learns the agent's state from the agent's own **hooks and notifications**.
+Antigravity, Gemini CLI, OpenCode, GitHub Copilot) inside it, and learns the agent's state from the agent's own **hooks and notifications**.
 
 ![Architecture of the first version](img/arquitetura-v0.png)
 
@@ -34,8 +34,8 @@ All WSL commands use `wsl.exe --exec` so arguments reach Linux as-is, without be
    the main checkout, reserve a free port (3100–3999), write the per-task Claude settings file.
 2. **Start the agent** in a terminal with `PORT`, `RAYA_TASK_ID`, `RAYA_STATUS_FILE` and `RAYA_AGENT` set (`WSLENV` forwards them into Linux):
    optional dependency install → the agent with the task description as its first message, when there is one (`claude --settings <file> '…'`,
-   `codex '…'`, `gemini --prompt-interactive '…'`, `opencode --prompt '…'`, `copilot --session-id=<task id> --interactive='…'`) → a normal login shell when the agent exits.
-   Reopening a task resumes it (`claude --continue`, `codex resume --last`, `gemini --resume latest`, `opencode --continue`, `copilot --session-id=<task id>`).
+   `codex '…'`, `gemini --prompt-interactive '…'`, `opencode --prompt '…'`, `copilot --session-id=<task id> --interactive='…'`, `agy --settings <file> --prompt-interactive='…'`) → a normal login shell when the agent exits.
+   Reopening a task resumes it (`claude --continue`, `codex resume --last`, `gemini --resume latest`, `opencode --continue`, `copilot --session-id=<task id>`, `agy --continue`).
 3. **State**: see "Agent state" below.
 4. **Review**: changes are `git diff --numstat <merge-base>` plus untracked files; "Open in VS Code" runs `code .`
    in the worktree (inside WSL this opens VS Code connected to WSL).
@@ -51,11 +51,12 @@ Every agent launch gets `RAYA_STATUS_FILE` (where to write) and `RAYA_AGENT` (wh
 |---|---|
 | Claude Code | Hooks passed per session with `claude --settings <file>`: `UserPromptSubmit`/`PostToolUse` → working, `Notification` → waiting, `Stop` → done. |
 | Codex | `-c notify=…` writes done; approval requests ring the terminal bell → waiting. |
+| Antigravity | A `raya-status` entry in `~/.gemini/config/hooks.json` writes done on `Stop`; Raya's sessions get `--settings` with `notifications: true`, so a permission prompt rings the bell → waiting. |
 | Gemini CLI | `BeforeAgent` / `AfterAgent` / `Notification` hooks merged into `~/.gemini/settings.json`. |
 | OpenCode | A small plugin at `~/.config/opencode/plugins/raya-status.js`. |
 | GitHub Copilot | Raya's own hooks file at `~/.copilot/hooks/raya-status.json`: `userPromptSubmitted` → working, `notification` (permission prompt or question) → waiting, `agentStop` → done. Reopening resumes `copilot --session-id=<task id>` when Copilot has that conversation on disk. |
 
-The Gemini, OpenCode and Copilot entries are global files, so they check `RAYA_AGENT` and do nothing outside Raya's
+The Antigravity, Gemini, OpenCode and Copilot entries are global files, so they check `RAYA_AGENT` and do nothing outside Raya's
 terminals. Settings has a switch that removes them all.
 
 After a report, only what the user does can change the state without a new report: typing an answer after

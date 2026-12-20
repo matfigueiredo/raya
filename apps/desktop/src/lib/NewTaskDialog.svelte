@@ -103,9 +103,15 @@
 
   let branchMissing = $derived(project.git && where === "own" && (branchMode === "new" ? !branch.trim() : !existing));
 
-  const agentIds: Agent[] = ["claude", "codex", "gemini", "opencode", "copilot", "shell"];
   // The agents installed on the project's side. Unknown (null) only the very first time; nothing waits on it.
   let installed = $state<Agent[] | null>(known.get(project.id) ?? null);
+  // Gemini CLI now serves only enterprise licences and API keys (Antigravity took its place):
+  // listed only where it is installed, or already this task's agent.
+  const agentIds = $derived<Agent[]>(
+    ["claude", "codex", "antigravity", "opencode", "copilot", "gemini", "shell"].filter(
+      (id) => id !== "gemini" || installed?.includes("gemini") || draftTask?.agent === "gemini" || agent === "gemini",
+    ) as Agent[],
+  );
   if (installed && agent !== "shell" && !installed.includes(agent) && installed.length) agent = installed[0];
   $effect(() => {
     api

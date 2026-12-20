@@ -123,6 +123,8 @@ pub enum Agent {
     Gemini,
     Opencode,
     Copilot,
+    /// Google's Antigravity CLI (`agy`), which took Gemini CLI's place for most accounts.
+    Antigravity,
     Shell,
 }
 
@@ -135,6 +137,7 @@ impl Agent {
             Agent::Gemini => Some("gemini"),
             Agent::Opencode => Some("opencode"),
             Agent::Copilot => Some("copilot"),
+            Agent::Antigravity => Some("agy"),
             Agent::Shell => None,
         }
     }
@@ -232,7 +235,7 @@ pub struct Settings {
     pub notifications: bool,
     /// Look for updates on startup and every few hours.
     pub auto_update: bool,
-    /// Keep small status hooks in the user's Gemini CLI, OpenCode and GitHub Copilot setup, so their cards
+    /// Keep small status hooks in the user's Antigravity, Gemini CLI, OpenCode and GitHub Copilot setup, so their cards
     /// move by themselves in Raias. Off: Raya takes them out and does not put them back.
     pub agent_hooks: bool,
     /// Show how much of the Claude plan's session and weekly limits is used, in the status bar.
