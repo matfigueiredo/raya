@@ -29,6 +29,7 @@ $env:Path += ";$env:USERPROFILE\.cargo\bin"
 
 Push-Location $desktop
 try { npx tauri build } finally { Pop-Location }
+if ($LASTEXITCODE -ne 0) { throw "tauri build failed: nothing was released" }
 
 $bundle = Join-Path $root "target\release\bundle\nsis"
 $exe = "Raya_${version}_x64-setup.exe"
@@ -37,6 +38,11 @@ $sig = Get-Content (Join-Path $bundle "$exe.sig") -Raw
 $out = Join-Path $root "target\release\update"
 New-Item -ItemType Directory -Force $out | Out-Null
 Copy-Item (Join-Path $bundle $exe) $out -Force
+# The site's download buttons and install.sh use names without a version: <site>/download/.
+$dl = Join-Path $out "download"
+Remove-Item -Recurse -Force $dl -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $dl | Out-Null
+Copy-Item (Join-Path $bundle $exe) (Join-Path $dl "Raya-setup.exe") -Force
 
 $latest = [ordered]@{
   version  = $version
@@ -66,6 +72,7 @@ if ($LinuxDir) {
     if ($LASTEXITCODE -ne 0) { throw "signing $($f.Name) failed" }
     $entry = [ordered]@{ signature = (Get-Content "$copy.sig" -Raw).Trim(); url = "$BaseUrl/$($f.Name)" }
     Remove-Item "$copy.sig"
+    Copy-Item $copy (Join-Path $dl @{ appimage = "Raya.AppImage"; deb = "raya_amd64.deb"; rpm = "raya.x86_64.rpm" }[$k]) -Force
     $latest.platforms["linux-x86_64-$k"] = $entry
     if ($k -eq "appimage") { $latest.platforms["linux-x86_64"] = $entry }
   }
@@ -91,4 +98,7 @@ foreach ($f in @("index.html", "assets\site.js")) {
   $s = $s -replace '(site\.(?:css|js))\?v=[\w.-]+', "`$1?v=$version"
   [IO.File]::WriteAllText($p, $s)
 }
-Write-Host "Site asset links updated to ?v=$version (apps\site). Upload index.html and assets\site.js too."
+Write-Host "Site asset links updated to ?v=$version (apps\site)."
+Write-Host "Upload, in this order: the packages to <site>/updates/, the files in $dl to <site>/download/,"
+Write-Host "latest.json to <site>/updates/, then assets\site.css and assets\site.js, and index.html last"
+Write-Host "(the page must never go up before the css and js it names)."

@@ -24,6 +24,7 @@ if ($Build) {
   $env:Path += ";$env:USERPROFILE\.cargo\bin"
   Push-Location $desktop
   try { npx tauri build --no-bundle --config src-tauri/tauri.ci.conf.json } finally { Pop-Location }
+  if ($LASTEXITCODE -ne 0) { throw "tauri build failed: no package was made" }
 }
 $exe = Join-Path $root "target\release\raya-desktop.exe"
 if (-not (Test-Path $exe)) { throw "No release build at $exe (run with -Build)" }
