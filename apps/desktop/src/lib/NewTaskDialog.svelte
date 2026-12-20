@@ -10,6 +10,7 @@
   import { tip } from "./tip";
   import Modal from "./Modal.svelte";
   import Terminal from "./Terminal.svelte";
+  import AgentMark from "./AgentMark.svelte";
   import { api, agentLabel, errorText, locationLabel, type Agent, type Project, type Task } from "./api";
   import { settings } from "./settings.svelte";
   import { t } from "./i18n.svelte";
@@ -127,7 +128,7 @@
     return id !== "shell" && installed !== null && !installed.includes(id);
   }
   function hint(id: Agent): string {
-    return id === "shell" ? t("new.hint.noAgent") : t(`new.maker.${id}`);
+    return id === "shell" ? t("new.hint.noAgent") : `${t(`new.maker.${id}`)} · ${t(`new.signin.${id}`)}`;
   }
   // Installing a missing agent: its official installer runs in a terminal inside this dialog.
   let installCmd = $state<string | null>(null);
@@ -268,50 +269,66 @@
       <span class="label">{t("new.agent")}</span>
       <div class="agents" role="radiogroup" aria-label={t("new.agent")}>
         {#each agentIds as id (id)}
-          <button
-            type="button"
-            role="radio"
-            aria-checked={agent === id}
-            class="agent"
-            class:on={agent === id}
-            class:missing={isMissing(id)}
-            disabled={install.state === "running" && id !== install.agent}
-            onclick={() => pick(id)}
-          >
-            <span class="radio" aria-hidden="true"></span>
-            <span class="agent-text">
-              <span class="agent-name">{id === "shell" ? t("new.onlyTerminal") : agentLabel[id]}</span>
-              <small>{hint(id)}</small>
-            </span>
-            {#if isMissing(id)}<span class="tag">{t("new.missing.tag")}</span>{/if}
-          </button>
-        {/each}
-      </div>
-      {#if variant !== "draft" && (isMissing(agent) || (install.state !== "idle" && install.agent === agent))}
-        <div class="missing-box" class:ok={install.state === "done"} role="status">
-          {#if install.state === "done"}
-            <strong>{t("new.missing.done", { agent: agentLabel[agent] })}</strong>
-          {:else}
-            <strong>{install.state === "running" ? t("new.missing.installing", { agent: agentLabel[agent] }) : t("new.missing.title", { agent: agentLabel[agent], where: project.location.kind === "wsl" ? t("new.missing.wsl") : t("new.missing.here") })}</strong>
-            {#if install.state === "failed"}<span>{t("new.missing.failed", { agent: agentLabel[agent] })}</span>
-            {:else if install.state === "idle" && noInstaller}<span>{t("new.missing.noInstaller", { agent: agentLabel[agent] })}</span>
-            {:else if install.state === "idle" && installCmd}<span>{t("new.missing.body")}</span>{/if}
-            {#if installCmd}
-              <div class="cmd-row">
-                <code>{installCmd}</code>
-                <button type="button" class="btn ghost small" onclick={copyCmd}>{copied ? "✓" : t("new.missing.copy")}</button>
+          <div class="arow" class:on={agent === id} class:sep={id === "shell"}>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={agent === id}
+              class="arow-main"
+              class:missing={isMissing(id)}
+              disabled={install.state === "running" && id !== install.agent}
+              onclick={() => pick(id)}
+            >
+              <AgentMark agent={id} />
+              <span class="agent-text">
+                <span class="agent-name">{id === "shell" ? t("new.onlyTerminal") : agentLabel[id]}</span>
+                <small>{hint(id)}</small>
+              </span>
+              <span class="arow-end">
+                {#if install.state === "done" && install.agent === id}
+                  <span class="pill ok">{t("new.installed")}</span>
+                {:else if isMissing(id)}
+                  <span class="pill warn">{t("new.missing.tag")}</span>
+                {:else if id === settings.default_agent}
+                  <span class="pill">{t("new.default")}</span>
+                {/if}
+                <span class="radio" aria-hidden="true"></span>
+              </span>
+            </button>
+            {#if agent === id && variant !== "draft" && (isMissing(id) || (install.state !== "idle" && install.agent === id))}
+              <div class="arow-more" class:ok={install.state === "done"} role="status">
+                {#if install.state === "done"}
+                  <p class="install-msg"><strong>{t("new.missing.done", { agent: agentLabel[id] })}</strong></p>
+                {:else}
+                  <p class="install-msg">
+                    <strong>{install.state === "running" ? t("new.missing.installing", { agent: agentLabel[id] }) : t("new.missing.title", { agent: agentLabel[id], where: project.location.kind === "wsl" ? t("new.missing.wsl") : t("new.missing.here") })}</strong>
+                    {#if install.state === "failed"}{t("new.missing.failed", { agent: agentLabel[id] })}
+                    {:else if install.state === "idle" && noInstaller}{t("new.missing.noInstaller", { agent: agentLabel[id] })}
+                    {:else if install.state === "idle" && installCmd}{t("new.missing.body")}{/if}
+                  </p>
+                  {#if installCmd}
+                    <div class="cmd-row">
+                      <code>{installCmd}</code>
+                      <button type="button" class="btn ghost small" onclick={copyCmd}>
+                        {#if copied}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
+                        {:else}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></svg>{/if}
+                        {t("new.missing.copy")}
+                      </button>
+                    </div>
+                  {/if}
+                {/if}
+                {#if install.termId}
+                  <div class="install-term" class:ended={install.state !== "running"}>
+                    {#key install.termId}
+                      <Terminal termId={install.termId} visible={true} focus={install.state === "running"} start={(cols, rows, ch) => api.agentInstall(project.id, install.agent, install.termId!, cols, rows, ch)} />
+                    {/key}
+                  </div>
+                {/if}
               </div>
             {/if}
-          {/if}
-          {#if install.termId}
-            <div class="install-term" class:ended={install.state !== "running"}>
-              {#key install.termId}
-                <Terminal termId={install.termId} visible={true} focus={install.state === "running"} start={(cols, rows, ch) => api.agentInstall(project.id, install.agent, install.termId!, cols, rows, ch)} />
-              {/key}
-            </div>
-          {/if}
-        </div>
-      {/if}
+          </div>
+        {/each}
+      </div>
     </div>
 
     {#if project.git && variant !== "draft"}
@@ -452,62 +469,96 @@
     line-height: 1.55;
     font-size: 14px;
   }
+  /* The agent list: one row each; a missing agent's installer opens inside its own row. */
   .agents {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
-  }
-  .agent {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    padding: 10px;
     border: 1px solid var(--line-2);
-    border-radius: 10px;
+    border-radius: 12px;
     background: var(--raised);
+    overflow: hidden;
+  }
+  .arow + .arow {
+    border-top: 1px solid var(--line);
+  }
+  .arow.sep {
+    border-top-color: var(--line-2);
+  }
+  .arow.on {
+    background: var(--mint-bg);
+    box-shadow: inset 0 0 0 1px var(--mint);
+  }
+  .arow.on + .arow {
+    border-top-color: transparent;
+  }
+  .arow-main {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 14px;
+    border: 0;
+    background: none;
     color: var(--text-2);
     text-align: left;
+    transition: background 120ms var(--ease);
   }
-  .agent {
-    position: relative;
+  .arow:not(.on) .arow-main:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.025);
   }
-  .agent:hover:not(:disabled) {
-    border-color: #4a5260;
+  .arow-main:focus-visible {
+    outline: 2px solid var(--mint);
+    outline-offset: -2px;
   }
-  .agent.missing:not(.on) .agent-text,
-  .agent:disabled {
-    opacity: 0.6;
+  .arow.on .arow-main {
+    color: var(--text);
   }
-  .tag {
-    position: absolute;
-    top: 8px;
-    right: 8px;
-    padding: 1px 6px;
-    border-radius: 5px;
-    background: var(--raised);
+  .arow-main.missing:not(:disabled) .agent-text small {
+    color: #858d9b;
+  }
+  .arow-main:disabled {
+    opacity: 0.45;
+  }
+  .arow-end {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .pill {
+    padding: 2px 8px;
+    border-radius: 999px;
     border: 1px solid var(--line-2);
     color: var(--muted);
-    font-size: 10px;
+    font-size: 10.5px;
     font-weight: 600;
+    white-space: nowrap;
   }
-  .missing-box {
-    margin-top: 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 12px 14px;
-    border-radius: 10px;
+  .pill.warn {
+    color: var(--amber);
+    border-color: #4a3a20;
     background: #221c12;
-    border: 1px solid #3a2f1c;
-    font-size: 12.5px;
-    color: var(--text-2);
-    animation: drop 180ms var(--ease);
   }
-  .missing-box.ok {
-    background: var(--mint-bg);
+  .pill.ok {
+    color: var(--mint);
     border-color: #2c4a3b;
   }
-  .missing-box.ok strong {
+  .arow-more {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 0 14px 14px 56px;
+    animation: drop 180ms var(--ease);
+  }
+  .install-msg {
+    margin: 0;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--text-2);
+  }
+  .install-msg strong {
+    font-weight: 600;
+    color: var(--text);
+  }
+  .arow-more.ok .install-msg strong {
     color: var(--mint);
   }
   .install-term {
@@ -520,10 +571,6 @@
   }
   .install-term.ended {
     opacity: 0.85;
-  }
-  .missing-box strong {
-    color: var(--amber);
-    font-weight: 600;
   }
   .cmd-row {
     display: flex;
@@ -547,6 +594,10 @@
     height: 30px;
     padding: 0 12px;
     font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
   }
   @keyframes drop {
     from {
@@ -609,21 +660,16 @@
     color: var(--blue-text);
     font-size: 11.5px;
   }
+  .arow.on .radio {
+    border: 4.5px solid var(--mint);
+  }
   .radio {
-    width: 14px;
-    height: 14px;
+    width: 15px;
+    height: 15px;
     margin-top: 1px;
     flex-shrink: 0;
     border-radius: 50%;
     border: 1.5px solid #5b6472;
-  }
-  .agent.on {
-    border-color: var(--mint);
-    background: var(--mint-bg);
-    color: var(--text);
-  }
-  .agent.on .radio {
-    border: 4px solid var(--mint);
   }
   .agent-text {
     min-width: 0;
@@ -635,7 +681,7 @@
     font-weight: 600;
     font-size: 12.5px;
   }
-  .agent small {
+  .agent-text small {
     font-size: 11px;
     line-height: 1.3;
     color: var(--muted);
