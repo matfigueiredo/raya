@@ -8,12 +8,47 @@ export type Location =
 export type Agent = "claude" | "codex" | "gemini" | "opencode" | "shell";
 export type Status = "working" | "waiting" | "done" | "idle";
 
+/** What moves cards into a column by itself (null: only the user does). */
+export type ColumnRule = "note" | "working" | "waiting" | "done";
+
+export interface Column {
+  /** Built-in columns: "backlog", "progress", "waiting", "review", "done". Empty when creating one. */
+  id: string;
+  /** Empty for a built-in column the user has not renamed: show its translated name. */
+  name: string;
+  /** "#rgb", "#rrggbb" (or with alpha). */
+  color: string;
+  rule: ColumnRule | null;
+}
+
+export interface Board {
+  columns: Column[];
+}
+
 export interface Project {
   id: string;
   name: string;
   location: Location;
   base_branch: string;
   git: boolean;
+  board: Board;
+}
+
+export type PrState = "draft" | "open" | "merged" | "closed";
+
+export interface PrInfo {
+  number: number;
+  state: PrState;
+  url: string;
+  /** Seconds since 1970. */
+  checked_at: number;
+}
+
+/** A backlog idea that has not started: the branch choice saved with it. */
+export interface Draft {
+  branch: string | null;
+  existing_branch: boolean;
+  install_deps: boolean;
 }
 
 export interface Task {
@@ -28,6 +63,29 @@ export interface Task {
   install_deps: boolean;
   created_at: number;
   started: boolean;
+  /** Set while the card is only an idea: no branch, worktree or port yet (branch and worktree are ""). */
+  draft: Draft | null;
+  /** Column id in the project's board ("" only for a moment after an upgrade). */
+  column: string;
+  /** When the card entered its column (seconds since 1970). */
+  column_since: number;
+  /** Moved by hand: a finished turn does not move it; new work does. */
+  pinned: boolean;
+  pr: PrInfo | null;
+}
+
+/** Event `task-column`: a card moved (or lost its hand-placed mark). */
+export interface TaskColumnEvent {
+  task_id: string;
+  column: string;
+  column_since: number;
+  pinned: boolean;
+}
+
+/** Event `task-pr`: the pull request of a task's branch changed. */
+export interface TaskPrEvent {
+  task_id: string;
+  pr: PrInfo | null;
 }
 
 export interface LinkView {
@@ -82,6 +140,15 @@ export interface NewTaskInput {
   /** True: work on `branch`, which already exists. False: create `branch` as a new branch. */
   existing_branch: boolean;
   install_deps: boolean;
+  /** True: only write the idea down (use api.createDraft). */
+  draft?: boolean;
+}
+
+export interface StartOptions {
+  /** null: the branch choice saved with the idea. "" or a name: like the new-task dialog. */
+  branch: string | null;
+  existing_branch: boolean;
+  install_deps: boolean;
 }
 
 export const api = {
@@ -91,6 +158,30 @@ export const api = {
   saveSettings: (settings: import("./settings.svelte").Settings) => invoke<void>("save_settings", { settings }),
   removeProject: (projectId: string) => invoke<void>("remove_project", { projectId }),
   createTask: (input: NewTaskInput) => invoke<Task>("create_task", { input }),
+  /** Writes an idea down as a backlog card (nothing on disk until it starts). */
+  createDraft: (input: Pick<NewTaskInput, "project_id" | "prompt" | "agent"> & Partial<NewTaskInput>) =>
+    invoke<Task>("create_task", {
+      input: { branch: null, existing_branch: false, install_deps: false, ...input, draft: true },
+    }),
+  /** Edits an idea that has not started. An empty title comes from the prompt's first line. */
+  updateDraft: (taskId: string, title: string, prompt: string, agent: Agent) =>
+    invoke<Task>("task_update_draft", { taskId, title, prompt, agent }),
+  /** Starts an idea: branch, worktree, port; moves it to the working column. Errors if already starting. */
+  startTask: (taskId: string, opts: StartOptions) =>
+    invoke<Task>("task_start", {
+      taskId,
+      branch: opts.branch,
+      existingBranch: opts.existing_branch,
+      installDeps: opts.install_deps,
+    }),
+  /** Moves a card by hand (pins it). An idea cannot go to a working/waiting/done column: start it. */
+  moveTask: (taskId: string, columnId: string) => invoke<Task>("task_move", { taskId, columnId }),
+  /** Replaces a project's columns (1 to 12, each rule at most once). */
+  setColumns: (projectId: string, columns: Column[]) => invoke<Project>("board_set_columns", { projectId, columns }),
+  /** Looks up PRs in the background; changes arrive as `task-pr` events. */
+  prStatus: (projectId: string) => invoke<void>("task_pr_status", { projectId }),
+  /** Removes Raya's status hooks from Gemini CLI's settings and its OpenCode plugin. */
+  agentHooksRemove: () => invoke<void>("agent_hooks_remove"),
   deleteTask: (taskId: string) => invoke<void>("delete_task", { taskId }),
   openTaskTerminal: (taskId: string, termId: string, cols: number, rows: number, onData: Channel<unknown>) =>
     invoke<void>("open_task_terminal", { taskId, termId, cols, rows, onData }),

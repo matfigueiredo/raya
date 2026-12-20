@@ -2,7 +2,7 @@
 
 use crate::exec::{self, host_path, local_home, user_home_windows, which_windows, wsl_home, wsl_unc};
 use crate::git;
-use crate::model::{Agent, AppState, Location, Project, Task};
+use crate::model::{Agent, AppState, Draft, Location, Project, Task};
 use anyhow::{anyhow, Result};
 use serde::Deserialize;
 use std::path::Path;
@@ -30,6 +30,9 @@ pub struct NewTask {
     pub existing_branch: bool,
     #[serde(default)]
     pub install_deps: bool,
+    /// True: only write the idea down (backlog card). No branch, worktree or port until it starts.
+    #[serde(default)]
+    pub draft: bool,
 }
 
 pub fn slugify(s: &str) -> String {
@@ -105,6 +108,18 @@ pub fn status_file(loc: &Location, task_id: &str) -> Result<String> {
     Ok(host_path(&host, &format!("status/{task_id}")))
 }
 
+/// Makes the status folder, clears an old status, and returns the file's path as the agent
+/// sees it (inside WSL: a Linux path).
+fn prepare_status_file(loc: &Location, task_id: &str) -> Result<String> {
+    let (inside, host) = raya_dir(loc)?;
+    // Windows and WSL folders are only there when Raya runs on Windows.
+    if cfg!(windows) || matches!(loc, Location::Local { .. }) {
+        std::fs::create_dir_all(host_path(&host, "status"))?;
+        let _ = std::fs::remove_file(host_path(&host, &format!("status/{task_id}")));
+    }
+    Ok(join(loc, &join(loc, &inside, "status"), task_id))
+}
+
 /// The app can open this path to look at a file in the task's folder.
 pub fn host_view(loc: &Location, path: &str) -> String {
     match loc {
@@ -122,17 +137,77 @@ pub fn title_from_prompt(prompt: &str) -> String {
     if title.is_empty() { "Nova tarefa".into() } else { title }
 }
 
+fn branch_name(b: &str) -> String {
+    b.trim().strip_prefix("raya/").unwrap_or(b.trim()).to_string()
+}
+
+/// Writes an idea down as a backlog card: nothing on disk, no git, no port.
+pub fn create_draft(project: &Project, input: &NewTask) -> Task {
+    let branch = input.branch.clone().map(|b| b.trim().to_string()).filter(|b| !b.is_empty());
+    let title = if input.prompt.trim().is_empty() {
+        branch.as_deref().map(branch_name).unwrap_or_else(|| "Nova tarefa".into())
+    } else {
+        title_from_prompt(&input.prompt)
+    };
+    let at = now();
+    Task {
+        id: uuid::Uuid::new_v4().to_string(),
+        project_id: project.id.clone(),
+        title,
+        prompt: input.prompt.trim().to_string(),
+        branch: String::new(),
+        worktree: String::new(),
+        agent: input.agent,
+        port: 0,
+        install_deps: input.install_deps,
+        created_at: at,
+        started: false,
+        own_session: true,
+        draft: Some(Draft { branch, existing_branch: input.existing_branch, install_deps: input.install_deps }),
+        column: crate::board::note_column(&project.board),
+        column_since: at,
+        pinned: false,
+        pr: None,
+    }
+}
+
+/// Starts a backlog card: its worktree, branch and port are made now. The card keeps its id,
+/// title, description, agent and creation time.
+pub fn start_draft(state: &AppState, project: &Project, draft: &Task, input: &NewTask) -> Result<Task> {
+    if draft.draft.is_none() {
+        return Err(anyhow!("essa tarefa já começou"));
+    }
+    let made = create_task_named(state, project, input, Some(&draft.title))?;
+    Ok(Task {
+        id: draft.id.clone(),
+        title: draft.title.clone(),
+        prompt: draft.prompt.clone(),
+        agent: draft.agent,
+        created_at: draft.created_at,
+        draft: None,
+        pinned: false,
+        column_since: now(),
+        ..made
+    })
+}
+
 pub fn create_task(state: &AppState, project: &Project, input: &NewTask) -> Result<Task> {
+    create_task_named(state, project, input, None)
+}
+
+/// `keep_title`: a card that already has a name (a backlog idea being started).
+fn create_task_named(state: &AppState, project: &Project, input: &NewTask, keep_title: Option<&str>) -> Result<Task> {
     let custom_branch = input.branch.clone().filter(|b| !b.trim().is_empty());
     // No opening message: the agent just opens, and the task is named after its branch.
     let no_prompt = input.prompt.trim().is_empty();
-    let branch_name = |b: &str| b.trim().strip_prefix("raya/").unwrap_or(b.trim()).to_string();
-    let mut title = title_from_prompt(&input.prompt);
-    let slug = if no_prompt && project.git {
+    let mut title = keep_title.map(String::from).unwrap_or_else(|| title_from_prompt(&input.prompt));
+    let slug = if no_prompt && project.git && (keep_title.is_none() || custom_branch.is_some()) {
         custom_branch.as_deref().map(|b| slugify(&branch_name(b))).filter(|s| !s.is_empty()).unwrap_or_else(|| "tarefa".into())
     } else {
         slugify(&title.replace('…', ""))
     };
+    let column = crate::board::start_column(&project.board);
+    let at = now();
     // Two projects whose folders have the same name must not share a folder for their tasks.
     let same_name = state.projects.iter().any(|p| p.id != project.id && slugify(&p.name) == slugify(&project.name));
     let project_slug = if same_name {
@@ -153,9 +228,14 @@ pub fn create_task(state: &AppState, project: &Project, input: &NewTask) -> Resu
             agent: input.agent,
             port: allocate_port(state),
             install_deps: input.install_deps,
-            created_at: now(),
+            created_at: at,
             started: false,
             own_session: true,
+            draft: None,
+            column,
+            column_since: at,
+            pinned: false,
+            pr: None,
         });
     }
 
@@ -180,7 +260,7 @@ pub fn create_task(state: &AppState, project: &Project, input: &NewTask) -> Resu
         }
     }
     let (worktree, branch) = found.ok_or_else(|| anyhow!("já existem tarefas demais com esse nome neste projeto"))?;
-    if no_prompt {
+    if no_prompt && keep_title.is_none() {
         title = branch_name(&branch);
     }
     if custom_branch.is_some() {
@@ -217,9 +297,14 @@ pub fn create_task(state: &AppState, project: &Project, input: &NewTask) -> Resu
         agent: input.agent,
         port: allocate_port(state),
         install_deps: input.install_deps,
-        created_at: now(),
+        created_at: at,
         started: false,
         own_session: true,
+        draft: None,
+        column,
+        column_since: at,
+        pinned: false,
+        pr: None,
     })
 }
 
@@ -247,7 +332,8 @@ fn copy_env_files(repo: &Location, worktree: &str) {
 }
 
 pub fn remove_task(project: &Project, task: &Task) -> Result<()> {
-    if !project.git {
+    // An idea that never started has nothing on disk.
+    if !project.git || task.draft.is_some() {
         return Ok(());
     }
     let mut result = git::worktree_remove(&project.location, &task.worktree);
@@ -372,6 +458,13 @@ fn windows_shell() -> String {
 /// without git), so "the latest conversation here" may belong to that other task.
 pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: bool) -> Result<Launch> {
     let loc = &project.location;
+    if task.draft.is_some() {
+        return Err(anyhow!("tarefa ainda não começou"));
+    }
+    // Every agent gets a status file to report into (Claude Code's and Gemini's hooks,
+    // OpenCode's plugin, Codex's notify). Each run starts from a clean slate. Best effort:
+    // without it the card just moves on terminal activity.
+    let status_inside = if task.agent == Agent::Shell { None } else { prepare_status_file(loc, &task.id).ok() };
     // The first run gets the task description as its opening message. It travels in an
     // environment variable and is never pasted into the command text, so quotes, `$`,
     // typographic apostrophes or a leading dash in it cannot change the command.
@@ -408,15 +501,28 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
         Agent::Opencode if resume && shared_folder => Some("opencode".to_string()),
         Agent::Codex => {
             // Codex calls `notify` at the end of each turn with a JSON report (final answer
-            // included): links read it from the turns file. WSL and Linux for now.
+            // included): links read it from the turns file, and the card moves to "done".
+            // An approval request rings the terminal bell, which reads as "waiting".
             let notify = match loc {
                 Location::Wsl { .. } | Location::Local { .. } => {
                     let (turns, _) = crate::links::turns_file(loc, &task.id)?;
-                    let value = format!(r#"notify=['sh','-c','printf "%s" "$1" > "$0.tmp" && mv "$0.tmp" "$0"','{turns}']"#);
-                    format!(" -c {}", quote(loc, &value))
+                    format!(
+                        r#"notify=['sh','-c','printf "%s" "$1" > "$0.tmp" && mv "$0.tmp" "$0"; [ -n "$RAYA_STATUS_FILE" ] && printf done > "$RAYA_STATUS_FILE"; exit 0','{turns}']"#
+                    )
                 }
-                Location::Windows { .. } => String::new(),
+                // The report Codex appends as the last argument lands after `#`: a comment,
+                // never run.
+                Location::Windows { .. } => "notify=['powershell.exe','-NoProfile','-NonInteractive','-Command','if ($env:RAYA_STATUS_FILE) { Set-Content -NoNewline -LiteralPath $env:RAYA_STATUS_FILE -Value done }; exit 0 #']".to_string(),
             };
+            let notify = [
+                notify.as_str(),
+                "tui.notifications=['approval-requested']",
+                "tui.notification_method='bel'",
+                "tui.notification_condition='always'",
+            ]
+            .iter()
+            .map(|v| format!(" -c {}", quote(loc, v)))
+            .collect::<String>();
             Some(if resume {
                 format!("codex{notify} resume --last")
             } else if has_prompt {
@@ -453,6 +559,9 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
     }
     if has_prompt {
         env.push(("RAYA_PROMPT".to_string(), task.prompt.clone()));
+    }
+    if let Some(file) = status_inside {
+        env.push(("RAYA_STATUS_FILE".to_string(), file));
     }
 
     // WSL and Linux: the steps, then the user's normal shell stays open in the terminal.
@@ -499,7 +608,7 @@ fn task_env(task: &Task) -> Vec<(String, String)> {
 /// Lets those variables cross from Windows into WSL.
 fn wslenv() -> (String, String) {
     let current = std::env::var("WSLENV").unwrap_or_default();
-    let extra = "PORT/u:RAYA_TASK_ID/u:RAYA_PROMPT/u";
+    let extra = "PORT/u:RAYA_TASK_ID/u:RAYA_PROMPT/u:RAYA_STATUS_FILE/u";
     ("WSLENV".into(), if current.is_empty() { extra.into() } else { format!("{current}:{extra}") })
 }
 
@@ -596,7 +705,7 @@ mod tests {
     use super::*;
 
     fn sample(agent: Agent, location: Location, prompt: &str) -> (Project, Task) {
-        let project = Project { id: "p".into(), name: "shop".into(), location, base_branch: "main".into(), git: true };
+        let project = Project { id: "p".into(), name: "shop".into(), location, base_branch: "main".into(), git: true, board: Default::default() };
         let task = Task {
             id: "t1".into(),
             project_id: "p".into(),
@@ -610,6 +719,11 @@ mod tests {
             created_at: 0,
             started: false,
             own_session: true,
+            draft: None,
+            column: String::new(),
+            column_since: 0,
+            pinned: false,
+            pr: None,
         };
         (project, task)
     }
@@ -643,6 +757,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn ideas_leave_nothing_on_disk() {
+        let dir = std::env::temp_dir().join(format!("raya-draft-{}", std::process::id()));
+        let path = dir.join("nope").to_string_lossy().to_string();
+        let location = if cfg!(windows) { Location::Windows { path: path.clone() } } else { Location::Local { path: path.clone() } };
+        let (project, _) = sample(Agent::Gemini, location, "");
+        let input = NewTask {
+            project_id: "p".into(),
+            prompt: "Trocar o logo\ncom calma".into(),
+            agent: Agent::Gemini,
+            branch: Some(" feat/logo ".into()),
+            existing_branch: true,
+            install_deps: true,
+            draft: true,
+        };
+        let draft = create_draft(&project, &input);
+        assert_eq!((draft.port, draft.branch.as_str(), draft.worktree.as_str()), (0, "", ""));
+        assert_eq!(draft.title, "Trocar o logo");
+        assert_eq!(draft.column, "backlog");
+        assert_eq!(draft.draft, Some(Draft { branch: Some("feat/logo".into()), existing_branch: true, install_deps: true }));
+        assert!(!dir.exists());
+        // Deleting it touches nothing either (the project folder does not even exist).
+        remove_task(&project, &draft).unwrap();
+        // It has no terminal until it starts.
+        assert!(task_launch(&project, &draft, false, false).is_err());
+        let blank = create_draft(&project, &NewTask { prompt: " ".into(), branch: None, ..input });
+        assert_eq!(blank.title, "Nova tarefa");
     }
 
     #[test]

@@ -50,6 +50,65 @@ pub struct Project {
     /// False for a plain folder: tasks run in the folder itself, with no worktree, branch or diff.
     #[serde(default = "yes")]
     pub git: bool,
+    /// The project's lanes (Raias): columns the task cards move through.
+    #[serde(default)]
+    pub board: Board,
+}
+
+/// What moves cards into a column by itself. None: only the user puts cards there.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ColumnRule {
+    /// Ideas: cards that have not started (no agent, branch or worktree yet).
+    Note,
+    /// The agent is working.
+    Working,
+    /// The agent is waiting for you (a question or a permission).
+    Waiting,
+    /// The agent finished its turn: ready for review.
+    Done,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Column {
+    pub id: String,
+    /// Empty for the built-in columns until the user renames them (the interface shows a
+    /// translated name for their ids).
+    #[serde(default)]
+    pub name: String,
+    pub color: String,
+    #[serde(default)]
+    pub rule: Option<ColumnRule>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Board {
+    pub columns: Vec<Column>,
+}
+
+/// The ids of the built-in columns, in their default order.
+pub const DEFAULT_COLUMN_IDS: [&str; 5] = ["backlog", "progress", "waiting", "review", "done"];
+
+impl Default for Board {
+    fn default() -> Self {
+        let col = |id: &str, color: &str, rule: Option<ColumnRule>| Column { id: id.into(), name: String::new(), color: color.into(), rule };
+        Board {
+            columns: vec![
+                col("backlog", "#9aa3b2", Some(ColumnRule::Note)),
+                col("progress", "#9ec0f5", Some(ColumnRule::Working)),
+                col("waiting", "#f2b661", Some(ColumnRule::Waiting)),
+                col("review", "#7dd3a8", Some(ColumnRule::Done)),
+                col("done", "#6b7380", None),
+            ],
+        }
+    }
+}
+
+impl Board {
+    pub fn with_rule(&self, rule: ColumnRule) -> Option<&Column> {
+        self.columns.iter().find(|c| c.rule == Some(rule))
+    }
 }
 
 fn yes() -> bool {
@@ -106,6 +165,52 @@ pub struct Task {
     /// resumes exactly this conversation. False for tasks made by older versions.
     #[serde(default)]
     pub own_session: bool,
+    /// Some: an idea in the backlog that has not started yet (no branch, no worktree, no
+    /// port). It keeps the branch choice made when it was written down.
+    #[serde(default)]
+    pub draft: Option<Draft>,
+    /// The board column the card is in (a column id of its project). Empty: not placed yet.
+    #[serde(default)]
+    pub column: String,
+    /// When the card entered that column (seconds since 1970, like `created_at`).
+    #[serde(default)]
+    pub column_since: u64,
+    /// The user moved the card by hand: a finished turn does not move it again (a new
+    /// "working" or "waiting" does).
+    #[serde(default)]
+    pub pinned: bool,
+    /// The pull request of the task's branch, last time it was looked up.
+    #[serde(default)]
+    pub pr: Option<PrInfo>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Draft {
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub existing_branch: bool,
+    #[serde(default)]
+    pub install_deps: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PrState {
+    Draft,
+    Open,
+    Merged,
+    Closed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PrInfo {
+    pub number: u32,
+    pub state: PrState,
+    pub url: String,
+    /// When this was looked up (seconds since 1970).
+    #[serde(default)]
+    pub checked_at: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

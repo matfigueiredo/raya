@@ -26,6 +26,7 @@
     </a>
     <nav class="nav__links" aria-label="Main" data-i18n-aria="nav.label">
       <a href="#how" data-i18n="nav.how">How it works</a>
+      <a href="#lanes" data-i18n="nav.lanes">Lanes</a>
       <a href="#features" data-i18n="nav.features">Features</a>
       <a href="#wsl">WSL</a>
     </nav>
@@ -292,6 +293,44 @@
 </section>
 
 <!-- Agent links -->
+<section class="sec lanes" id="lanes">
+  <div class="wrap">
+    <div class="team__head">
+      <h2 class="sec__title" data-i18n="lanes.title">Every agent in its own lane</h2>
+      <p class="team__lead" data-i18n="lanes.p">In Lanes, each task is a card on the project’s board. When the agent starts, the card moves to In progress. When it asks for permission, to Waiting for you. When it finishes, to Review. One look tells you where every agent is.</p>
+    </div>
+    <div class="lb-scroll"><div class="lb" aria-hidden="true">
+      <div class="lb__col"><b><i style="background:#9aa3b2"></i><span data-i18n="lanes.c1">Backlog</span></b>
+        <div class="lb__card lb__card--draft"><strong>export-csv</strong><small><i class="dot dot--idle"></i><span data-i18n="lanes.notStarted">not started</span></small><small class="lb__who">Codex</small></div>
+      </div>
+      <div class="lb__col"><b><i style="background:#9ec0f5"></i><span data-i18n="lanes.c2">In progress</span></b>
+        <div class="lb__slot"></div>
+        <div class="lb__card"><strong>coupon-field</strong><small><i class="dot dot--work"></i><span data-i18n="st.work">working</span></small><small class="lb__who">Codex</small></div>
+      </div>
+      <div class="lb__col"><b><i style="background:#f2b661"></i><span data-i18n="lanes.c3">Waiting for you</span></b>
+        <div class="lb__card"><strong>login-loop</strong><small><i class="dot dot--wait"></i><span data-i18n="lanes.waiting">waiting for you</span></small><small class="lb__who">Claude Code</small></div>
+      </div>
+      <div class="lb__col"><b><i style="background:#7dd3a8"></i><span data-i18n="lanes.c4">Review</span></b>
+        <div class="lb__slot"></div>
+        <div class="lb__card"><strong>api-types</strong><small><i class="dot dot--done"></i><span data-i18n="lanes.done">done</span></small><small class="lb__who">Claude Code<em class="lb__pr">#142 <span data-i18n="lanes.prOpen">open</span></em></small></div>
+      </div>
+      <div class="lb__col"><b><i style="background:#6b7380"></i><span data-i18n="lanes.c5">Done</span></b>
+        <div class="lb__card"><strong>header-mobile</strong><small><i class="dot dot--idle"></i><span data-i18n="lanes.merged">merged</span></small><small class="lb__who">Gemini<em class="lb__pr lb__pr--merged">#139</em></small></div>
+      </div>
+      <!-- The card that travels: In progress → Review when its agent finishes. -->
+      <div class="lb__mover"><div class="lb__card lb__card--live"><strong>checkout-webhook</strong>
+        <small class="lb__s1"><i class="dot dot--work"></i><span data-i18n="st.work">working</span></small>
+        <small class="lb__s2"><i class="dot dot--done"></i><span data-i18n="lanes.done">done</span></small>
+        <small class="lb__who">Claude Code</small></div></div>
+    </div></div>
+    <ul class="lb__points">
+      <li><h3 data-i18n="lanes.p1t">Jot it down now, start later</h3><p data-i18n="lanes.p1p">An idea goes to Backlog with no agent and no branch. When you’re ready, drag it to In progress: Raya creates the branch and the agent starts from the card’s text.</p></li>
+      <li><h3 data-i18n="lanes.p2t">Columns your way</h3><p data-i18n="lanes.p2p">Each project has its own. Rename them, add a QA column, and pick which one a card moves to by itself. Dragging by hand always wins over the rule.</p></li>
+      <li><h3 data-i18n="lanes.p3t">The terminal comes along</h3><p data-i18n="lanes.p3p">Click a card and the task’s terminal opens next to the board, so you never leave it.</p></li>
+    </ul>
+  </div>
+</section>
+
 <section class="sec team" id="team">
   <div class="wrap">
     <div class="team__head">

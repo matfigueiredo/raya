@@ -65,6 +65,27 @@ pub fn run(loc: &Location, program: &str, args: &[&str]) -> Result<String> {
     finish(out, &what)
 }
 
+/// Like `run`, with extra environment variables for the program.
+pub fn run_env(loc: &Location, program: &str, args: &[&str], env: &[(&str, &str)]) -> Result<String> {
+    let what = format!("{program} {}", args.join(" "));
+    let out = match loc {
+        Location::Windows { path } | Location::Local { path } => {
+            let mut cmd = hidden(Command::new(program));
+            cmd.args(args).current_dir(path).envs(env.iter().copied());
+            cmd.output()?
+        }
+        Location::Wsl { distro, path } => {
+            // `env` sets them inside the distro.
+            let mut cmd = hidden(Command::new("wsl.exe"));
+            cmd.args(["-d", distro, "--cd", path, "--exec", "env"]);
+            cmd.args(env.iter().map(|(k, v)| format!("{k}={v}")));
+            cmd.arg(program).args(args);
+            cmd.output()?
+        }
+    };
+    finish(out, &what)
+}
+
 /// Runs a small `sh -c` script on a POSIX side (a WSL distro, or this Linux machine).
 /// Extra values arrive as "$1", "$2"...
 pub fn sh(loc: &Location, script: &str, args: &[&str]) -> Result<String> {

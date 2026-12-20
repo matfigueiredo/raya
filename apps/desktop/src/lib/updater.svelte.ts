@@ -1,7 +1,7 @@
 // In-app updates: checks the signed update feed, downloads with progress, installs and restarts.
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
-import { isPreview } from "./preview";
+import { isPreview } from "./env";
 import { settings } from "./settings.svelte";
 
 export const updater = $state<{

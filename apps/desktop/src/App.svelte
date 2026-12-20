@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { fly, fade } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import { listen } from "@tauri-apps/api/event";
@@ -12,8 +12,9 @@
   import DiffModal from "./lib/DiffModal.svelte";
   import SettingsDialog from "./lib/SettingsDialog.svelte";
   import CommandPalette, { type PaletteItem } from "./lib/CommandPalette.svelte";
-  import { api, agentLabel, errorText, locationLabel, type FileChange, type LinkLogEntry, type LinkView, type Project, type Status, type Task } from "./lib/api";
-  import { isPreview } from "./lib/preview";
+  import { api, agentLabel, errorText, locationLabel, type Column, type FileChange, type LinkLogEntry, type LinkView, type Project, type Status, type Task } from "./lib/api";
+  import { settings } from "./lib/settings.svelte";
+  import { isPreview } from "./lib/env";
   import { i18n, t } from "./lib/i18n.svelte";
   import { loadSettings } from "./lib/settings.svelte";
   import { tip } from "./lib/tip";
@@ -77,6 +78,18 @@
   let selectedTaskId = $state<string | null>(null);
 
   let newTaskFor = $state<Project | null>(null);
+  /** "draft": jot a task down in Backlog; "start": start a jotted-down task. */
+  let newTaskVariant = $state<"new" | "draft" | "start">("new");
+  let draftToStart = $state<Task | null>(null);
+  function newTask(project: Project | null, variant: "new" | "draft" | "start" = "new", draft: Task | null = null) {
+    if (!project) {
+      addingProject = true;
+      return;
+    }
+    newTaskVariant = variant;
+    draftToStart = draft;
+    newTaskFor = project;
+  }
   let addingProject = $state(false);
   let showSettings = $state(false);
   let showPalette = $state(false);
@@ -106,8 +119,23 @@
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   let termCounter = 0;
 
+  // ---------- View mode: Raias (lanes), tabs or the free canvas ----------
+  type Mode = "lanes" | "tabs" | "canvas";
+  const MODES: Mode[] = ["lanes", "tabs", "canvas"];
+  const MODE_KEY = "raya.mode";
+  function loadMode(): Mode {
+    const m = localStorage.getItem(MODE_KEY);
+    return m === "tabs" || m === "canvas" || m === "lanes" ? m : "lanes";
+  }
+  let mode = $state<Mode>(loadMode());
+  /** Raias: the right panel with the open task's terminal. */
+  let drawerOpen = $state(false);
+  const DRAWER_KEY = "raya.drawerW";
+  let drawerW = $state(Number(localStorage.getItem(DRAWER_KEY)) || 440);
+  let boardProjectId = $state<string | null>(null);
+  let editColumnsFor = $state<Project | null>(null);
+
   // ---------- Canvas state ----------
-  let mode = $state<"tabs" | "canvas">("tabs");
   let switching = $state(false);
   let boxes = $state<Record<string, Box>>({});
   let notes = $state<Note[]>([]);
@@ -134,7 +162,11 @@
     selectedTask ? (projects.find((p) => p.id === selectedTask.project_id) ?? null) : (projects[0] ?? null),
   );
   let runningAgents = $derived(tabs.filter((tb) => tb.kind === "agent" && tb.alive).length);
-  let waitingCount = $derived(Object.values(statuses).filter((s) => s === "waiting").length);
+  let laneWorking = $derived(tasks.filter((tk) => statuses[tk.id] === "working").length);
+  let laneWaiting = $derived(tasks.filter((tk) => statuses[tk.id] === "waiting").length);
+  let waitingCount = $derived(laneWaiting);
+  let boardProject = $derived(projects.find((p) => p.id === boardProjectId) ?? selectedProject ?? projects[0] ?? null);
+  let drawerTask = $derived(mode === "lanes" && drawerOpen && selectedTask && !selectedTask.draft && tabs.find((tb) => tb.id === activeTabId)?.taskId === selectedTask.id ? selectedTask : null);
   let wslDistro = $derived(distros[0] ?? null);
   let totals = $derived(
     changes.reduce((acc, c) => ({ added: acc.added + (c.added ?? 0), removed: acc.removed + (c.removed ?? 0) }), {
@@ -229,11 +261,97 @@
     setTimeout(() => (switching = false), 420);
   }
 
-  function setMode(next: "tabs" | "canvas") {
+  function setMode(next: Mode) {
     if (next === mode) return;
     if (next === "canvas") tabs.forEach((tb) => ensureBox(tb.id));
-    animateLayout();
+    if (next !== "lanes") animateLayout();
     mode = next;
+    try {
+      localStorage.setItem(MODE_KEY, next);
+    } catch {}
+  }
+  const cycleMode = () => setMode(MODES[(MODES.indexOf(mode) + 1) % MODES.length]);
+
+  // ---------- Raias ----------
+  function replaceTask(next: Task) {
+    const i = tasks.findIndex((tk) => tk.id === next.id);
+    if (i >= 0) tasks[i] = next;
+    else tasks.push(next);
+    return tasks.find((tk) => tk.id === next.id)!;
+  }
+  function openFromBoard(task: Task) {
+    openTask(task);
+    drawerOpen = true;
+  }
+  async function moveCard(task: Task, columnId: string) {
+    const before = { column: task.column, column_since: task.column_since, pinned: task.pinned };
+    task.column = columnId;
+    task.column_since = Math.floor(Date.now() / 1000);
+    task.pinned = true;
+    try {
+      replaceTask(await api.moveTask(task.id, columnId));
+    } catch (e) {
+      Object.assign(task, before);
+      say(errorText(e), true);
+    }
+  }
+  async function startNow(task: Task) {
+    try {
+      const started = replaceTask(await api.startTask(task.id, { branch: null, existing_branch: false, install_deps: settings.install_deps }));
+      openFromBoard(started);
+    } catch (e) {
+      say(errorText(e), true);
+    }
+  }
+  async function saveColumns(project: Project, columns: Column[]) {
+    await api.setColumns(project.id, columns);
+    await load();
+  }
+  function prRefresh() {
+    if (mode === "lanes" && boardProject?.git && !isPreview) api.prStatus(boardProject.id).catch(() => {});
+  }
+  $effect(() => {
+    void boardProject?.id;
+    if (mode === "lanes") prRefresh();
+  });
+  function resizeDrawer(e: PointerEvent) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const start = e.clientX;
+    const w0 = drawerW;
+    const move = (ev: PointerEvent) => (drawerW = Math.round(Math.min(innerWidth * 0.7, Math.max(340, w0 + start - ev.clientX))));
+    const up = () => {
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+      try {
+        localStorage.setItem(DRAWER_KEY, String(drawerW));
+      } catch {}
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+  }
+
+  /** The sliding pill under the selected mode: measured, since the three buttons differ in width. */
+  let modeEls = $state<Record<string, HTMLButtonElement | undefined>>({});
+  let pill = $state({ x: 0, w: 0, ready: false });
+  function measurePill() {
+    const el = modeEls[mode];
+    if (!el) return;
+    pill.x = el.offsetLeft - 3;
+    pill.w = el.offsetWidth;
+    if (!pill.ready) requestAnimationFrame(() => (pill.ready = true));
+  }
+  $effect(() => {
+    void mode;
+    void i18n.lang;
+    void laneWorking;
+    void laneWaiting;
+    tick().then(measurePill);
+  });
+  function watchModes(node: HTMLElement) {
+    const ro = new ResizeObserver(() => measurePill());
+    ro.observe(node);
+    return { destroy: () => ro.disconnect() };
   }
 
   function boxStyle(id: string): string {
@@ -537,6 +655,8 @@
 
   // ---------- Tasks and tabs ----------
   function openTask(task: Task) {
+    // A jotted-down task has no terminal yet: opening it means starting it.
+    if (task.draft) return newTask(projects.find((p) => p.id === task.project_id) ?? null, "start", task);
     selectedTaskId = task.id;
     const existing = tabs.find((tb) => tb.kind === "agent" && tb.taskId === task.id && tb.alive);
     if (existing) {
@@ -613,6 +733,7 @@
     try {
       await api.deleteTask(task.id);
       tasks = tasks.filter((tk) => tk.id !== task.id);
+      delete statuses[task.id];
       if (selectedTaskId === task.id) selectedTaskId = null;
       say(plain ? t("msg.taskDeletedPlain") : t("msg.taskDeleted"));
     } catch (e) {
@@ -791,12 +912,18 @@
     }
     const act = (id: string, label: string, run: () => void, kbd?: string) =>
       items.push({ id: `act-${id}`, group: t("pal.actions"), label, kbd, run });
-    act("new-task", t("side.newTask"), () => (selectedProject ? (newTaskFor = selectedProject) : (addingProject = true)), "Ctrl+Shift+N");
+    act("new-task", t("side.newTask"), () => newTask(mode === "lanes" ? boardProject : selectedProject), "Ctrl+Shift+N");
     act("terminal", t("pal.newTerminal"), openShell, "Ctrl+Shift+T");
     act("add-project", t("side.addProject"), () => (addingProject = true));
-    act("mode", mode === "tabs" ? t("pal.toCanvas") : t("pal.toTabs"), () => setMode(mode === "tabs" ? "canvas" : "tabs"), "Ctrl+Shift+L");
-    act("sidebar", sideOpen ? t("side.hide") : t("side.show"), toggleSide, "Ctrl+Shift+B");
-    act("panel", panelOpen ? t("panel.hide") : t("panel.show"), togglePanel, "Ctrl+Shift+J");
+    const toMode: Record<Mode, string> = { lanes: t("pal.toLanes"), tabs: t("pal.toTabs"), canvas: t("pal.toCanvas") };
+    for (const m of MODES) if (m !== mode) act(`mode-${m}`, toMode[m], () => setMode(m));
+    if (mode === "lanes") {
+      act("draft", t("raias.addDraft"), () => newTask(boardProject, "draft"));
+      if (boardProject) act("columns", t("raias.editColumns"), () => (editColumnsFor = boardProject));
+    } else {
+      act("sidebar", sideOpen ? t("side.hide") : t("side.show"), toggleSide, "Ctrl+Shift+B");
+      act("panel", panelOpen ? t("panel.hide") : t("panel.show"), togglePanel, "Ctrl+Shift+J");
+    }
     if (mode === "canvas") {
       act("note", t("cv.newNote"), addNote);
       act("preview", t("cv.newPreview"), addPreview);
@@ -815,7 +942,7 @@
         group: t("pal.projects"),
         label: t("pal.newTaskIn", { name: project.name }),
         hint: locationLabel(project.location),
-        run: () => (newTaskFor = project),
+        run: () => newTask(project),
       });
     }
     return items;
@@ -836,13 +963,15 @@
       showSettings = true;
     } else if (e.ctrlKey && e.shiftKey) {
       const k = e.key.toLowerCase();
-      if (k === "n" && selectedProject) newTaskFor = selectedProject;
-      else if (k === "t") openShell();
-      else if (k === "w" && activeTabId) closeTab(activeTabId);
-      else if (k === "l") setMode(mode === "tabs" ? "canvas" : "tabs");
+      if (k === "n") newTask(mode === "lanes" ? boardProject : selectedProject);
+      else if (k === "t") {
+        openShell();
+        if (mode === "lanes") drawerOpen = true;
+      } else if (k === "w" && activeTabId && (mode !== "lanes" || drawerOpen)) closeTab(activeTabId);
+      else if (k === "l") cycleMode();
       else if (k === "k") showPalette = !showPalette;
-      else if (k === "b") toggleSide();
-      else if (k === "j") togglePanel();
+      else if (k === "b" && mode !== "lanes") toggleSide();
+      else if (k === "j") mode === "lanes" ? (drawerOpen = !drawerOpen) : togglePanel();
       else return;
     } else return;
     e.preventDefault();
@@ -857,6 +986,15 @@
         if (!isPreview || !tasks[0]) return;
         const view = new URLSearchParams(location.search).get("view");
         if (view === "welcome") return;
+        if (view?.startsWith("raias")) {
+          setMode("lanes");
+          if (view === "raias") openFromBoard(tasks[0]);
+          if (view === "raias-en") (i18n.lang = "en"), openFromBoard(tasks[0]);
+          if (view === "raias-cols") editColumnsFor = projects[0];
+          if (view === "raias-draft") newTask(projects[0], "draft");
+          return;
+        }
+        if (view !== "canvas") setMode("tabs");
         openTask(tasks[0]);
         if (view === "canvas") {
           openTask(tasks[1]);
@@ -872,6 +1010,19 @@
     listen<{ task_id: string; status: Status }>("task-status", (ev) => {
       statuses[ev.payload.task_id] = ev.payload.status;
       if (ev.payload.task_id === selectedTaskId) refreshChanges();
+    }).then((u) => un.push(u));
+    listen<{ task_id: string; column: string; column_since: number; pinned: boolean }>("task-column", (ev) => {
+      const tk = tasks.find((x) => x.id === ev.payload.task_id);
+      if (!tk) return;
+      tk.column = ev.payload.column;
+      tk.column_since = ev.payload.column_since;
+      tk.pinned = ev.payload.pinned;
+      const col = projects.find((p) => p.id === tk.project_id)?.board?.columns.find((c) => c.id === tk.column);
+      if (col?.rule === "done") prRefresh();
+    }).then((u) => un.push(u));
+    listen<{ task_id: string; pr: Task["pr"] }>("task-pr", (ev) => {
+      const tk = tasks.find((x) => x.id === ev.payload.task_id);
+      if (tk) tk.pr = ev.payload.pr;
     }).then((u) => un.push(u));
     listen<{ links: LinkView[]; handles: Record<string, string> }>("links-changed", (ev) => {
       links = ev.payload.links;
@@ -943,10 +1094,23 @@
       </svg>
     </button>
     <div class="brand" data-tauri-drag-region>{@render logo(20)}Raya</div>
-    <div class="modes" role="group" aria-label="View">
-      <span class="pill" class:right={mode === "canvas"} aria-hidden="true"></span>
-      <button class:on={mode === "tabs"} onclick={() => setMode("tabs")} use:tip={"Ctrl+Shift+L"}>{t("mode.tabs")}</button>
-      <button class:on={mode === "canvas"} onclick={() => setMode("canvas")} use:tip={"Ctrl+Shift+L"}>{t("mode.canvas")}</button>
+    <div class="modes" role="group" aria-label={t("mode.label")} use:watchModes>
+      <span class="pill" class:lanes={mode === "lanes"} class:ready={pill.ready} style="transform:translateX({pill.x}px);width:{pill.w}px" aria-hidden="true"></span>
+      <button class="lanes" class:on={mode === "lanes"} aria-pressed={mode === "lanes"} bind:this={modeEls.lanes} onclick={() => setMode("lanes")} use:tip={`${t("mode.lanes")} · Ctrl+Shift+L`}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="4" height="16" rx="1.2" /><rect x="10" y="4" width="4" height="11" rx="1.2" /><rect x="17" y="4" width="4" height="7" rx="1.2" /></svg>
+        {t("mode.lanes")}
+        {#if laneWorking}<span class="cnt ok" aria-hidden="true">{laneWorking}</span>{/if}
+        {#if laneWaiting}<span class="cnt warn" aria-hidden="true">{laneWaiting}</span>{/if}
+        {#if laneWorking || laneWaiting}<span class="sr">{t("mode.lanesCounts", { w: laneWorking, a: laneWaiting })}</span>{/if}
+      </button>
+      <button class:on={mode === "tabs"} aria-pressed={mode === "tabs"} bind:this={modeEls.tabs} onclick={() => setMode("tabs")} use:tip={`${t("mode.tabs")} · Ctrl+Shift+L`}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h18v11H3z" /><path d="M3 9V5h7l2 4" /></svg>
+        {t("mode.tabs")}
+      </button>
+      <button class:on={mode === "canvas"} aria-pressed={mode === "canvas"} bind:this={modeEls.canvas} onclick={() => setMode("canvas")} use:tip={`${t("mode.canvas")} · Ctrl+Shift+L`}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="6" rx="1.2" /><rect x="14" y="7" width="7" height="6" rx="1.2" /><rect x="7" y="14" width="7" height="6" rx="1.2" /></svg>
+        {t("mode.canvas")}
+      </button>
     </div>
     <button class="search-pill" onclick={() => (showPalette = true)} aria-label={t("pal.placeholder")}>
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4-4" /></svg>
@@ -989,7 +1153,7 @@
   </header>
 
   <div class="body">
-    <nav class="sidebar" class:closed={!sideOpen} aria-label={t("side.projects")} inert={!sideOpen}>
+    <nav class="sidebar" class:closed={!sideOpen || mode === "lanes"} aria-label={t("side.projects")} inert={!sideOpen || mode === "lanes"}>
       <div class="side-head">
         <span>{t("side.projects")}</span>
         <button class="icon-btn" aria-label={t("side.addProject")} use:tip={t("side.addProject")} onclick={() => (addingProject = true)}>{@render plus(14)}</button>
@@ -1012,7 +1176,7 @@
               <button class="icon-btn small project-del" aria-label="{t('side.removeProject')}: {project.name}" use:tip={t("side.removeProject")} onclick={() => removeProject(project)}>
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg>
               </button>
-              <button class="icon-btn small" aria-label={t("side.newTaskIn", { name: project.name })} use:tip={t("side.newTask")} onclick={() => (newTaskFor = project)}>{@render plus(13)}</button>
+              <button class="icon-btn small" aria-label={t("side.newTaskIn", { name: project.name })} use:tip={t("side.newTask")} onclick={() => newTask(project)}>{@render plus(13)}</button>
             </div>
             {#if !collapsed[project.id]}
               <div class="tasks" transition:fly={{ y: -4, duration: d(160) }}>
@@ -1026,7 +1190,7 @@
                           {task.title}
                           {#if st === "waiting"}<span class="badge">{t("status.waiting")}</span>{/if}
                         </span>
-                        <span class="task-sub">{agentLabel[task.agent]} · {t(`status.${st}`)}</span>
+                        <span class="task-sub">{agentLabel[task.agent]} · {task.draft ? t("raias.notStarted") : t(`status.${st}`)}</span>
                       </span>
                     </button>
                     <button class="icon-btn small task-del" aria-label="{t('side.deleteTask')}: {task.title}" use:tip={t("side.deleteTask")} onclick={() => removeTask(task)}>
@@ -1036,7 +1200,7 @@
                 {:else}
                   <div class="no-tasks">
                     {t("side.noTasks")}
-                    <button class="link" onclick={() => (newTaskFor = project)}>{t("side.firstTask")}</button>
+                    <button class="link" onclick={() => newTask(project)}>{t("side.firstTask")}</button>
                     ·
                     <button class="link" onclick={() => removeProject(project)}>{t("side.removeProject")}</button>
                   </div>
@@ -1048,7 +1212,7 @@
       </div>
 
       <div class="side-foot">
-        <button class="new-task" disabled={!selectedProject} onclick={() => selectedProject && (newTaskFor = selectedProject)}>
+        <button class="new-task" disabled={!selectedProject} onclick={() => newTask(selectedProject)}>
           {@render plus(14)}
           {t("side.newTask")}
           <span class="keys"><kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>N</kbd></span>
@@ -1056,7 +1220,68 @@
       </div>
     </nav>
 
-    <main class="center">
+    <main class="center" class:lanes={mode === "lanes"} style="--dw:{drawerW}px">
+      {#if mode === "lanes"}
+        <div class="lanes-area" style="right:{drawerTask ? drawerW : 0}px">
+          {#if boardProject}
+            {#await import("./lib/raias/Board.svelte") then { default: Board }}
+              <Board
+                project={boardProject}
+                {projects}
+                {tasks}
+                {statuses}
+                selectedId={drawerTask?.id ?? null}
+                onProject={(id) => (boardProjectId = id)}
+                onOpen={openFromBoard}
+                onMove={moveCard}
+                onStart={(tk) => newTask(boardProject, "start", tk)}
+                onStartNow={startNow}
+                onAddDraft={() => newTask(boardProject, "draft")}
+                onNewTask={() => newTask(boardProject)}
+                onEditColumns={() => (editColumnsFor = boardProject)}
+              />
+            {/await}
+          {:else}
+            <div class="lanes-empty">
+              <p>{t("lanes.empty")}</p>
+              <button class="btn primary" onclick={() => (addingProject = true)}>{t("side.addProject")}</button>
+            </div>
+          {/if}
+        </div>
+        {#if drawerTask}
+          {@const col = boardProject?.board?.columns.find((c) => c.id === drawerTask.column)}
+          <aside class="drawer" aria-label={drawerTask.title} transition:fly={{ x: 24, duration: d(200), easing: cubicOut }}>
+            <div class="dr-grip" role="separator" aria-orientation="vertical" onpointerdown={resizeDrawer}></div>
+            <div class="dr-head">
+              <div class="dr-title">
+                <h2>{drawerTask.title}</h2>
+                <button class="icon-btn" aria-label={t("lanes.close")} use:tip={`${t("lanes.close")} · Ctrl+Shift+J`} onclick={() => (drawerOpen = false)}>{@render xIcon()}</button>
+              </div>
+              <div class="dr-meta mono">
+                {#if drawerTask.branch}<span>{drawerTask.branch}</span>{/if}
+                <span>{agentLabel[drawerTask.agent]}</span>
+                <span>{t(`status.${statusOf(drawerTask.id)}`)}</span>
+              </div>
+              {#if boardProject?.board?.columns?.length}
+                <label class="dr-col">
+                  {t("lanes.column")}
+                  {#if col}<span class="cdot" style="background:{col.color}"></span>{/if}
+                  <select value={drawerTask.column} onchange={(e) => moveCard(drawerTask, (e.currentTarget as HTMLSelectElement).value)}>
+                    {#each boardProject.board.columns as c (c.id)}<option value={c.id}>{c.name || t(`raias.col.${c.id}` as never)}</option>{/each}
+                  </select>
+                </label>
+              {/if}
+            </div>
+            <div class="dr-term"></div>
+            <div class="dr-foot">
+              <button class="btn ghost" onclick={showDiff} disabled={!boardProject?.git}>
+                {t("lanes.viewDiff")}{#if changes.length}&nbsp;<span class="add mono">+{totals.added}</span>&nbsp;<span class="del mono">−{totals.removed}</span>{/if}
+              </button>
+              <button class="btn" onclick={() => setMode("tabs")}>{t("lanes.openInTabs")}</button>
+            </div>
+          </aside>
+        {/if}
+      {/if}
       {#if mode === "tabs"}
         <div class="tabstrip" role="tablist">
           {#each tabs as tab (tab.id)}
@@ -1085,6 +1310,8 @@
       <div
         class="stage"
         class:is-canvas={mode === "canvas"}
+        class:is-lanes={mode === "lanes"}
+        class:drawer-open={!!drawerTask}
         class:switching
         class:dragging
         class:ctrl={ctrlHeld}
@@ -1115,7 +1342,7 @@
                 <button class="tab-x" aria-label={t("tabs.close")} onpointerdown={(e) => e.stopPropagation()} onclick={() => closeTab(tab.id)}>{@render xIcon()}</button>
               </div>
               <div class="pane-body">
-                <TerminalView termId={tab.id} visible={mode === "canvas" || tab.id === activeTabId} focus={tab.id === activeTabId} start={tab.start} scale={mode === "canvas" ? zoom : 1} />
+                <TerminalView termId={tab.id} visible={mode === "canvas" || (tab.id === activeTabId && (mode === "tabs" || !!drawerTask))} focus={tab.id === activeTabId && (mode !== "lanes" || !!drawerTask)} start={tab.start} scale={mode === "canvas" ? zoom : 1} />
               </div>
               <div class="resize" role="presentation" onpointerdown={(e) => startDrag(e, tab.id, () => boxes[tab.id], (b) => (boxes[tab.id] = b), "se")}></div>
             </div>
@@ -1261,7 +1488,7 @@
           {/if}
         </div>
 
-        {#if tabs.length === 0}
+        {#if tabs.length === 0 && mode !== "lanes"}
           <div class="welcome" in:fade={{ duration: d(200) }}>
             <div class="welcome-logo">{@render logo(44)}</div>
             <h1>{t("welcome.title")}</h1>
@@ -1285,7 +1512,7 @@
                   <strong>{t("welcome.step2")}</strong>
                   <p>{t("welcome.step2.p")}</p>
                 </div>
-                <button class="btn" class:primary={projects.length > 0} disabled={projects.length === 0} onclick={() => (newTaskFor = selectedProject)}>{t("side.newTask")}</button>
+                <button class="btn" class:primary={projects.length > 0} disabled={projects.length === 0} onclick={() => newTask(selectedProject)}>{t("side.newTask")}</button>
               </li>
               <li class:dim={tasks.length === 0}>
                 <span class="num">3</span>
@@ -1299,7 +1526,7 @@
               <span class="sc-title">{t("welcome.shortcuts")}</span>
               <span class="sc"><span class="keys"><kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>N</kbd></span>{t("keys.newTask")}</span>
               <span class="sc"><span class="keys"><kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>T</kbd></span>{t("keys.terminal")}</span>
-              <span class="sc"><span class="keys"><kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>L</kbd></span>{t("mode.tabs")} / {t("mode.canvas")}</span>
+              <span class="sc"><span class="keys"><kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>L</kbd></span>{t("mode.lanes")} / {t("mode.tabs")} / {t("mode.canvas")}</span>
               <span class="sc"><span class="keys"><kbd>Ctrl</kbd><kbd>,</kbd></span>{t("side.settings")}</span>
             </div>
           </div>
@@ -1450,13 +1677,24 @@
 {#if newTaskFor}
   <NewTaskDialog
     project={newTaskFor}
+    variant={newTaskVariant}
+    draftTask={draftToStart}
     onClose={() => (newTaskFor = null)}
     onCreated={(task) => {
-      tasks.push(task);
+      const variant = newTaskVariant;
       newTaskFor = null;
-      openTask(tasks[tasks.length - 1]);
+      const tk = replaceTask(task);
+      if (variant === "draft") return say(t("msg.draftSaved"));
+      if (mode === "lanes") openFromBoard(tk);
+      else openTask(tk);
     }}
   />
+{/if}
+{#if editColumnsFor}
+  {@const proj = editColumnsFor}
+  {#await import("./lib/raias/EditColumns.svelte") then { default: EditColumns }}
+    <EditColumns project={proj} columns={proj.board?.columns ?? []} onClose={() => (editColumnsFor = null)} onSave={(cols) => saveColumns(proj, cols)} />
+  {/await}
 {/if}
 {#if addingProject}
   <AddProjectDialog
@@ -1506,8 +1744,7 @@
   }
   .modes {
     position: relative;
-    display: grid;
-    grid-template-columns: 1fr 1fr;
+    display: flex;
     padding: 3px;
     border: 1px solid #2a2f37;
     border-radius: 9px;
@@ -1518,29 +1755,202 @@
     top: 3px;
     bottom: 3px;
     left: 3px;
-    width: calc(50% - 3px);
     border-radius: 6px;
     background: #2a2f37;
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
-    transition: transform 280ms var(--spring);
   }
-  .modes .pill.right {
-    transform: translateX(100%);
+  .modes .pill.ready {
+    transition:
+      transform 280ms var(--spring),
+      width 280ms var(--spring),
+      background-color 200ms var(--ease);
+  }
+  /* Raias is the main view: only it gets the accent. */
+  .modes .pill.lanes {
+    background: var(--mint-bg);
+    box-shadow: inset 0 0 0 1px #2f4a3c;
   }
   .modes button {
     position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     height: 26px;
-    padding: 0 14px;
+    padding: 0 12px;
     border: 0;
     border-radius: 6px;
     background: transparent;
     color: var(--muted);
     font-size: 12px;
     font-weight: 500;
+    white-space: nowrap;
     transition: color 200ms var(--ease);
   }
   .modes button.on {
     color: var(--text);
+  }
+  .modes button.lanes.on {
+    color: var(--mint);
+    font-weight: 600;
+  }
+  .cnt {
+    min-width: 16px;
+    height: 16px;
+    padding: 0 5px;
+    box-sizing: border-box;
+    border-radius: 8px;
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 16px;
+    text-align: center;
+  }
+  .cnt.ok {
+    background: var(--mint-bg);
+    color: var(--mint);
+  }
+  .cnt.warn {
+    background: var(--amber);
+    color: var(--amber-ink);
+    font-weight: 700;
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+
+  /* ---------- Raias ---------- */
+  .center.lanes {
+    position: relative;
+    background: var(--bg);
+  }
+  .lanes-area {
+    position: absolute;
+    top: 0;
+    left: 0;
+    bottom: 0;
+  }
+  .lanes-empty {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    color: var(--muted);
+  }
+  .drawer {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: var(--dw);
+    display: flex;
+    flex-direction: column;
+    border-left: 1px solid var(--line);
+    background: var(--panel);
+    z-index: 2;
+  }
+  .dr-grip {
+    position: absolute;
+    left: -3px;
+    top: 0;
+    bottom: 0;
+    width: 6px;
+    cursor: col-resize;
+    z-index: 4;
+  }
+  .dr-head {
+    height: 118px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 14px 14px 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .dr-title {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .dr-title h2 {
+    flex: 1;
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.35;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dr-meta {
+    display: flex;
+    gap: 10px;
+    font-size: 11.5px;
+    color: var(--muted);
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .dr-col {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .dr-col select {
+    flex: 1;
+    padding: 4px 8px;
+    border: 1px solid var(--line-2);
+    border-radius: 7px;
+    background: var(--raised);
+    color: var(--text);
+    font: inherit;
+    font-size: 12.5px;
+  }
+  .cdot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .dr-term {
+    flex: 1;
+  }
+  .dr-foot {
+    height: 58px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 12px;
+    border-top: 1px solid var(--line);
+  }
+  .dr-foot .btn {
+    flex: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* The task's own terminal, moved into the panel by layout only (never remounted). */
+  .stage.is-lanes {
+    position: absolute;
+    top: 118px;
+    bottom: 58px;
+    right: 0;
+    width: var(--dw);
+    flex: none;
+    z-index: 3;
+    background: var(--term);
+  }
+  .stage.is-lanes:not(.drawer-open),
+  .stage.is-lanes .pane:not(.active) {
+    display: none;
   }
   .drag {
     flex: 1;

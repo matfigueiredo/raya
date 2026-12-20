@@ -176,3 +176,28 @@ pub fn open_pr(wt: &Location, branch: &str, base: &str) -> Result<String> {
     run(wt, "gh", &["pr", "create", "--fill", "--base", base, "--head", branch])
         .map_err(|e| anyhow!("o push foi feito, mas não deu para abrir o PR com o gh: {e}"))
 }
+
+/// Branches known to be on `origin` (from the last push or fetch; nothing is downloaded).
+pub fn pushed_branches(repo: &Location) -> Vec<String> {
+    run(repo, "git", &["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin"])
+        .map(|out| out.lines().filter_map(|l| l.trim().strip_prefix("origin/")).map(String::from).collect())
+        .unwrap_or_default()
+}
+
+/// `gh` never stops to ask anything (no terminal is watching).
+const GH_ENV: [(&str, &str); 2] = [("GH_PROMPT_DISABLED", "1"), ("GH_NO_UPDATE_NOTIFIER", "1")];
+
+/// Whether the GitHub CLI is installed and signed in on this side.
+pub fn gh_ready(loc: &Location) -> bool {
+    crate::exec::run_env(loc, "gh", &["auth", "status"], &GH_ENV).is_ok()
+}
+
+/// The newest pull request of a branch, as `gh` prints it (JSON list, empty when none).
+pub fn pr_json(wt: &Location, branch: &str) -> Result<String> {
+    crate::exec::run_env(
+        wt,
+        "gh",
+        &["pr", "list", "--head", branch, "--state", "all", "--limit", "1", "--json", "number,state,isDraft,url"],
+        &GH_ENV,
+    )
+}

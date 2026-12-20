@@ -1,16 +1,18 @@
 mod bus;
 mod memory;
 
+use raya_core::board;
 use raya_core::exec;
 use raya_core::git::{self, FileChange};
+use raya_core::hooks;
 use raya_core::store::Store;
 use raya_core::tasks::{self, Launch, NewTask};
-use raya_core::{Agent, AppState, Link, Location, Project, Settings, Task};
+use raya_core::{Agent, AppState, Column, Link, Location, PrInfo, PrState, Project, Settings, Task};
 use raya_pty::{PtyManager, SpawnSpec};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_notification::NotificationExt;
@@ -39,6 +41,21 @@ struct App {
     screens: Mutex<HashMap<String, vt100::Parser>>,
     bus: Mutex<bus::Bus>,
     handle: Mutex<Option<AppHandle>>,
+    /// Backlog cards being started right now (a second start of the same card is refused).
+    starting: Mutex<HashSet<String>>,
+    /// Pull request lookups waiting for the one worker that runs them.
+    pr: Mutex<PrQueue>,
+}
+
+#[derive(Default)]
+struct PrQueue {
+    queue: VecDeque<String>,
+    /// The worker thread is alive (it exits when the queue is empty).
+    running: bool,
+    /// Side ("windows", "wsl:<distro>", "local") -> `gh` signed in, and when that was checked.
+    gh_auth: HashMap<String, (bool, Instant)>,
+    /// Task id -> when its branch was last found to have no pull request.
+    none_found: HashMap<String, u64>,
 }
 
 struct Activity {
@@ -47,6 +64,17 @@ struct Activity {
     /// Set when a bell was reported as "waiting": output that is part of the same screen
     /// update must not flip the task back to "working" (and notify twice).
     held: Option<Instant>,
+    /// What the agent last wrote to its status file (hooks, plugin or notify), and when the
+    /// app saw it. Once an agent reports, its report wins over the activity guess.
+    file_status: Option<String>,
+    file_mtime: Option<SystemTime>,
+    file_at: Instant,
+}
+
+impl Activity {
+    fn new() -> Self {
+        Activity { last_output: Instant::now(), bell: false, held: None, file_status: None, file_mtime: None, file_at: Instant::now() }
+    }
 }
 
 /// After this long with no output, an agent without hooks is taken to be waiting for you.
@@ -63,6 +91,21 @@ impl App {
         let project = st.projects.iter().find(|p| p.id == task.project_id).cloned().ok_or("projeto não encontrado")?;
         Ok((project, task))
     }
+
+    /// Like `project_and_task`, for what needs the task's folder: a backlog card has none yet.
+    fn started_task(&self, task_id: &str) -> CmdResult<(Project, Task)> {
+        let (project, task) = self.project_and_task(task_id)?;
+        if task.draft.is_some() {
+            return Err(NOT_STARTED.into());
+        }
+        Ok((project, task))
+    }
+}
+
+const NOT_STARTED: &str = "tarefa ainda não começou";
+
+fn now_secs() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 #[derive(Serialize)]
@@ -86,6 +129,28 @@ struct StateView {
 struct StatusEvent {
     task_id: String,
     status: String,
+}
+
+/// `task-column`: a card moved (or lost its hand-placed mark).
+#[derive(Serialize, Clone)]
+struct ColumnEvent {
+    task_id: String,
+    column: String,
+    column_since: u64,
+    pinned: bool,
+}
+
+impl ColumnEvent {
+    fn of(t: &Task) -> Self {
+        ColumnEvent { task_id: t.id.clone(), column: t.column.clone(), column_since: t.column_since, pinned: t.pinned }
+    }
+}
+
+/// `task-pr`: the pull request of a task's branch changed.
+#[derive(Serialize, Clone)]
+struct PrEvent {
+    task_id: String,
+    pr: Option<PrInfo>,
 }
 
 #[derive(Serialize, Clone)]
@@ -163,7 +228,7 @@ async fn add_project(app: State<'_, App>, path: String, distro: Option<String>, 
     if st.projects.iter().any(|p| p.location == location) {
         return Err("esse projeto já está na lista".into());
     }
-    let project = Project { id: uuid::Uuid::new_v4().to_string(), name, location, base_branch: branch, git };
+    let project = Project { id: uuid::Uuid::new_v4().to_string(), name, location, base_branch: branch, git, board: Default::default() };
     st.projects.push(project.clone());
     app.save(&st)?;
     Ok(project)
@@ -197,8 +262,17 @@ async fn list_branches(app: State<'_, App>, project_id: String) -> CmdResult<Vec
     git::branches(&loc).map_err(err)
 }
 
+/// `input.draft`: only write the idea down as a backlog card (nothing on disk yet).
 #[tauri::command]
 async fn create_task(app: State<'_, App>, input: NewTask) -> CmdResult<Task> {
+    if input.draft {
+        let mut st = app.state.lock().unwrap();
+        let project = st.projects.iter().find(|p| p.id == input.project_id).cloned().ok_or("projeto não encontrado")?;
+        let task = tasks::create_draft(&project, &input);
+        st.tasks.push(task.clone());
+        app.save(&st)?;
+        return Ok(task);
+    }
     let (snapshot, project) = {
         let st = app.state.lock().unwrap();
         let p = st.projects.iter().find(|p| p.id == input.project_id).cloned().ok_or("projeto não encontrado")?;
@@ -211,8 +285,273 @@ async fn create_task(app: State<'_, App>, input: NewTask) -> CmdResult<Task> {
     Ok(task)
 }
 
+/// Edits a backlog card that has not started.
+#[tauri::command]
+async fn task_update_draft(app: State<'_, App>, task_id: String, title: String, prompt: String, agent: Agent) -> CmdResult<Task> {
+    let mut st = app.state.lock().unwrap();
+    let t = st.tasks.iter_mut().find(|t| t.id == task_id).ok_or("tarefa não encontrada")?;
+    if t.draft.is_none() {
+        return Err("essa tarefa já começou".into());
+    }
+    let prompt = prompt.trim().to_string();
+    let title = title.trim();
+    t.title = if title.is_empty() { tasks::title_from_prompt(&prompt) } else { title.chars().take(120).collect() };
+    t.prompt = prompt;
+    t.agent = agent;
+    let task = t.clone();
+    app.save(&st)?;
+    Ok(task)
+}
+
+/// Starts a backlog card: makes its branch, worktree and port, and moves it to the working
+/// column. `branch` None: the choice saved with the card.
+#[tauri::command]
+async fn task_start(
+    handle: AppHandle,
+    app: State<'_, App>,
+    task_id: String,
+    branch: Option<String>,
+    existing_branch: bool,
+    install_deps: bool,
+) -> CmdResult<Task> {
+    if !app.starting.lock().unwrap().insert(task_id.clone()) {
+        return Err("essa tarefa já está começando".into());
+    }
+    let result = start_draft(&app, &task_id, branch, existing_branch, install_deps);
+    app.starting.lock().unwrap().remove(&task_id);
+    let task = result?;
+    let _ = handle.emit("task-column", ColumnEvent::of(&task));
+    Ok(task)
+}
+
+fn start_draft(app: &App, task_id: &str, branch: Option<String>, existing_branch: bool, install_deps: bool) -> CmdResult<Task> {
+    // Git runs on a copy, without holding the lock (like create_task).
+    let (snapshot, project, card) = {
+        let st = app.state.lock().unwrap();
+        let card = st.tasks.iter().find(|t| t.id == task_id).cloned().ok_or("tarefa não encontrada")?;
+        let project = st.projects.iter().find(|p| p.id == card.project_id).cloned().ok_or("projeto não encontrado")?;
+        (st.clone(), project, card)
+    };
+    let saved = card.draft.clone().ok_or("essa tarefa já começou")?;
+    let (branch, existing_branch) = match branch {
+        Some(b) => (Some(b), existing_branch),
+        None => (saved.branch, saved.existing_branch),
+    };
+    let input = NewTask {
+        project_id: project.id.clone(),
+        prompt: card.prompt.clone(),
+        agent: card.agent,
+        branch,
+        existing_branch,
+        install_deps,
+        draft: false,
+    };
+    let mut task = tasks::start_draft(&snapshot, &project, &card, &input).map_err(err)?;
+    let mut st = app.state.lock().unwrap();
+    task.column = st
+        .projects
+        .iter()
+        .find(|p| p.id == task.project_id)
+        .map(|p| board::start_column(&p.board))
+        .unwrap_or(task.column);
+    let Some(slot) = st.tasks.iter_mut().find(|t| t.id == task_id) else {
+        // Deleted while git was working: take the new worktree away again.
+        drop(st);
+        let _ = tasks::remove_task(&project, &task);
+        return Err("tarefa não encontrada".into());
+    };
+    *slot = task.clone();
+    app.save(&st)?;
+    Ok(task)
+}
+
+/// The user dragged a card to another column.
+#[tauri::command]
+async fn task_move(handle: AppHandle, app: State<'_, App>, task_id: String, column_id: String) -> CmdResult<Task> {
+    let task = {
+        let mut st = app.state.lock().unwrap();
+        board::move_task(&mut st, &task_id, &column_id, now_secs()).map_err(err)?;
+        app.save(&st)?;
+        st.tasks.iter().find(|t| t.id == task_id).cloned().ok_or("tarefa não encontrada")?
+    };
+    let _ = handle.emit("task-column", ColumnEvent::of(&task));
+    Ok(task)
+}
+
+/// Replaces a project's columns. Cards of a removed column move (each gets a `task-column`).
+#[tauri::command]
+async fn board_set_columns(handle: AppHandle, app: State<'_, App>, project_id: String, columns: Vec<Column>) -> CmdResult<Project> {
+    let (project, moved) = {
+        let mut st = app.state.lock().unwrap();
+        let before: HashMap<String, String> =
+            st.tasks.iter().filter(|t| t.project_id == project_id).map(|t| (t.id.clone(), t.column.clone())).collect();
+        board::set_columns(&mut st, &project_id, columns, now_secs()).map_err(err)?;
+        app.save(&st)?;
+        let moved: Vec<ColumnEvent> =
+            st.tasks.iter().filter(|t| before.get(&t.id).is_some_and(|c| *c != t.column)).map(ColumnEvent::of).collect();
+        (st.projects.iter().find(|p| p.id == project_id).cloned().ok_or("projeto não encontrado")?, moved)
+    };
+    for ev in moved {
+        let _ = handle.emit("task-column", ev);
+    }
+    Ok(project)
+}
+
+/// Looks up the pull requests of a project's started tasks, in the background, one `gh` at a
+/// time. Answers come as `task-pr` events, only for what changed.
+#[tauri::command]
+async fn task_pr_status(handle: AppHandle, app: State<'_, App>, project_id: String) -> CmdResult<()> {
+    let now = now_secs();
+    let ids: Vec<String> = {
+        let st = app.state.lock().unwrap();
+        let project = st.projects.iter().find(|p| p.id == project_id).ok_or("projeto não encontrado")?;
+        if !project.git {
+            return Ok(());
+        }
+        let q = app.pr.lock().unwrap();
+        st.tasks
+            .iter()
+            .filter(|t| t.project_id == project_id && t.draft.is_none() && !t.branch.is_empty())
+            .filter(|t| {
+                let fresh = match &t.pr {
+                    Some(pr) => {
+                        let ttl = if matches!(pr.state, PrState::Merged | PrState::Closed) { 6 * 3600 } else { 600 };
+                        now.saturating_sub(pr.checked_at) < ttl
+                    }
+                    None => q.none_found.get(&t.id).is_some_and(|at| now.saturating_sub(*at) < 600),
+                };
+                !fresh
+            })
+            .map(|t| t.id.clone())
+            .collect()
+    };
+    let mut q = app.pr.lock().unwrap();
+    for id in ids {
+        if !q.queue.contains(&id) {
+            q.queue.push_back(id);
+        }
+    }
+    if q.running || q.queue.is_empty() {
+        return Ok(());
+    }
+    q.running = true;
+    drop(q);
+    let h = handle.clone();
+    std::thread::spawn(move || pr_worker(h));
+    Ok(())
+}
+
+fn side_key(loc: &Location) -> String {
+    match loc {
+        Location::Windows { .. } => "windows".into(),
+        Location::Wsl { distro, .. } => format!("wsl:{distro}"),
+        Location::Local { .. } => "local".into(),
+    }
+}
+
+/// Drains the pull request queue, then exits.
+fn pr_worker(handle: AppHandle) {
+    let app = handle.state::<App>();
+    // Branches on origin, read once per project for this batch.
+    let mut pushed: HashMap<String, HashSet<String>> = HashMap::new();
+    loop {
+        let id = {
+            let mut q = app.pr.lock().unwrap();
+            match q.queue.pop_front() {
+                Some(id) => id,
+                None => {
+                    q.running = false;
+                    return;
+                }
+            }
+        };
+        let Ok((project, task)) = app.started_task(&id) else { continue };
+        if !project.git || task.branch.is_empty() {
+            continue;
+        }
+        let on_origin = pushed
+            .entry(project.id.clone())
+            .or_insert_with(|| git::pushed_branches(&project.location).into_iter().collect());
+        if !on_origin.contains(&task.branch) {
+            continue;
+        }
+        // Signed in to GitHub on this side? Asked once per half hour; no means no PR info.
+        let key = side_key(&project.location);
+        let cached = app.pr.lock().unwrap().gh_auth.get(&key).filter(|(_, at)| at.elapsed() < Duration::from_secs(1800)).map(|(ok, _)| *ok);
+        let ready = cached.unwrap_or_else(|| {
+            let ok = git::gh_ready(&project.location);
+            app.pr.lock().unwrap().gh_auth.insert(key, (ok, Instant::now()));
+            ok
+        });
+        if !ready {
+            continue;
+        }
+        let now = now_secs();
+        let Ok(json) = git::pr_json(&task_location(&project, &task), &task.branch) else { continue };
+        let Ok(pr) = board::parse_pr_json(&json, now) else { continue };
+        if pr.is_none() {
+            app.pr.lock().unwrap().none_found.insert(id.clone(), now);
+        }
+        let changed = {
+            let mut st = app.state.lock().unwrap();
+            let Some(t) = st.tasks.iter_mut().find(|t| t.id == id) else { continue };
+            let same = match (&t.pr, &pr) {
+                (Some(a), Some(b)) => a.number == b.number && a.state == b.state && a.url == b.url,
+                (None, None) => true,
+                _ => false,
+            };
+            if same {
+                // Only the time of the check: kept in memory, saved with the next change.
+                if let Some(a) = &mut t.pr {
+                    a.checked_at = now;
+                }
+                false
+            } else {
+                t.pr = pr.clone();
+                let _ = app.save(&st);
+                true
+            }
+        };
+        if changed {
+            let _ = handle.emit("task-pr", PrEvent { task_id: id, pr });
+        }
+    }
+}
+
+/// Takes Raya's status hooks out of Gemini CLI's settings and deletes its OpenCode plugin,
+/// on this machine and in every WSL distro a project uses.
+#[tauri::command]
+async fn agent_hooks_remove(app: State<'_, App>) -> CmdResult<()> {
+    let distros = project_distros(&app);
+    let errors: Vec<String> =
+        hooks::known_locations(&distros).iter().filter_map(|loc| hooks::remove(loc).err().map(|e| e.to_string())).collect();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("\n"))
+    }
+}
+
+fn project_distros(app: &App) -> Vec<String> {
+    let st = app.state.lock().unwrap();
+    let mut d: Vec<String> = st
+        .projects
+        .iter()
+        .filter_map(|p| match &p.location {
+            Location::Wsl { distro, .. } => Some(distro.clone()),
+            Location::Windows { .. } | Location::Local { .. } => None,
+        })
+        .collect();
+    d.sort();
+    d.dedup();
+    d
+}
+
 #[tauri::command]
 async fn delete_task(app: State<'_, App>, task_id: String) -> CmdResult<()> {
+    if app.starting.lock().unwrap().contains(&task_id) {
+        return Err("essa tarefa está começando; tente de novo em instantes".into());
+    }
     let (project, task) = app.project_and_task(&task_id)?;
     app.watched.lock().unwrap().remove(&task_id);
     tasks::remove_task(&project, &task).map_err(err)?;
@@ -238,6 +577,9 @@ async fn link_create(handle: AppHandle, app: State<'_, App>, from: String, to: S
         let mut st = app.state.lock().unwrap();
         let agent = |id: &str| st.tasks.iter().find(|t| t.id == id).map(|t| t.agent);
         let (Some(a), Some(b)) = (agent(&from), agent(&to)) else { return Err("tarefa não encontrada".into()) };
+        if st.tasks.iter().any(|t| (t.id == from || t.id == to) && t.draft.is_some()) {
+            return Err(NOT_STARTED.into());
+        }
         if from == to {
             return Err("um agente não pode se ligar a ele mesmo".into());
         }
@@ -301,7 +643,7 @@ fn spawn_terminal(
     let id = term_id.to_string();
     let activity_id = if track_activity { task_id.clone() } else { None };
     if let Some(tid) = &activity_id {
-        app.activity.lock().unwrap().insert(tid.clone(), Activity { last_output: Instant::now(), bell: false, held: None });
+        app.activity.lock().unwrap().insert(tid.clone(), Activity::new());
     }
     let spawned_for = activity_id.clone();
     if let Some(tid) = &task_id {
@@ -376,15 +718,27 @@ async fn open_task_terminal(
     rows: u16,
     on_data: Channel<InvokeResponseBody>,
 ) -> CmdResult<()> {
-    let (project, task) = app.project_and_task(&task_id)?;
+    let (project, task) = app.started_task(&task_id)?;
     // In a project without git every task works in the same folder.
     let shared_folder = !project.git
         && app.state.lock().unwrap().tasks.iter().any(|t| t.id != task.id && t.project_id == task.project_id && t.agent == task.agent);
     bus::prepare(&app, &task, &project.location);
+    // Gemini CLI and OpenCode report their state through small hooks in the user's own
+    // setup; they act only inside Raya's terminals. Put in when first needed.
+    match task.agent {
+        Agent::Gemini => {
+            let _ = hooks::install_gemini(&project.location);
+        }
+        Agent::Opencode => {
+            let _ = hooks::install_opencode(&project.location);
+        }
+        _ => {}
+    }
     let launch = tasks::task_launch(&project, &task, task.started, shared_folder).map_err(err)?;
     let by_activity = task.agent != Agent::Shell && !task.agent.has_hooks();
     spawn_terminal(&handle, &app, &term_id, launch, cols, rows, on_data, Some(task_id.clone()), by_activity)?;
-    if task.agent.has_hooks() {
+    // Every agent may write its state to the status file (Claude Code always does).
+    if task.agent != Agent::Shell {
         if let Ok(file) = tasks::status_file(&project.location, &task.id) {
             app.watched.lock().unwrap().insert(task_id.clone(), file);
         }
@@ -424,6 +778,9 @@ async fn open_shell(
         let st = app.state.lock().unwrap();
         let p = st.projects.iter().find(|p| p.id == project_id).ok_or("projeto não encontrado")?;
         let task = task_id.as_ref().and_then(|id| st.tasks.iter().find(|t| &t.id == id)).cloned();
+        if task.as_ref().is_some_and(|t| t.draft.is_some()) {
+            return Err(NOT_STARTED.into());
+        }
         let folder = task.as_ref().map(|t| t.worktree.clone()).unwrap_or_else(|| p.location.path().to_string());
         (p.location.clone(), folder, task)
     };
@@ -471,7 +828,7 @@ fn task_location(project: &Project, task: &Task) -> Location {
 
 #[tauri::command]
 async fn task_changes(app: State<'_, App>, task_id: String) -> CmdResult<Vec<FileChange>> {
-    let (project, task) = app.project_and_task(&task_id)?;
+    let (project, task) = app.started_task(&task_id)?;
     if !project.git {
         return Ok(vec![]);
     }
@@ -480,7 +837,7 @@ async fn task_changes(app: State<'_, App>, task_id: String) -> CmdResult<Vec<Fil
 
 #[tauri::command]
 async fn task_diff(app: State<'_, App>, task_id: String) -> CmdResult<String> {
-    let (project, task) = app.project_and_task(&task_id)?;
+    let (project, task) = app.started_task(&task_id)?;
     if !project.git {
         return Ok(String::new());
     }
@@ -489,20 +846,20 @@ async fn task_diff(app: State<'_, App>, task_id: String) -> CmdResult<String> {
 
 #[tauri::command]
 async fn task_merge(app: State<'_, App>, task_id: String) -> CmdResult<String> {
-    let (project, task) = app.project_and_task(&task_id)?;
+    let (project, task) = app.started_task(&task_id)?;
     git::merge_into_base(&project.location, &task_location(&project, &task), &project.base_branch, &task.branch)
         .map_err(err)
 }
 
 #[tauri::command]
 async fn task_pr(app: State<'_, App>, task_id: String) -> CmdResult<String> {
-    let (project, task) = app.project_and_task(&task_id)?;
+    let (project, task) = app.started_task(&task_id)?;
     git::open_pr(&task_location(&project, &task), &task.branch, &project.base_branch).map_err(err)
 }
 
 #[tauri::command]
 async fn open_vscode(app: State<'_, App>, task_id: String) -> CmdResult<()> {
-    let (project, task) = app.project_and_task(&task_id)?;
+    let (project, task) = app.started_task(&task_id)?;
     tasks::open_in_vscode(&project.location, &task.worktree).map_err(err)
 }
 
@@ -564,20 +921,7 @@ async fn port_open(port: u16) -> bool {
 /// Dev-server ports listening on this machine and in the WSL distros the projects use.
 #[tauri::command]
 async fn listening_ports(app: State<'_, App>) -> CmdResult<Vec<u16>> {
-    let distros: Vec<String> = {
-        let st = app.state.lock().unwrap();
-        let mut d: Vec<String> = st
-            .projects
-            .iter()
-            .filter_map(|p| match &p.location {
-                Location::Wsl { distro, .. } => Some(distro.clone()),
-                Location::Windows { .. } | Location::Local { .. } => None,
-            })
-            .collect();
-        d.sort();
-        d.dedup();
-        d
-    };
+    let distros = project_distros(&app);
     tauri::async_runtime::spawn_blocking(move || raya_core::ports::listening_ports(&distros)).await.map_err(err)
 }
 
@@ -594,19 +938,37 @@ fn start_status_watcher(handle: AppHandle) {
         let app = handle.state::<App>();
         let mut updates: Vec<(String, String)> = Vec::new();
 
-        // Agents with hooks write their state to a file.
+        // Agents write their state to a file (Claude Code's and Gemini's hooks, OpenCode's
+        // plugin, Codex's notify). Claude Code's file is the whole story; for the others a
+        // new write is noted and weighed with the terminal activity below.
         let watched: Vec<(String, String)> =
             app.watched.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         for (task_id, file) in watched {
-            if let Ok(raw) = std::fs::read_to_string(&file) {
-                let status = raw.trim().to_string();
-                if !status.is_empty() {
-                    updates.push((task_id, status));
+            let Ok(meta) = std::fs::metadata(&file) else { continue };
+            let mtime = meta.modified().ok();
+            let seen = app.activity.lock().unwrap().get(&task_id).map(|a| a.file_status.is_some() && a.file_mtime == mtime);
+            if seen == Some(true) {
+                continue;
+            }
+            let Ok(raw) = std::fs::read_to_string(&file) else { continue };
+            let status = raw.trim().to_string();
+            if status.is_empty() {
+                continue;
+            }
+            match app.activity.lock().unwrap().get_mut(&task_id) {
+                Some(a) => {
+                    a.file_status = Some(status);
+                    a.file_mtime = mtime;
+                    a.file_at = Instant::now();
+                    a.held = None;
                 }
+                None => updates.push((task_id, status)),
             }
         }
 
-        // The others: output flowing means working; quiet, or the terminal bell, means waiting for you.
+        // Output flowing means working; quiet, or the terminal bell, means waiting for you.
+        // An agent that reported through its status file is believed instead: quiet does not
+        // turn its "done" into "waiting", but new output after its report still means working.
         {
             let mut activity = app.activity.lock().unwrap();
             let statuses = app.statuses.lock().unwrap();
@@ -614,23 +976,29 @@ fn start_status_watcher(handle: AppHandle) {
                 let status = if a.bell {
                     a.bell = false;
                     a.held = Some(Instant::now());
-                    "waiting"
+                    "waiting".to_string()
                 } else if let Some(since) = a.held {
                     // Stay "waiting" until output arrives well after the bell.
                     if a.last_output > since + Duration::from_millis(1500) {
                         a.held = None;
-                        "working"
+                        "working".to_string()
                     } else {
                         continue;
                     }
+                } else if let Some(reported) = &a.file_status {
+                    if a.last_output > a.file_at + Duration::from_millis(1500) && a.last_output.elapsed() < QUIET_AFTER {
+                        "working".to_string()
+                    } else {
+                        reported.clone()
+                    }
                 } else if a.last_output.elapsed() < QUIET_AFTER {
-                    "working"
+                    "working".to_string()
                 } else if statuses.get(task_id).map(String::as_str) == Some("working") {
-                    "waiting"
+                    "waiting".to_string()
                 } else {
                     continue;
                 };
-                updates.push((task_id.clone(), status.to_string()));
+                updates.push((task_id.clone(), status));
             }
         }
 
@@ -644,6 +1012,19 @@ fn start_status_watcher(handle: AppHandle) {
                 continue;
             }
             let _ = handle.emit("task-status", StatusEvent { task_id: task_id.clone(), status: status.clone() });
+            // The card follows its agent into the column with the matching rule.
+            let moved = {
+                let mut st = app.state.lock().unwrap();
+                if board::apply_status(&mut st, &task_id, &status, now_secs()) {
+                    let _ = app.save(&st);
+                    st.tasks.iter().find(|t| t.id == task_id).map(ColumnEvent::of)
+                } else {
+                    None
+                }
+            };
+            if let Some(ev) = moved {
+                let _ = handle.emit("task-column", ev);
+            }
             let notify = app.state.lock().unwrap().settings.notifications;
             if notify && (status == "waiting" || status == "done") {
                 let focused = handle
@@ -695,7 +1076,11 @@ pub fn run() {
                 None => app.path().app_data_dir()?,
             };
             let store = Store::new(&dir);
-            let state = store.load();
+            let mut state = store.load();
+            // Older lists: give every project its columns and every task its card's place.
+            if board::migrate(&mut state) {
+                let _ = store.save(&state);
+            }
             app.manage(App {
                 store,
                 state: Mutex::new(state),
@@ -707,6 +1092,8 @@ pub fn run() {
                 screens: Mutex::new(HashMap::new()),
                 bus: Mutex::new(bus::Bus::default()),
                 handle: Mutex::new(Some(app.handle().clone())),
+                starting: Mutex::new(HashSet::new()),
+                pr: Mutex::new(PrQueue::default()),
             });
             app.manage(PendingUpdate::default());
             start_status_watcher(app.handle().clone());
@@ -717,6 +1104,12 @@ pub fn run() {
             add_project,
             remove_project,
             create_task,
+            task_update_draft,
+            task_start,
+            task_move,
+            board_set_columns,
+            task_pr_status,
+            agent_hooks_remove,
             delete_task,
             open_task_terminal,
             open_shell,

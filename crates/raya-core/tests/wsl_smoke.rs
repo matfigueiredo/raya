@@ -22,7 +22,7 @@ fn wsl_task_roundtrip() {
     let loc = Location::Wsl { distro: distro.clone(), path: repo.clone() };
     let info = git::repo_info(&loc).unwrap();
     assert_eq!(info.toplevel, repo);
-    let project = Project { id: "p".into(), name: "raya-smoke-repo".into(), location: loc.clone(), base_branch: info.branch, git: true };
+    let project = Project { id: "p".into(), name: "raya-smoke-repo".into(), location: loc.clone(), base_branch: info.branch, git: true, board: Default::default() };
 
     let input = NewTask {
         project_id: "p".into(),
@@ -31,6 +31,7 @@ fn wsl_task_roundtrip() {
         branch: None,
         existing_branch: false,
         install_deps: false,
+        draft: false,
     };
     let task = tasks::create_task(&AppState::default(), &project, &input).unwrap();
     println!("worktree: {} branch: {}", task.worktree, task.branch);
@@ -96,8 +97,8 @@ fn wsl_plain_folder_and_init() {
     assert!(git::repo_info(&loc).is_err(), "should not be a repo yet");
 
     // Plain mode: a task works in the folder itself and removing it touches nothing.
-    let project = Project { id: "p".into(), name: "plain".into(), location: loc.clone(), base_branch: String::new(), git: false };
-    let input = NewTask { project_id: "p".into(), prompt: "tarefa".into(), agent: Agent::Shell, branch: None, existing_branch: false, install_deps: false };
+    let project = Project { id: "p".into(), name: "plain".into(), location: loc.clone(), base_branch: String::new(), git: false, board: Default::default() };
+    let input = NewTask { project_id: "p".into(), prompt: "tarefa".into(), agent: Agent::Shell, branch: None, existing_branch: false, install_deps: false, draft: false };
     let task = tasks::create_task(&AppState::default(), &project, &input).unwrap();
     assert_eq!(task.worktree, dir);
     tasks::remove_task(&project, &task).unwrap();

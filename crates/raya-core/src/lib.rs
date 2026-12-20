@@ -1,7 +1,9 @@
 //! Raya's core: projects, tasks, worktrees and the bridge to WSL. No UI code here.
 
+pub mod board;
 pub mod exec;
 pub mod git;
+pub mod hooks;
 pub mod links;
 pub mod model;
 pub mod ports;

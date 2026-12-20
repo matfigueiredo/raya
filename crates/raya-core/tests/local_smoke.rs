@@ -5,6 +5,7 @@
 use raya_core::exec;
 use raya_core::git;
 use raya_core::model::{Agent, AppState, Location, Project};
+use raya_core::store::Store;
 use raya_core::tasks::{self, NewTask};
 
 #[test]
@@ -29,7 +30,7 @@ fn local_task_roundtrip() {
     assert_eq!(loc, Location::Local { path: repo.clone() });
     let info = git::repo_info(&loc).unwrap();
     assert_eq!(info.toplevel, repo);
-    let project = Project { id: "p".into(), name: "shop".into(), location: loc.clone(), base_branch: info.branch, git: true };
+    let project = Project { id: "p".into(), name: "shop".into(), location: loc.clone(), base_branch: info.branch, git: true, board: Default::default() };
 
     let input = NewTask {
         project_id: "p".into(),
@@ -38,6 +39,7 @@ fn local_task_roundtrip() {
         branch: None,
         existing_branch: false,
         install_deps: false,
+        draft: false,
     };
     let task = tasks::create_task(&AppState::default(), &project, &input).unwrap();
     assert_eq!(task.worktree, format!("{home}/raya/shop/fazer-um-teste-com-aspas-simples-e-dolar"));
@@ -93,6 +95,56 @@ fn local_task_roundtrip() {
     assert_eq!(named.title, "feat/login");
     assert!(named.worktree.ends_with("/raya/shop/feat-login"));
     for t in [&first, &second, &named] {
+        tasks::remove_task(&project, t).unwrap();
+    }
+
+    // Ideas (backlog cards): nothing on disk until they start.
+    let idea_input = NewTask { prompt: "Página de preços\ncom três planos".into(), draft: true, ..input.clone() };
+    let idea = tasks::create_draft(&project, &idea_input);
+    assert_eq!((idea.port, idea.worktree.as_str(), idea.branch.as_str(), idea.column.as_str()), (0, "", "", "backlog"));
+    assert!(!std::path::Path::new(&format!("{home}/raya/shop/pagina-de-precos")).exists());
+    assert!(!git::branch_exists(&loc, "raya/pagina-de-precos"));
+    let mut state = AppState { projects: vec![project.clone()], tasks: vec![idea.clone()], ..Default::default() };
+    let start = NewTask { draft: false, ..idea_input.clone() };
+    let started = tasks::start_draft(&state, &project, &idea, &start).unwrap();
+    assert_eq!((started.id.as_str(), started.title.as_str(), started.created_at), (idea.id.as_str(), "Página de preços", idea.created_at));
+    assert!(started.draft.is_none());
+    assert_eq!(started.column, "progress");
+    assert_eq!(started.branch, "raya/pagina-de-precos");
+    assert!(std::path::Path::new(&started.worktree).is_dir());
+    assert!(git::branch_exists(&loc, "raya/pagina-de-precos"));
+    assert!(started.port >= 3100);
+    let launch = tasks::task_launch(&project, &started, false, false).unwrap();
+    assert!(launch.env.iter().any(|(k, v)| k == "RAYA_PROMPT" && v.contains("três planos")));
+    let status_file = format!("{home}/.raya/status/{}", started.id);
+    assert!(launch.env.iter().any(|(k, v)| k == "RAYA_STATUS_FILE" && *v == status_file));
+    assert!(tasks::start_draft(&state, &project, &started, &start).is_err(), "only once");
+    state.tasks = vec![started.clone()];
+
+    // An idea saved with its own branch starts on it.
+    let feat = tasks::create_draft(&project, &NewTask { prompt: String::new(), branch: Some("feat/x".into()), draft: true, ..input.clone() });
+    assert_eq!(feat.title, "feat/x");
+    let feat_started = tasks::start_draft(&state, &project, &feat, &NewTask { prompt: String::new(), branch: Some("feat/x".into()), ..input.clone() }).unwrap();
+    assert_eq!(feat_started.branch, "feat/x");
+    assert_eq!(feat_started.title, "feat/x");
+    assert!(feat_started.worktree.ends_with("/raya/shop/feat-x"));
+    // Codex reports its turns into the status file too, and rings for approvals.
+    let codex = raya_core::Task { agent: Agent::Codex, ..feat_started.clone() };
+    let script = tasks::task_launch(&project, &codex, false, false).unwrap().args.last().unwrap().clone();
+    assert!(script.contains("printf done > \"$RAYA_STATUS_FILE\"") && script.contains("approval-requested"), "{script}");
+
+    // The board and the cards' places survive a save and a load.
+    let store_dir = format!("{home}/data");
+    let store = Store::new(std::path::Path::new(&store_dir));
+    state.tasks.push(feat_started.clone());
+    state.tasks[0].pinned = true;
+    store.save(&state).unwrap();
+    let loaded = store.load();
+    assert_eq!(loaded.projects[0].board, project.board);
+    assert_eq!(loaded.tasks[0].column, "progress");
+    assert!(loaded.tasks[0].pinned);
+    assert_eq!(loaded.tasks[0].column_since, started.column_since);
+    for t in [&started, &feat_started] {
         tasks::remove_task(&project, t).unwrap();
     }
 

@@ -7,13 +7,16 @@
 
   interface Props {
     project: Project;
+    /** "draft": jot a task down in Backlog (no agent, no branch yet). "start": start such a draft. */
+    variant?: "new" | "draft" | "start";
+    draftTask?: Task | null;
     onClose: () => void;
     onCreated: (task: Task) => void;
   }
-  let { project, onClose, onCreated }: Props = $props();
+  let { project, variant = "new", draftTask = null, onClose, onCreated }: Props = $props();
 
-  let prompt = $state("");
-  let agent = $state<Agent>(settings.default_agent);
+  let prompt = $state(draftTask?.prompt || draftTask?.title || "");
+  let agent = $state<Agent>(draftTask?.agent ?? settings.default_agent);
   let branch = $state("");
   let branchTouched = $state(false);
   let installDeps = $state(settings.install_deps);
@@ -85,20 +88,35 @@
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
-    if (busy || branchMissing) return;
+    if (busy || (variant !== "draft" && branchMissing)) return;
+    if (variant === "draft" && !prompt.trim()) {
+      error = t("new.draftNeedsText");
+      return;
+    }
     // No message and the suggested name untouched: Raya picks a free name (tarefa, tarefa-2...).
     const autoBranch = !prompt.trim() && !branchTouched;
     busy = true;
     error = "";
     try {
-      const task = await api.createTask({
-        project_id: project.id,
-        prompt,
-        agent,
-        branch: !project.git ? null : branchMode === "existing" ? existing : autoBranch ? null : branch.trim(),
-        existing_branch: project.git && branchMode === "existing",
-        install_deps: installDeps,
-      });
+      const chosen = !project.git ? null : branchMode === "existing" ? existing : autoBranch ? null : branch.trim();
+      let task: Task;
+      if (variant === "draft") {
+        task = await api.createDraft({ project_id: project.id, prompt, agent });
+      } else if (variant === "start" && draftTask) {
+        if (prompt !== draftTask.prompt || agent !== draftTask.agent) {
+          await api.updateDraft(draftTask.id, draftTask.prompt === prompt ? draftTask.title : "", prompt, agent);
+        }
+        task = await api.startTask(draftTask.id, { branch: chosen, existing_branch: project.git && branchMode === "existing", install_deps: installDeps });
+      } else {
+        task = await api.createTask({
+          project_id: project.id,
+          prompt,
+          agent,
+          branch: chosen,
+          existing_branch: project.git && branchMode === "existing",
+          install_deps: installDeps,
+        });
+      }
       onCreated(task);
     } catch (err) {
       error = errorText(err);
@@ -114,12 +132,12 @@
   }
 </script>
 
-<Modal title={t("new.title")} width={640} {onClose}>
+<Modal title={variant === "draft" ? t("new.draftTitle") : variant === "start" ? t("new.startTitle") : t("new.title")} width={640} {onClose}>
   <form onsubmit={submit}>
     <div class="where">
       <span class="proj">{project.name}</span>
       <span class="chip" class:wsl={project.location.kind === "wsl"}>{locationLabel(project.location)}</span>
-      {#if project.git && branchMode === "new"}
+      {#if project.git && branchMode === "new" && variant !== "draft"}
         <span class="from" use:tip={t("new.fromTip", { branch: project.base_branch })}>
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="12" r="2" /><path d="M6 7v10M6 9c0 3 3 3 10 3" /></svg>
           {t("new.from")} <span class="mono">{project.base_branch}</span>
@@ -128,10 +146,10 @@
     </div>
 
     <div class="field-group">
-      <label class="label" for="prompt">{t("new.prompt")} <span class="optional">{t("new.optional")}</span></label>
+      <label class="label" for="prompt">{t("new.prompt")}{#if variant !== "draft"} <span class="optional">{t("new.optional")}</span>{/if}</label>
       <!-- svelte-ignore a11y_autofocus -->
       <textarea id="prompt" aria-describedby="prompt-hint" class="field" rows="4" autofocus bind:value={prompt} onkeydown={onKey} placeholder={t("new.promptPh")}></textarea>
-      <p class="hint" id="prompt-hint">{t("new.promptHint")}</p>
+      <p class="hint" id="prompt-hint">{variant === "draft" ? t("new.draftHint") : t("new.promptHint")}</p>
     </div>
 
     <div class="field-group">
@@ -157,7 +175,9 @@
       </div>
     </div>
 
-    {#if project.git}
+    {#if variant === "draft"}
+      <!-- A draft gets its branch when it starts. -->
+    {:else if project.git}
       <div class="field-group">
         <div class="branch-head">
           <span class="label">{t("new.branch")}</span>
@@ -192,17 +212,19 @@
       <p class="hint plain">{t("new.plainHint")}</p>
     {/if}
 
-    <label class="check">
-      <input type="checkbox" bind:checked={installDeps} />
-      {t("new.install")}
-    </label>
+    {#if variant !== "draft"}
+      <label class="check">
+        <input type="checkbox" bind:checked={installDeps} />
+        {t("new.install")}
+      </label>
+    {/if}
 
     {#if error}<p class="error" role="alert">{error}</p>{/if}
 
     <div class="actions">
       <button type="button" class="btn ghost" onclick={onClose}>{t("common.cancel")}</button>
-      <button type="submit" class="btn primary" disabled={busy || branchMissing}>
-        {busy ? t("new.creating") : t("new.create")}
+      <button type="submit" class="btn primary" disabled={busy || (variant !== "draft" && branchMissing)}>
+        {busy ? t("new.creating") : variant === "draft" ? t("new.draftSave") : variant === "start" ? t("new.start") : t("new.create")}
         {#if !busy}<span class="keys"><kbd>Ctrl</kbd><kbd>Enter</kbd></span>{/if}
       </button>
     </div>

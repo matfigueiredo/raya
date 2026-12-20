@@ -268,6 +268,11 @@ mod tests {
             created_at: at,
             started: false,
             own_session: true,
+            draft: None,
+            column: String::new(),
+            column_since: 0,
+            pinned: false,
+            pr: None,
         }
     }
 

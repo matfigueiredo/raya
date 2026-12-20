@@ -6,7 +6,7 @@
   import { WebglAddon } from "@xterm/addon-webgl";
   import "@xterm/xterm/css/xterm.css";
   import { api, errorText } from "./api";
-  import { isPreview, previewOutput } from "./preview";
+  import { isPreview } from "./env";
   import { settings, termFontStack } from "./settings.svelte";
   import { t } from "./i18n.svelte";
 
@@ -158,7 +158,7 @@
     });
 
     if (isPreview) {
-      term.write(previewOutput);
+      import("./preview").then((m) => term?.write(m.previewOutput));
       ((window as unknown as { __terms?: unknown[] }).__terms ??= []).push({ term, fit, host, refit });
     }
     start(Math.max(term.cols, 20), Math.max(term.rows, 5), channel).catch((e) => {
