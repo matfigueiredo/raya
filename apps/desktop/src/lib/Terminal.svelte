@@ -66,6 +66,16 @@
     }
   });
 
+  // The keyboard can move between terminals that stay on screen (a split view, the canvas):
+  // only focus then, without fitting the grid again.
+  $effect(() => {
+    if (focus && visible && term) {
+      requestAnimationFrame(() => {
+        if (focus && !host.contains(document.activeElement)) term?.focus();
+      });
+    }
+  });
+
   // Font settings and canvas zoom apply live: the font follows the zoom right away, and the
   // grid is fitted to the pane once the zoom settles (at most one resize per zoom gesture).
   $effect(() => {
@@ -159,7 +169,7 @@
           .catch(() => {});
         return false;
       }
-      if (e.shiftKey && ["n", "t", "w", ","].includes(k)) return false;
+      if (e.shiftKey && ["n", "t", "w", "d", ","].includes(k)) return false;
       return true;
     });
 

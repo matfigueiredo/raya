@@ -77,6 +77,35 @@
   let activeTabId = $state<string | null>(null);
   let selectedTaskId = $state<string | null>(null);
 
+  // ---------- Tabs split in two ----------
+  // The left and right pane's tabs. The active tab (the one with the keyboard) is always one of
+  // them. Splitting only moves panes with CSS: no terminal is ever unmounted, so no process ends.
+  let pair = $state<[string, string] | null>(null);
+  const SPLIT_KEY = "raya.split";
+  /** The divider stays between 20% and 80%, and each half keeps at least 280 px when there is room. */
+  function clampRatio(r: number, width = 0) {
+    const min = Math.max(0.2, Math.min(0.45, width ? 280 / width : 0));
+    return Number.isFinite(r) ? Math.min(1 - min, Math.max(min, r)) : 0.5;
+  }
+  let splitRatio = $state(clampRatio(Number(localStorage.getItem(SPLIT_KEY)) || 0.5));
+  let splitDragging = $state(false);
+  /** The half that had the keyboard when the view left Tabs: a tab picked meanwhile goes there. */
+  let pairSide: 0 | 1 = 0;
+  /** Shows a tab: in the split Tabs view, it takes the place of the half that has the keyboard.
+   *  In Raias and the canvas the split is left as the person set it up. */
+  function setActive(id: string | null) {
+    if (mode === "tabs" && pair && id && !pair.includes(id)) pair = pair[0] === activeTabId ? [id, pair[1]] : [pair[0], id];
+    activeTabId = id;
+  }
+  // A tab that takes the keyboard is scrolled into view in the strip (many tabs, or a new one off the edge).
+  $effect(() => {
+    const id = activeTabId;
+    if (mode !== "tabs" || !id) return;
+    requestAnimationFrame(() => document.querySelector(`.tab[data-tab="${id}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" }));
+  });
+  /** Shown in the tabs view: the active tab, and the other half of the split. */
+  const shown = (id: string) => id === activeTabId || (mode === "tabs" && !!pair?.includes(id));
+
   let newTaskFor = $state<Project | null>(null);
   /** "draft": jot a task down in Backlog; "start": start a jotted-down task. */
   let newTaskVariant = $state<"new" | "draft" | "start">("new");
@@ -285,6 +314,12 @@
 
   function setMode(next: Mode) {
     if (next === mode) return;
+    if (mode === "tabs" && pair) pairSide = pair[1] === activeTabId ? 1 : 0;
+    if (next === "tabs" && pair) {
+      // A tab picked in another view takes the half that had the keyboard.
+      if (!activeTabId) activeTabId = pair[pairSide];
+      else if (!pair.includes(activeTabId)) pair = pairSide === 0 ? [activeTabId, pair[1]] : [pair[0], activeTabId];
+    }
     if (next === "canvas") tabs.forEach((tb) => ensureBox(tb.id));
     if (next !== "lanes") animateLayout();
     mode = next;
@@ -491,6 +526,13 @@
   }
 
   function boxStyle(id: string): string {
+    // Tabs split in two: each half takes its side of the divider (a 1 px line between them).
+    if (mode === "tabs" && pair) {
+      const p = +(splitRatio * 100).toFixed(3);
+      if (id === pair[0]) return `width:calc(${p}% - 0.5px)`;
+      if (id === pair[1]) return `left:calc(${p}% + 0.5px);width:calc(${100 - p}% - 0.5px)`;
+      return "";
+    }
     // Canvas geometry applies in the canvas only: in Raias the pane fills the side panel.
     if (mode !== "canvas") return "";
     const b = boxes[id];
@@ -799,7 +841,7 @@
     const existing = tabs.find((tb) => tb.kind === "agent" && tb.taskId === task.id && tb.alive);
     if (existing) {
       if (background) return;
-      activeTabId = existing.id;
+      setActive(existing.id);
       if (mode === "canvas") bringToFront(existing.id);
       return;
     }
@@ -817,11 +859,12 @@
       },
     });
     if (background) return;
-    activeTabId = id;
+    setActive(id);
     if (mode === "canvas") ensureBox(id);
   }
 
-  function openShell() {
+  /** `beside`: the new terminal opens in the right half of a split, next to the active tab. */
+  function openShell(beside = false) {
     const project = selectedProject;
     if (!project) {
       addingProject = true;
@@ -839,14 +882,90 @@
       alive: true,
       start: (cols, rows, ch) => api.openShell(project.id, taskId, id, cols, rows, ch),
     });
-    activeTabId = id;
+    if (beside && activeTabId && mode === "tabs") {
+      pair = [activeTabId, id];
+      activeTabId = id;
+    } else setActive(id);
     if (mode === "canvas") ensureBox(id);
   }
 
   function selectTab(tab: Tab) {
-    activeTabId = tab.id;
+    setActive(tab.id);
     if (tab.taskId) selectedTaskId = tab.taskId;
     if (mode === "canvas") bringToFront(tab.id);
+  }
+
+  /** Splits the tabs view with the next tab (a new terminal when there is none), or unsplits it.
+   *  Unsplitting keeps the half that has the keyboard; the other tab keeps running behind it. */
+  function toggleSplit() {
+    if (mode !== "tabs" || !activeTabId) return;
+    focusActiveSoon();
+    if (pair) {
+      pair = null;
+      return;
+    }
+    const i = tabs.findIndex((tb) => tb.id === activeTabId);
+    if (i < 0) return;
+    // The halves follow the tab strip's order: the earlier tab goes on the left.
+    if (tabs[i + 1]) pair = [tabs[i].id, tabs[i + 1].id];
+    else if (tabs[i - 1]) pair = [tabs[i - 1].id, tabs[i].id];
+    else openShell(true);
+  }
+
+  /** After the split button, the keyboard goes back to the terminal that has it. */
+  function focusActiveSoon() {
+    requestAnimationFrame(() => {
+      const ta = document.querySelector<HTMLTextAreaElement>(`.pane[data-tab="${activeTabId}"] .xterm-helper-textarea`);
+      if (ta && document.activeElement !== ta) ta.focus();
+    });
+  }
+
+  /** A click or focus inside one half gives it the keyboard (and its task the side panel). */
+  function focusHalf(tab: Tab) {
+    if (mode !== "tabs" || !pair?.includes(tab.id) || activeTabId === tab.id) return;
+    activeTabId = tab.id;
+    if (tab.taskId) selectedTaskId = tab.taskId;
+  }
+
+  function startSplitDrag(e: PointerEvent) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const stage = (e.currentTarget as HTMLElement).closest(".stage") as HTMLElement;
+    const r = stage.getBoundingClientRect();
+    splitDragging = true;
+    // On the window, not the divider: the divider can go away mid-drag (a shortcut unsplits),
+    // and the drag must still end.
+    const move = (ev: PointerEvent) => (splitRatio = clampRatio((ev.clientX - r.left) / r.width, r.width));
+    const up = () => {
+      splitDragging = false;
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+      removeEventListener("pointercancel", up);
+      removeEventListener("blur", up);
+      try {
+        localStorage.setItem(SPLIT_KEY, String(splitRatio));
+      } catch {}
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+    addEventListener("pointercancel", up);
+    addEventListener("blur", up);
+  }
+  function resetSplit() {
+    splitRatio = 0.5;
+    try {
+      localStorage.setItem(SPLIT_KEY, "0.5");
+    } catch {}
+  }
+  function splitKey(e: KeyboardEvent) {
+    const step = e.key === "ArrowLeft" ? -0.05 : e.key === "ArrowRight" ? 0.05 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const w = (e.currentTarget as HTMLElement).closest(".stage")?.clientWidth ?? 0;
+    splitRatio = clampRatio(splitRatio + step, w);
+    try {
+      localStorage.setItem(SPLIT_KEY, String(splitRatio));
+    } catch {}
   }
 
   function closeTab(id: string) {
@@ -854,8 +973,14 @@
     if (i < 0) return;
     tabs.splice(i, 1);
     delete boxes[id];
+    // Closing one half of the split gives the whole view to the other half.
+    let other: string | null = null;
+    if (pair?.includes(id)) {
+      other = pair[0] === id ? pair[1] : pair[0];
+      pair = null;
+    }
     if (activeTabId === id) {
-      const next = tabs[Math.min(i, tabs.length - 1)];
+      const next = (other && tabs.find((tb) => tb.id === other)) || tabs[Math.min(i, tabs.length - 1)];
       activeTabId = next?.id ?? null;
       // Raias: closing the terminal closes the panel (it must not jump to another task's).
       if (mode === "lanes") drawerOpen = false;
@@ -1057,7 +1182,7 @@
     const act = (id: string, label: string, run: () => void, kbd?: string) =>
       items.push({ id: `act-${id}`, group: t("pal.actions"), label, kbd, run });
     act("new-task", t("side.newTask"), () => newTask(mode === "lanes" ? boardProject : selectedProject), "Ctrl+Shift+N");
-    act("terminal", t("pal.newTerminal"), openShell, "Ctrl+Shift+T");
+    act("terminal", t("pal.newTerminal"), () => openShell(), "Ctrl+Shift+T");
     act("add-project", t("side.addProject"), () => (addingProject = true));
     const toMode: Record<Mode, string> = { lanes: t("pal.toLanes"), tabs: t("pal.toTabs"), canvas: t("pal.toCanvas") };
     for (const m of MODES) if (m !== mode) act(`mode-${m}`, toMode[m], () => setMode(m));
@@ -1068,6 +1193,7 @@
       act("sidebar", sideOpen ? t("side.hide") : t("side.show"), toggleSide, "Ctrl+Shift+B");
       act("panel", panelOpen ? t("panel.hide") : t("panel.show"), togglePanel, "Ctrl+Shift+J");
     }
+    if (mode === "tabs" && activeTabId) act("split", pair ? t("tabs.unsplit") : t("tabs.split"), toggleSplit, "Ctrl+Shift+D");
     if (mode === "canvas") {
       act("note", t("cv.newNote"), addNote);
       act("preview", t("cv.newPreview"), addPreview);
@@ -1113,6 +1239,7 @@
         // In Raias a shell opens beside the task whose panel is open; with no panel there is nowhere to show it.
         if (mode !== "lanes" || drawerTask) openShell();
       } else if (k === "w" && activeTabId && (mode !== "lanes" || drawerTask)) closeTab(activeTabId);
+      else if (k === "d" && mode === "tabs") toggleSplit();
       else if (k === "l") cycleMode();
       else if (k === "k") showPalette = !showPalette;
       else if (k === "b" && mode !== "lanes") toggleSide();
@@ -1143,6 +1270,11 @@
         }
         if (view !== "canvas") setMode("tabs");
         openTask(tasks[0]);
+        if (view === "split" && tasks[1]) {
+          openTask(tasks[1], true);
+          // After the sample output is written, as a real split happens on terminals already running.
+          setTimeout(toggleSplit, 300);
+        }
         if (view === "canvas") {
           openTask(tasks[1]);
           openShell();
@@ -1291,6 +1423,15 @@
 
 {#snippet xIcon()}
   <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" stroke-width="1.4" /></svg>
+{/snippet}
+
+<!-- Two side-by-side halves; `side` fills the left (0) or right (1) one. -->
+{#snippet splitIcon(size: number, side: 0 | 1 | null = null)}
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+    <rect x="3" y="4" width="18" height="16" rx="3" />
+    <path d="M12 4v16" />
+    {#if side !== null}<path d={side === 0 ? "M4.5 6.5h6v11h-6z" : "M13.5 6.5h6v11h-6z"} fill="currentColor" stroke="none" opacity="0.55" />{/if}
+  </svg>
 {/snippet}
 
 <div class="shell">
@@ -1501,18 +1642,34 @@
         <div class="tabstrip" role="tablist">
           {#each tabs as tab (tab.id)}
             {@const st = tab.taskId ? statusOf(tab.taskId) : null}
-            <div class="tab" class:active={tab.id === activeTabId} role="presentation" in:fly={{ y: 6, duration: d(180), easing: cubicOut }}>
+            {@const side = pair ? pair.indexOf(tab.id) : -1}
+            <div class="tab" data-tab={tab.id} class:active={shown(tab.id)} class:half={side >= 0 && tab.id !== activeTabId} role="presentation" in:fly={{ y: 6, duration: d(180), easing: cubicOut }}>
               <button role="tab" aria-selected={tab.id === activeTabId} class="tab-btn" onclick={() => selectTab(tab)}>
                 {#if tab.kind === "agent"}<span class="dot {st}"></span>{:else}<span class="mono prompt-ico">&gt;_</span>{/if}
                 <span class="tab-title" class:dead={!tab.alive}>{tab.title}</span>
+                {#if side >= 0}<span class="tab-side">{@render splitIcon(14, side as 0 | 1)}<span class="sr-only">{side === 0 ? t("tabs.leftHalf") : t("tabs.rightHalf")}</span></span>{/if}
               </button>
               <button class="tab-x" aria-label={t("tabs.close")} onclick={() => closeTab(tab.id)}>{@render xIcon()}</button>
             </div>
           {/each}
-          <button class="icon-btn" aria-label={t("tabs.newTerminal")} use:tip={`${t("tabs.newTerminal")} · Ctrl+Shift+T`} onclick={openShell}>{@render plus(14)}</button>
+          <button class="icon-btn" aria-label={t("tabs.newTerminal")} use:tip={`${t("tabs.newTerminal")} · Ctrl+Shift+T`} onclick={() => openShell()}>{@render plus(14)}</button>
+          {#if tabs.length}
+            <div class="strip-end">
+              <button
+                class="icon-btn split-btn"
+                class:on={!!pair}
+                disabled={!activeTabId}
+                aria-pressed={!!pair}
+                aria-label={t("tabs.split")}
+                use:tip={`${pair ? t("tabs.unsplit") : t("tabs.split")} · Ctrl+Shift+D`}
+                onclick={toggleSplit}>{@render splitIcon(16)}</button
+              >
+            </div>
+          {/if}
         </div>
 
-        {#if selectedTask && tabs.find((tb) => tb.id === activeTabId)?.taskId === selectedTask.id}
+        <!-- Split: each half's header names its terminal, and one bar for two halves would describe only one. -->
+        {#if !pair && selectedTask && tabs.find((tb) => tb.id === activeTabId)?.taskId === selectedTask.id}
           <div class="taskbar mono">
             {#if selectedTask.branch}<span class="hl">{selectedTask.branch}</span>{/if}
             <span title={selectedTask.worktree}>{selectedTask.worktree}</span>
@@ -1526,6 +1683,8 @@
         style:--drb="{drawerTask && behind[drawerTask.id] ? drBaseH : 0}px"
         class:is-canvas={mode === "canvas"}
         class:is-lanes={mode === "lanes"}
+        class:is-split={mode === "tabs" && !!pair}
+        class:split-dragging={splitDragging && mode === "tabs" && !!pair}
         class:drawer-open={!!drawerTask}
         class:switching
         class:dragging
@@ -1541,12 +1700,15 @@
             {@const st = tab.taskId ? statusOf(tab.taskId) : null}
             <div
               class="pane"
-              class:active={tab.id === activeTabId}
+              data-tab={tab.id}
+              class:active={shown(tab.id)}
+              class:focused={mode === "tabs" && !!pair && tab.id === activeTabId}
               class:on-top={mode === "canvas" && order[order.length - 1] === tab.id}
               style={boxStyle(tab.id)}
               role="presentation"
               data-task={tab.kind === "agent" && tab.taskId ? tab.taskId : undefined}
-              onpointerdown={() => mode === "canvas" && selectTab(tab)}
+              onpointerdown={() => (mode === "canvas" ? selectTab(tab) : focusHalf(tab))}
+              onfocusin={() => focusHalf(tab)}
             >
               <div class="card-head" role="presentation" onpointerdown={(e) => startDrag(e, tab.id, () => boxes[tab.id], (b) => (boxes[tab.id] = b))} ondblclick={() => toggleMax(tab.id, () => boxes[tab.id], (b) => (boxes[tab.id] = b))}>
                 {#if tab.kind === "agent"}<span class="dot {st}"></span>{:else}<span class="mono prompt-ico">&gt;_</span>{/if}
@@ -1557,11 +1719,35 @@
                 <button class="tab-x" aria-label={t("tabs.close")} onpointerdown={(e) => e.stopPropagation()} onclick={() => closeTab(tab.id)}>{@render xIcon()}</button>
               </div>
               <div class="pane-body">
-                <TerminalView termId={tab.id} visible={mode === "canvas" || (tab.id === activeTabId && (mode === "tabs" || !!drawerTask))} focus={tab.id === activeTabId && (mode !== "lanes" || !!drawerTask)} start={tab.start} scale={mode === "canvas" ? zoom : 1} />
+                <TerminalView
+                  termId={tab.id}
+                  visible={mode === "canvas" || (mode === "tabs" ? shown(tab.id) : tab.id === activeTabId && !!drawerTask)}
+                  focus={tab.id === activeTabId && (mode !== "lanes" || !!drawerTask)}
+                  start={tab.start}
+                  scale={mode === "canvas" ? zoom : 1}
+                />
               </div>
               <div class="resize" role="presentation" onpointerdown={(e) => startDrag(e, tab.id, () => boxes[tab.id], (b) => (boxes[tab.id] = b), "se")}></div>
             </div>
           {/each}
+
+          {#if mode === "tabs" && pair}
+            <div
+              class="splitter"
+              style:left="{splitRatio * 100}%"
+              role="separator"
+              tabindex="0"
+              aria-orientation="vertical"
+              aria-label={t("tabs.divider")}
+              aria-valuenow={Math.round(splitRatio * 100)}
+              aria-valuemin={20}
+              aria-valuemax={80}
+              use:tip={t("tabs.dividerTip")}
+              onpointerdown={startSplitDrag}
+              ondblclick={resetSplit}
+              onkeydown={splitKey}
+            ></div>
+          {/if}
 
           {#if mode === "canvas"}
             {#each notes as note (note.id)}
@@ -1749,7 +1935,7 @@
 
         {#if mode === "canvas"}
           <div class="toolbar" role="toolbar" transition:fly={{ y: 16, duration: d(220), easing: cubicOut }}>
-            <button onclick={openShell}>{@render plus(13)} Terminal</button>
+            <button onclick={() => openShell()}>{@render plus(13)} Terminal</button>
             <button onclick={addNote}>{@render plus(13)} {en ? "Note" : "Nota"}</button>
             <button onclick={addPreview} disabled={!tasks.length}>{@render plus(13)} {en ? "Preview" : "Prévia"}</button>
             <span class="sep"></span>
@@ -2565,6 +2751,45 @@
     margin-bottom: 4px;
     flex-shrink: 0;
   }
+  /* Stays at the strip's right end; tabs scrolling under it fade out instead of showing through. */
+  .strip-end {
+    position: sticky;
+    right: -8px;
+    margin: 0 -8px 0 auto;
+    align-self: stretch;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    padding: 0 8px 0 16px;
+    background: linear-gradient(90deg, transparent, var(--panel) 14px);
+  }
+  .split-btn.on {
+    color: var(--text);
+    background: var(--raised);
+  }
+  .split-btn:disabled {
+    opacity: 0.4;
+    pointer-events: none;
+  }
+  .tab.active.half .tab-btn {
+    color: var(--muted);
+  }
+  .tab-side {
+    display: inline-flex;
+    color: var(--muted);
+    margin-right: 2px;
+  }
+  .tab.active:not(.half) .tab-side {
+    color: var(--text-2);
+  }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .tab {
     height: 34px;
     display: flex;
@@ -2730,6 +2955,80 @@
   }
   .card-head {
     display: none;
+  }
+  /* ---------- Tabs split in two ---------- */
+  .stage.is-split {
+    background: var(--line);
+  }
+  .stage.is-split .pane.active {
+    overflow: hidden;
+    container-type: inline-size;
+  }
+  .stage.is-split .pane.active .card-head {
+    height: 32px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 2px 0 14px;
+    border-bottom: 1px solid #1a1d23;
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 12px;
+    transition: color 140ms var(--ease);
+  }
+  .stage.is-split .pane.active .card-head .tab-x {
+    margin-right: 4px;
+  }
+  .stage.is-split .pane.focused .card-head {
+    color: var(--text);
+    box-shadow: inset 0 2px 0 var(--mint);
+  }
+  /* A narrow half drops the status words: its dot still shows the status. */
+  @container (max-width: 340px) {
+    .stage.is-split .card-sub {
+      display: none;
+    }
+  }
+  /* The hit area leans right: the left terminal's scrollbar sits just left of the line. */
+  .splitter {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 8px;
+    margin-left: -1px;
+    z-index: 4;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .splitter::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0.5px;
+    width: 1px;
+    background: transparent;
+    transition: background-color 140ms var(--ease);
+  }
+  .splitter:hover::after {
+    background: var(--line-2);
+    transition-delay: 250ms;
+  }
+  .splitter:focus-visible::after,
+  .stage.split-dragging .splitter::after {
+    background: var(--mint);
+    transition-delay: 0s;
+  }
+  .splitter:focus-visible {
+    outline: none;
+  }
+  .stage.split-dragging {
+    cursor: col-resize;
+    user-select: none;
+  }
+  .stage.split-dragging .pane {
+    pointer-events: none;
   }
   .stage.is-canvas .card-head {
     height: 36px;
