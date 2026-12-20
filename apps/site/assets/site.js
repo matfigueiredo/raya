@@ -168,8 +168,8 @@ var STRINGS = {
     "dl.cmd": "Or in the terminal:",
     "dl.copy": "Copy",
     "dl.copied": "Copied",
-    "dl.toLinux": "On Linux? <a href=\"#download\" data-os-pick=\"linux\">Get Raya for Linux</a>",
-    "dl.toWindows": "On Windows? <a href=\"#download\" data-os-pick=\"windows\">Get Raya for Windows</a>",
+    "dl.toLinux": "Also for Linux: <a href=\"/download/raya_amd64.deb\" download>.deb</a> · <a href=\"/download/raya.x86_64.rpm\" download>.rpm</a> · <a href=\"/download/Raya.AppImage\" download>AppImage</a> · <a href=\"?os=linux\" data-os-pick=\"linux\">install from the terminal</a>",
+    "dl.toWindows": "Also for Windows: <a href=\"/download/Raya-setup.exe\" download>installer</a> · <a href=\"https://apps.microsoft.com/detail/9NC7S6DTB6CP\">Microsoft Store</a>",
     "end.titleLinux": "Get Raya for Linux",
     "end.pLinux": "Ubuntu, Debian, Fedora and other distros, on x86_64. It updates itself when a new version is out.",
     "foot.tag": "Parallel coding agents for Windows, WSL and Linux.",
@@ -332,8 +332,8 @@ var STRINGS = {
     "dl.cmd": "Ou no terminal:",
     "dl.copy": "Copiar",
     "dl.copied": "Copiado",
-    "dl.toLinux": "Usa Linux? <a href=\"#download\" data-os-pick=\"linux\">Baixe a versão para Linux</a>",
-    "dl.toWindows": "Usa Windows? <a href=\"#download\" data-os-pick=\"windows\">Baixe a versão para Windows</a>",
+    "dl.toLinux": "Também para Linux: <a href=\"/download/raya_amd64.deb\" download>.deb</a> · <a href=\"/download/raya.x86_64.rpm\" download>.rpm</a> · <a href=\"/download/Raya.AppImage\" download>AppImage</a> · <a href=\"?os=linux\" data-os-pick=\"linux\">instalar pelo terminal</a>",
+    "dl.toWindows": "Também para Windows: <a href=\"/download/Raya-setup.exe\" download>instalador</a> · <a href=\"https://apps.microsoft.com/detail/9NC7S6DTB6CP\">Microsoft Store</a>",
     "end.titleLinux": "Baixe a Raya para Linux",
     "end.pLinux": "Ubuntu, Debian, Fedora e outras distros, em x86_64. Ela se atualiza sozinha quando sai versão nova.",
     "cv.l1": "revisa quando terminar",
@@ -438,10 +438,12 @@ var STRINGS = {
   function init() {
     setOs(os);
     apply(pick());
-    // Links that switch between the Windows and Linux downloads ("On Linux?").
+    // Links that switch the download block between Windows and Linux, in place.
     document.addEventListener('click', function (e) {
       var a = e.target.closest && e.target.closest('[data-os-pick]');
       if (!a) return;
+      // The download block changes where it is: no jump to another part of the page.
+      e.preventDefault();
       setOs(a.getAttribute('data-os-pick'));
     });
     document.querySelectorAll('.cmd__copy').forEach(function (b) {
