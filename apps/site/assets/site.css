@@ -127,7 +127,7 @@ p code, li code, dd code, .prose code {
 .hero { padding: 88px 0 40px; }
 .hero__copy { max-width: 820px; }
 /* "Written in Rust": a badge above the headline, with one slow light sweep (transform only). */
-.rust-badge { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 8px; margin-bottom: 26px; padding: 6px 14px 6px 10px; border: 1px solid rgba(247, 76, 0, .38); border-radius: 999px; background: linear-gradient(90deg, rgba(247, 76, 0, .14), rgba(247, 76, 0, .04)); color: var(--text); font-size: 14px; font-weight: 500; text-decoration: none; transition: border-color .2s ease; }
+.rust-badge { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px 6px 10px; border: 1px solid rgba(247, 76, 0, .38); border-radius: 999px; background: linear-gradient(90deg, rgba(247, 76, 0, .14), rgba(247, 76, 0, .04)); color: var(--text); font-size: 14px; font-weight: 500; text-decoration: none; transition: border-color .2s ease; }
 .rust-badge:hover, .rust-badge:focus-visible { border-color: rgba(247, 76, 0, .7); }
 .rust-badge__crab { font-size: 16px; line-height: 1; }
 .rust-badge__sep { width: 3px; height: 3px; border-radius: 50%; background: var(--muted); }
@@ -152,7 +152,7 @@ p code, li code, dd code, .prose code {
 .hero__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 36px; }
 .hero__actions--center { justify-content: center; margin-top: 28px; }
 .soon { flex-basis: 100%; display: flex; align-items: center; gap: 10px; margin-bottom: 6px; font-size: 15px; color: var(--text-2); }
-.hero__meta { margin-top: 22px; font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.hero__meta { margin-top: 26px; font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
 .hero__gh { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); text-decoration: none; transition: color .2s ease; }
 .hero__gh:hover, .hero__gh:focus-visible { color: var(--text, #E8ECEF); }
 .hero__gh svg { flex: none; }
