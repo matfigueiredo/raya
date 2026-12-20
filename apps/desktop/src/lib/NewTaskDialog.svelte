@@ -85,7 +85,9 @@
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
-    if (!prompt.trim() || busy || branchMissing) return;
+    if (busy || branchMissing) return;
+    // No message and the suggested name untouched: Raya picks a free name (tarefa, tarefa-2...).
+    const autoBranch = !prompt.trim() && !branchTouched;
     busy = true;
     error = "";
     try {
@@ -93,7 +95,7 @@
         project_id: project.id,
         prompt,
         agent,
-        branch: !project.git ? null : branchMode === "new" ? branch.trim() : existing,
+        branch: !project.git ? null : branchMode === "existing" ? existing : autoBranch ? null : branch.trim(),
         existing_branch: project.git && branchMode === "existing",
         install_deps: installDeps,
       });
@@ -126,7 +128,7 @@
     </div>
 
     <div class="field-group">
-      <label class="label" for="prompt">{t("new.prompt")}</label>
+      <label class="label" for="prompt">{t("new.prompt")} <span class="optional">{t("new.optional")}</span></label>
       <!-- svelte-ignore a11y_autofocus -->
       <textarea id="prompt" aria-describedby="prompt-hint" class="field" rows="4" autofocus bind:value={prompt} onkeydown={onKey} placeholder={t("new.promptPh")}></textarea>
       <p class="hint" id="prompt-hint">{t("new.promptHint")}</p>
@@ -199,7 +201,7 @@
 
     <div class="actions">
       <button type="button" class="btn ghost" onclick={onClose}>{t("common.cancel")}</button>
-      <button type="submit" class="btn primary" disabled={!prompt.trim() || busy || branchMissing}>
+      <button type="submit" class="btn primary" disabled={busy || branchMissing}>
         {busy ? t("new.creating") : t("new.create")}
         {#if !busy}<span class="keys"><kbd>Ctrl</kbd><kbd>Enter</kbd></span>{/if}
       </button>
@@ -248,6 +250,10 @@
   }
   .from .mono {
     color: var(--text-2);
+  }
+  .optional {
+    font-weight: 400;
+    color: var(--muted);
   }
   textarea {
     resize: vertical;

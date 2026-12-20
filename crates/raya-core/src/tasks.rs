@@ -123,9 +123,16 @@ pub fn title_from_prompt(prompt: &str) -> String {
 }
 
 pub fn create_task(state: &AppState, project: &Project, input: &NewTask) -> Result<Task> {
-    let title = title_from_prompt(&input.prompt);
-    let slug = slugify(&title.replace('…', ""));
     let custom_branch = input.branch.clone().filter(|b| !b.trim().is_empty());
+    // No opening message: the agent just opens, and the task is named after its branch.
+    let no_prompt = input.prompt.trim().is_empty();
+    let branch_name = |b: &str| b.trim().strip_prefix("raya/").unwrap_or(b.trim()).to_string();
+    let mut title = title_from_prompt(&input.prompt);
+    let slug = if no_prompt && project.git {
+        custom_branch.as_deref().map(|b| slugify(&branch_name(b))).filter(|s| !s.is_empty()).unwrap_or_else(|| "tarefa".into())
+    } else {
+        slugify(&title.replace('…', ""))
+    };
     // Two projects whose folders have the same name must not share a folder for their tasks.
     let same_name = state.projects.iter().any(|p| p.id != project.id && slugify(&p.name) == slugify(&project.name));
     let project_slug = if same_name {
@@ -173,6 +180,9 @@ pub fn create_task(state: &AppState, project: &Project, input: &NewTask) -> Resu
         }
     }
     let (worktree, branch) = found.ok_or_else(|| anyhow!("já existem tarefas demais com esse nome neste projeto"))?;
+    if no_prompt {
+        title = branch_name(&branch);
+    }
     if custom_branch.is_some() {
         let exists = git::branch_exists(&project.location, &branch);
         if input.existing_branch && !exists {

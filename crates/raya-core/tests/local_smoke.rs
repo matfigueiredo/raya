@@ -77,6 +77,25 @@ fn local_task_roundtrip() {
     assert_eq!(shell.cwd.as_deref(), Some(task.worktree.as_str()));
     assert!(shell.env.iter().any(|(k, v)| k == "PORT" && v == &task.port.to_string()));
 
+    // No opening message: the agent just opens; the task is named after a free branch.
+    let mut state = AppState::default();
+    let mut blank = NewTask { prompt: "  ".into(), ..input.clone() };
+    let first = tasks::create_task(&state, &project, &blank).unwrap();
+    assert_eq!((first.title.as_str(), first.branch.as_str()), ("tarefa", "raya/tarefa"));
+    let launch = tasks::task_launch(&project, &first, false, false).unwrap();
+    assert!(!launch.env.iter().any(|(k, _)| k == "RAYA_PROMPT"));
+    assert!(!launch.args.last().unwrap().contains("$p"));
+    state.tasks.push(first.clone());
+    let second = tasks::create_task(&state, &project, &blank).unwrap();
+    assert_eq!((second.title.as_str(), second.branch.as_str()), ("tarefa-2", "raya/tarefa-2"));
+    blank.branch = Some("feat/login".into());
+    let named = tasks::create_task(&state, &project, &blank).unwrap();
+    assert_eq!(named.title, "feat/login");
+    assert!(named.worktree.ends_with("/raya/shop/feat-login"));
+    for t in [&first, &second, &named] {
+        tasks::remove_task(&project, t).unwrap();
+    }
+
     tasks::remove_task(&project, &task).unwrap();
     assert!(!std::path::Path::new(&task.worktree).exists());
     let _ = std::fs::remove_dir_all(&home);
