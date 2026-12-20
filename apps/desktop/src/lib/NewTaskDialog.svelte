@@ -38,14 +38,20 @@
   /** Same rule as the core's `task_slug`: at most four words, without the little ones. */
   const SMALL = new Set(["a", "o", "as", "os", "um", "uma", "de", "do", "da", "dos", "das", "e", "em", "no", "na", "nos", "nas", "para", "pra", "por", "com", "que", "the", "an", "of", "to", "in", "on", "for", "and", "with", "at", "by", "is"]);
   function slugify(s: string): string {
-    const full = s
-      .split("\n")[0]
-      .slice(0, 60)
+    const line = (s.split("\n").find((l) => l.trim()) ?? "").trim().slice(0, 60);
+    const all = line
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "");
+    // Like the core's `slugify`: whole words up to 40 characters.
+    let capped = "";
+    for (const w of all.split("-")) {
+      if (capped.length + w.length + 1 > 40) break;
+      capped = capped ? `${capped}-${w}` : w;
+    }
+    const full = capped || "tarefa";
     let words = full.split("-").filter((w) => w && !SMALL.has(w));
     if (!words.length) words = full.split("-").filter(Boolean);
     let out = "";
@@ -99,6 +105,7 @@
   const agentIds: Agent[] = ["claude", "codex", "gemini", "opencode", "shell"];
   // The agents installed on the project's side. Unknown (null) only the very first time; nothing waits on it.
   let installed = $state<Agent[] | null>(known.get(project.id) ?? null);
+  if (installed && agent !== "shell" && !installed.includes(agent) && installed.length) agent = installed[0];
   $effect(() => {
     api
       .availableAgents(project.id)
@@ -106,7 +113,7 @@
         known.set(project.id, list);
         installed = list;
         // The usual agent is not installed here: start on one that is, unless the user chose.
-        if (!agentTouched && agent !== "shell" && !list.includes(agent) && list.length) agent = list[0];
+        if (!agentTouched && install.state === "idle" && agent !== "shell" && !list.includes(agent) && list.length) agent = list[0];
       })
       .catch(() => {});
   });
@@ -124,10 +131,23 @@
   }
   // Installing a missing agent: its official installer runs in a terminal inside this dialog.
   let installCmd = $state<string | null>(null);
+  /** The installer command was asked for and there is none (or it could not be read). */
+  let noInstaller = $state(false);
   $effect(() => {
     const a = agent;
     installCmd = null;
-    if (isMissing(a)) api.agentInstallCommand(project.id, a).then((c) => { if (agent === a) installCmd = c; }).catch(() => {});
+    noInstaller = false;
+    if (!isMissing(a)) return;
+    api
+      .agentInstallCommand(project.id, a)
+      .then((c) => {
+        if (agent !== a) return;
+        installCmd = c;
+        noInstaller = !c;
+      })
+      .catch(() => {
+        if (agent === a) noInstaller = true;
+      });
   });
   let install = $state<{ state: "idle" | "running" | "done" | "failed"; agent: Agent; termId?: string }>({ state: "idle", agent });
   let copied = $state(false);
@@ -139,10 +159,10 @@
     });
   }
   function runInstall() {
+    agentTouched = true;
     install = { state: "running", agent, termId: `install-${Date.now().toString(36)}` };
   }
-  let unlisten: (() => void) | undefined;
-  listen<{ id: string }>("pty-exit", (ev) => {
+  const stopListening = listen<{ id: string }>("pty-exit", (ev) => {
     if (install.state !== "running" || ev.payload.id !== install.termId) return;
     const which = install.agent;
     api
@@ -153,8 +173,14 @@
         install = { ...install, state: list.includes(which) ? "done" : "failed" };
       })
       .catch(() => (install = { ...install, state: "failed" }));
-  }).then((u) => (unlisten = u));
-  onDestroy(() => unlisten?.());
+  });
+  onDestroy(() => {
+    stopListening.then((u) => u()).catch(() => {});
+  });
+  /** Closing while an installer runs would stop it halfway: the dialog stays until it ends. */
+  function close() {
+    if (install.state !== "running") onClose();
+  }
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
@@ -172,7 +198,7 @@
     busy = true;
     error = "";
     try {
-      const chosen = !project.git ? null : branchMode === "existing" ? existing : autoBranch ? null : branch.trim();
+      const chosen = !project.git || where === "here" ? null : branchMode === "existing" ? existing : autoBranch ? null : branch.trim();
       let task: Task;
       if (variant === "draft") {
         task = await api.createDraft({ project_id: project.id, prompt, agent });
@@ -218,7 +244,7 @@
   }
 </script>
 
-<Modal title={variant === "draft" ? t("new.draftTitle") : variant === "start" ? t("new.startTitle") : t("new.title")} width={640} {onClose}>
+<Modal title={variant === "draft" ? t("new.draftTitle") : variant === "start" ? t("new.startTitle") : t("new.title")} width={640} onClose={close}>
   <form onsubmit={submit}>
     <div class="where">
       <span class="proj">{project.name}</span>
@@ -268,7 +294,8 @@
           {:else}
             <strong>{install.state === "running" ? t("new.missing.installing", { agent: agentLabel[agent] }) : t("new.missing.title", { agent: agentLabel[agent], where: project.location.kind === "wsl" ? t("new.missing.wsl") : t("new.missing.here") })}</strong>
             {#if install.state === "failed"}<span>{t("new.missing.failed", { agent: agentLabel[agent] })}</span>
-            {:else if install.state === "idle"}<span>{installCmd === null ? "" : t("new.missing.body")}</span>{/if}
+            {:else if install.state === "idle" && noInstaller}<span>{t("new.missing.noInstaller", { agent: agentLabel[agent] })}</span>
+            {:else if install.state === "idle" && installCmd}<span>{t("new.missing.body")}</span>{/if}
             {#if installCmd}
               <div class="cmd-row">
                 <code>{installCmd}</code>
@@ -365,7 +392,7 @@
     {#if error}<p class="error" role="alert">{error}</p>{/if}
 
     <div class="actions">
-      <button type="button" class="btn ghost" onclick={onClose}>{t("common.cancel")}</button>
+      <button type="button" class="btn ghost" onclick={close} disabled={install.state === "running"}>{t("common.cancel")}</button>
       <button type="submit" class="btn primary" disabled={busy || (variant !== "draft" && branchMissing) || (variant !== "draft" && isMissing(agent) && (installCmd === null || install.state === "running"))}>
         {busy ? t("new.creating") : variant === "draft" ? t("new.draftSave") : isMissing(agent) ? (install.state === "running" ? t("new.missing.installing", { agent: agentLabel[agent] }) : install.state === "failed" ? t("new.missing.retry") : t("new.installAgent", { agent: agentLabel[agent] })) : variant === "start" ? t("new.start") : t("new.create")}
         {#if !busy}<span class="keys"><kbd>Ctrl</kbd><kbd>Enter</kbd></span>{/if}

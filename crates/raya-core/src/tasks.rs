@@ -42,12 +42,14 @@ pub fn slugify(s: &str) -> String {
     let mut out = String::new();
     for c in s.to_lowercase().chars() {
         let c = match c {
-            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
-            'é' | 'ê' | 'è' => 'e',
-            'í' | 'î' => 'i',
-            'ó' | 'ô' | 'õ' | 'ö' => 'o',
-            'ú' | 'ü' => 'u',
+            'á' | 'à' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+            'é' | 'ê' | 'è' | 'ë' => 'e',
+            'í' | 'î' | 'ì' | 'ï' => 'i',
+            'ó' | 'ô' | 'õ' | 'ö' | 'ò' => 'o',
+            'ú' | 'ü' | 'ù' | 'û' => 'u',
             'ç' => 'c',
+            'ñ' => 'n',
+            'ý' | 'ÿ' => 'y',
             c => c,
         };
         if c.is_ascii_alphanumeric() {
@@ -312,7 +314,7 @@ fn create_task_named(state: &AppState, project: &Project, input: &NewTask, keep_
     // the agents and the editor show the project's own name, and the branch tells the tasks
     // apart.
     let inner = match folder_name(project.location.path()) {
-        "" => project_slug.clone(),
+        n if n.is_empty() || n.contains(':') => project_slug.clone(),
         n => n.to_string(),
     };
     // The same title again (or a branch left behind by a deleted task) gets -2, -3...
@@ -638,8 +640,9 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
     let mut env = task_env(loc, task);
     if let Location::Windows { .. } = loc {
         // The `raya` command for links (Git Bash runs it; it is a sh script).
+        // The PATH Windows has now, so an agent installed after Raya started is found too.
         let (_, win) = raya_dir(loc)?;
-        env.push(("PATH".into(), format!(r"{win}\bin;{}", std::env::var("PATH").unwrap_or_default())));
+        env.push(("PATH".into(), format!(r"{win}\bin;{}", exec::windows_path())));
     }
     if has_prompt {
         env.push(("RAYA_PROMPT".to_string(), task.prompt.clone()));
@@ -661,7 +664,7 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
     Ok(match loc {
         Location::Wsl { distro, .. } => {
             let script = posix_script();
-            env.push(wslenv());
+            env.push(wslenv(&env));
             Launch {
                 program: "wsl.exe".into(),
                 args: vec!["-d".into(), distro.clone(), "--cd".into(), task.worktree.clone(), "--exec".into(), exec::wsl_shell(distro), "-lic".into(), script],
@@ -681,8 +684,6 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
                 args.push("-Command".into());
                 args.push(steps.join("; "));
             }
-            // An agent installed after Raya started is found too.
-            env.push(("PATH".into(), exec::windows_path()));
             Launch { program: windows_shell(), args, cwd: Some(task.worktree.clone()), env }
         }
     })
@@ -702,13 +703,30 @@ fn task_env(loc: &Location, task: &Task) -> Vec<(String, String)> {
 fn compose_name(loc: &Location, task: &Task) -> Option<String> {
     let own_folder = !task.in_project && !task.branch.is_empty() && task.worktree != loc.path();
     let named_like_project = folder_name(&task.worktree) == folder_name(loc.path());
-    (own_folder && named_like_project).then(|| slugify(&format!("{}-{}", folder_name(loc.path()), branch_name(&task.branch))))
+    if !(own_folder && named_like_project) {
+        return None;
+    }
+    // `<raya>/<project>/<task>/<name>`: the two folders above the worktree are unique per task.
+    let task_dir = parent_path(&task.worktree)?;
+    let project_dir = parent_path(task_dir)?;
+    let raw = format!("{}-{}", folder_name(project_dir), folder_name(task_dir)).to_lowercase();
+    let name: String = raw.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '-' }).collect();
+    let name = name.trim_start_matches(['-', '_']).to_string();
+    (!name.is_empty()).then_some(name)
+}
+
+fn parent_path(path: &str) -> Option<&str> {
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    trimmed.rfind(['/', '\\']).map(|i| &trimmed[..i])
 }
 
 /// Lets those variables cross from Windows into WSL.
-fn wslenv() -> (String, String) {
+fn wslenv(env: &[(String, String)]) -> (String, String) {
     let current = std::env::var("WSLENV").unwrap_or_default();
-    let extra = "PORT/u:RAYA_TASK_ID/u:RAYA_PROMPT/u:RAYA_STATUS_FILE/u:RAYA_AGENT/u:COMPOSE_PROJECT_NAME/u";
+    let mut extra = String::from("PORT/u:RAYA_TASK_ID/u:RAYA_PROMPT/u:RAYA_STATUS_FILE/u:RAYA_AGENT/u");
+    if env.iter().any(|(k, _)| k == "COMPOSE_PROJECT_NAME") {
+        extra.push_str(":COMPOSE_PROJECT_NAME/u");
+    }
     ("WSLENV".into(), if current.is_empty() { extra.into() } else { format!("{current}:{extra}") })
 }
 
@@ -719,7 +737,7 @@ pub fn shell_launch(loc: &Location, folder: &str, task: Option<&Task>) -> Launch
     match loc {
         Location::Wsl { distro, .. } => {
             if !env.is_empty() {
-                env.push(wslenv());
+                env.push(wslenv(&env));
             }
             Launch {
                 program: "wsl.exe".into(),
@@ -934,6 +952,7 @@ mod tests {
         assert_eq!(task_slug("teste gemini: responda apenas ok."), "teste-gemini-responda-apenas");
         assert_eq!(task_slug("a de o"), "a-de-o");
         assert_eq!(task_slug("feat/novo-checkout"), "feat-novo-checkout");
+        assert_eq!(task_slug("Añadir botón"), "anadir-boton");
         assert_eq!(folder_name("/home/dev/shop/"), "shop");
         assert_eq!(folder_name(r"C:\code\docs-site"), "docs-site");
     }
@@ -944,6 +963,14 @@ mod tests {
         task.branch = "raya/teste-gemini".into();
         task.worktree = "/home/dev/raya/shop/teste-gemini/shop".into();
         assert_eq!(compose_name(&project.location, &task).as_deref(), Some("shop-teste-gemini"));
+        // Two tasks whose names share a long beginning still get different names.
+        task.worktree = "/home/dev/raya/customer-portal-frontend-web/fix-login-page/customer-portal-frontend-web".into();
+        let a = compose_name(&Location::Wsl { distro: "U".into(), path: "/w/customer-portal-frontend-web".into() }, &task);
+        task.worktree = "/home/dev/raya/customer-portal-frontend-web/fix-login-modal/customer-portal-frontend-web".into();
+        let b = compose_name(&Location::Wsl { distro: "U".into(), path: "/w/customer-portal-frontend-web".into() }, &task);
+        assert_eq!(a.as_deref(), Some("customer-portal-frontend-web-fix-login-page"));
+        assert_ne!(a, b);
+        task.worktree = "/home/dev/raya/shop/teste-gemini/shop".into();
         // Older tasks (folder named after the task) keep the name Compose already gave them.
         task.worktree = "/home/dev/raya/shop/teste-gemini".into();
         assert_eq!(compose_name(&project.location, &task), None);

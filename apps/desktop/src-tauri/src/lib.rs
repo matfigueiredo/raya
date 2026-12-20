@@ -486,8 +486,8 @@ fn pr_worker(handle: AppHandle) {
             }
         };
         let Ok((project, task)) = app.started_task(&id) else { continue };
-        // A task right in the project folder on the main branch has no pull request of its own.
-        if !project.git || task.branch.is_empty() || (task.in_project && task.branch == project.base_branch) {
+        // A task right in the project folder shares the folder's branch, which may change under it.
+        if !project.git || task.branch.is_empty() || task.in_project {
             continue;
         }
         let on_origin = pushed
@@ -939,7 +939,12 @@ async fn task_merge(app: State<'_, App>, task_id: String) -> CmdResult<String> {
 #[tauri::command]
 async fn task_pr(app: State<'_, App>, task_id: String) -> CmdResult<String> {
     let (project, task) = app.started_task(&task_id)?;
-    let out = git::open_pr(&task_location(&project, &task), &task.branch, &project.base_branch).map_err(err)?;
+    // Right in the project folder: the branch checked out there now.
+    let branch = if task.in_project { git::current_branch(&project.location).map_err(err)? } else { task.branch.clone() };
+    if branch == project.base_branch {
+        return Err(format!("a pasta está na {branch}, a branch principal: não há pull request para abrir").into());
+    }
+    let out = git::open_pr(&task_location(&project, &task), &branch, &project.base_branch).map_err(err)?;
     // The card may show the new pull request at the next refresh, not ten minutes from now.
     app.pr.lock().unwrap().none_found.remove(&task_id);
     Ok(out)

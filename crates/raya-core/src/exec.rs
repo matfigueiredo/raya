@@ -254,8 +254,8 @@ pub fn windows_path() -> String {
     #[cfg(windows)]
     {
         let mut parts: Vec<String> = current.split(';').filter(|p| !p.is_empty()).map(String::from).collect();
-        for key in [r"HKCU\Environment", r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment"] {
-            let Some(value) = reg_value(key, "Path") else { continue };
+        for user in [true, false] {
+            let Some(value) = env_from_registry(user, "Path") else { continue };
             for dir in value.split(';').map(expand_env_vars) {
                 let dir = dir.trim().to_string();
                 if !dir.is_empty() && !parts.iter().any(|p| p.trim_end_matches('\\').eq_ignore_ascii_case(dir.trim_end_matches('\\'))) {
@@ -267,28 +267,38 @@ pub fn windows_path() -> String {
     }
 }
 
-/// One value of a registry key, through `reg query` (no extra dependency).
+/// A variable of the user's (or the machine's) environment as the registry has it now, unexpanded.
 #[cfg(windows)]
-fn reg_value(key: &str, name: &str) -> Option<String> {
-    let mut cmd = Command::new("reg");
-    cmd.args(["query", key, "/v", name]);
-    let out = hidden(cmd).output().ok()?;
-    let text = String::from_utf8_lossy(&out.stdout).to_string();
-    for line in text.lines() {
-        let line = line.trim();
-        let Some(first) = line.split_whitespace().next() else { continue };
-        if !first.eq_ignore_ascii_case(name) {
-            continue;
+fn env_from_registry(user: bool, name: &str) -> Option<String> {
+    use windows_sys::Win32::System::Registry::{
+        RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+    };
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (root, key) = if user {
+        (HKEY_CURRENT_USER, wide("Environment"))
+    } else {
+        (HKEY_LOCAL_MACHINE, wide(r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"))
+    };
+    let name = wide(name);
+    let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+    let mut size: u32 = 0;
+    // SAFETY: both strings end in a NUL, and the buffer is as large as `size` says.
+    unsafe {
+        if RegGetValueW(root, key.as_ptr(), name.as_ptr(), flags, std::ptr::null_mut(), std::ptr::null_mut(), &mut size) != 0 {
+            return None;
         }
-        let at = line.find("REG_")?;
-        let rest = &line[at..];
-        let value = rest.split_once(char::is_whitespace).map(|(_, v)| v.trim()).unwrap_or("");
-        return Some(value.to_string());
+        let mut buf = vec![0u16; size as usize / 2 + 1];
+        let mut size = (buf.len() * 2) as u32;
+        if RegGetValueW(root, key.as_ptr(), name.as_ptr(), flags, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut size) != 0 {
+            return None;
+        }
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        Some(String::from_utf16_lossy(&buf[..len]))
     }
-    None
 }
 
-/// `%USERPROFILE%\.local\bin` → `C:\Users\me\.local\bin`.
+/// `%USERPROFILE%\.local\bin` → `C:\Users\me\.local\bin`. A variable made after Raya started
+/// (an installer's `%NVM_HOME%`, say) is read from the registry.
 #[cfg(windows)]
 fn expand_env_vars(s: &str) -> String {
     let mut out = String::new();
@@ -297,9 +307,17 @@ fn expand_env_vars(s: &str) -> String {
         let Some(len) = rest[start + 1..].find('%') else { break };
         let name = &rest[start + 1..start + 1 + len];
         out.push_str(&rest[..start]);
-        match std::env::var(name) {
-            Ok(v) if !name.is_empty() => out.push_str(&v),
-            _ => out.push_str(&rest[start..start + len + 2]),
+        let value = if name.is_empty() {
+            None
+        } else {
+            std::env::var(name)
+                .ok()
+                .or_else(|| env_from_registry(true, name).map(|v| v.replace(&format!("%{name}%"), "")))
+                .or_else(|| env_from_registry(false, name).map(|v| v.replace(&format!("%{name}%"), "")))
+        };
+        match value {
+            Some(v) => out.push_str(&v),
+            None => out.push_str(&rest[start..start + len + 2]),
         }
         rest = &rest[start + len + 2..];
     }
@@ -335,8 +353,8 @@ mod tests {
         for dir in std::env::var("PATH").unwrap().split(';').filter(|d| !d.is_empty()) {
             assert!(fresh.split(';').any(|d| d == dir), "{dir}");
         }
-        // The machine's PATH is always in the registry.
-        assert!(reg_value(r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment", "Path").is_some_and(|v| v.to_lowercase().contains("system32")));
+        // The machine's PATH is always in the registry, read as Unicode.
+        assert!(env_from_registry(false, "Path").is_some_and(|v| v.to_lowercase().contains("system32")));
     }
 
     #[test]

@@ -310,8 +310,9 @@
     if (startingIds.has(task.id)) return;
     startingIds.add(task.id);
     try {
-      // Started from the board: where it works follows the last choice made for this project.
-      const inProject = localStorage.getItem(`raya.where.${task.project_id}`) === "here";
+      // Started from the board: where it works follows the last choice made for this project,
+      // unless the card was saved with a branch of its own.
+      const inProject = !task.draft?.branch && localStorage.getItem(`raya.where.${task.project_id}`) === "here";
       const started = replaceTask(await api.startTask(task.id, { branch: null, existing_branch: false, install_deps: settings.install_deps, in_project: inProject }));
       openFromBoard(started);
     } catch (e) {
@@ -743,8 +744,9 @@
 
   async function removeTask(task: Task) {
     const project = projects.find((p) => p.id === task.project_id);
-    // A jotted-down task has no worktree or branch yet, like a task in a plain folder.
-    const plain = (!!project && !project.git) || !!task.draft;
+    // A jotted-down task has no worktree or branch yet, like a task in a plain folder; a task
+    // right in the project folder has none of its own: deleting it touches nothing on disk.
+    const plain = (!!project && !project.git) || !!task.draft || task.in_project;
     const ok = await ask(
       plain ? t("ask.deleteTaskPlain", { title: task.title }) : t("ask.deleteTask", { title: task.title, branch: task.branch }),
       { title: t("side.deleteTask"), kind: "warning", okLabel: t("ask.delete"), cancelLabel: t("ask.cancel") },
@@ -1626,7 +1628,7 @@
                 {busyAction === "merge" ? t("panel.merging") : t("panel.merge", { b: selectedProject?.base_branch ?? "main" })}
               </button>
               {/if}
-              {#if !selectedTask.in_project || selectedTask.branch !== selectedProject?.base_branch}
+              {#if !selectedTask.in_project || (selectedTask.branch && selectedTask.branch !== selectedProject?.base_branch)}
               <button class="btn ico" disabled={busyAction !== ""} onclick={() => action("pr", () => api.taskPr(selectedTask!.id))}>
                 {#if busyAction === "pr"}<span class="spin" aria-hidden="true"></span>{:else}
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="19" r="2" /><path d="M6 7v10M18 17V9a3 3 0 0 0-3-3h-4M13 4l-2 2 2 2" /></svg>
