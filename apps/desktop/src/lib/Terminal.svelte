@@ -27,8 +27,28 @@
     onFailed?: () => void;
     /** Changes when the keyboard should come back here (a dialog or the palette closed). */
     refocus?: number;
+    /** Saves a pasted image where the terminal's programs can read it; answers its path there
+     *  ("" when it could not). Without it, images are not pasted. */
+    saveImage?: (bytes: Uint8Array, ext: string) => Promise<string>;
   }
-  let { termId, visible, focus = false, start, scale = 1, onSubmit, onFailed, refocus = 0 }: Props = $props();
+  let { termId, visible, focus = false, start, scale = 1, onSubmit, onFailed, refocus = 0, saveImage }: Props = $props();
+
+  /** An image from the clipboard: agents take an image by its path, so it is saved and the
+   *  path is what gets pasted. */
+  async function pasteImage(blob: Blob) {
+    if (!saveImage) return;
+    const ext = (blob.type.split("/")[1] ?? "png").replace("jpeg", "jpg").replace(/[^a-z0-9]/g, "") || "png";
+    const path = await saveImage(new Uint8Array(await blob.arrayBuffer()), ext);
+    if (path) term?.paste(path + " ");
+  }
+  /** The clipboard holds no text: an image, maybe (a screenshot). */
+  async function pasteClipboardImage() {
+    if (!saveImage || !navigator.clipboard.read) return;
+    for (const item of await navigator.clipboard.read()) {
+      const type = item.types.find((ty) => ty.startsWith("image/"));
+      if (type) return pasteImage(await item.getType(type));
+    }
+  }
   const fontSize = (base: number, z: number) => Math.max(4, Math.round(base * z * 4) / 4);
 
   let host: HTMLDivElement;
@@ -172,8 +192,9 @@
           .then((text) => {
             // term.paste: bracketed paste and line-break handling, so several lines arrive as one paste.
             if (text) term?.paste(text);
+            else return pasteClipboardImage();
           })
-          .catch(() => {});
+          .catch(() => pasteClipboardImage().catch(() => {}));
         return false;
       }
       if (e.shiftKey && ["n", "t", "w", "d", ","].includes(k)) return false;
@@ -184,6 +205,25 @@
       api.ptyWrite(termId, d).catch(() => {});
       if (d.includes("\r")) onSubmit?.();
     });
+
+    // Pasted from the right-click menu, or an image file copied in the file manager: the
+    // browser hands the image over with the paste itself.
+    const onPaste = (e: ClipboardEvent) => {
+      const file = Array.from(e.clipboardData?.files ?? []).find((f) => f.type.startsWith("image/"));
+      if (!file || !saveImage) return;
+      e.preventDefault();
+      e.stopPropagation();
+      pasteImage(file).catch(() => {});
+    };
+    host.addEventListener("paste", onPaste, true);
+    // Text the window sends to this terminal (the paths of files dropped on it).
+    const onSent = (e: Event) => {
+      const d = (e as CustomEvent<{ id: string; text: string }>).detail;
+      if (d.id !== termId || !term) return;
+      term.paste(d.text);
+      term.focus();
+    };
+    window.addEventListener("raya:paste", onSent);
 
     if (import.meta.env.DEV && isPreview) {
       import("./preview").then((m) => term?.write(m.previewOutput));
@@ -201,6 +241,8 @@
 
     return () => {
       ro.disconnect();
+      host.removeEventListener("paste", onPaste, true);
+      window.removeEventListener("raya:paste", onSent);
       clearTimeout(settleTimer);
       api.ptyKill(termId).catch(() => {});
       term?.dispose();

@@ -5,6 +5,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { ask } from "@tauri-apps/plugin-dialog";
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
   import type { Channel } from "@tauri-apps/api/core";
   import TerminalView from "./lib/Terminal.svelte";
   import NewTaskDialog from "./lib/NewTaskDialog.svelte";
@@ -12,7 +13,7 @@
   import DiffModal from "./lib/DiffModal.svelte";
   import SettingsDialog from "./lib/SettingsDialog.svelte";
   import CommandPalette, { type PaletteItem } from "./lib/CommandPalette.svelte";
-  import { api, agentLabel, baseName, errorText, hasGit, isMulti, locationLabel, type ClaudeUsage, type Column, type FileChange, type LinkLogEntry, type LinkView, type Project, type Status, type Task } from "./lib/api";
+  import { api, agentLabel, baseName, errorText, hasGit, isMulti, locationLabel, shellPath, type ClaudeUsage, type Column, type FileChange, type LinkLogEntry, type LinkView, type Project, type Status, type Task } from "./lib/api";
   import { settings } from "./lib/settings.svelte";
   import { isPreview } from "./lib/env";
   import { i18n, t, listOf } from "./lib/i18n.svelte";
@@ -1524,6 +1525,24 @@
     };
     window.addEventListener("contextmenu", onMenu);
     un.push(() => window.removeEventListener("contextmenu", onMenu));
+    // Files dropped on a terminal: their paths are typed in, as that terminal's shell names
+    // them (inside WSL, C:\x is /mnt/c/x).
+    if (!isPreview) {
+      getCurrentWebview()
+        .onDragDropEvent((ev) => {
+          if (ev.payload.type !== "drop" || document.querySelector('.backdrop [role="dialog"]')) return;
+          const { paths, position } = ev.payload;
+          const el = document.elementFromPoint(position.x / devicePixelRatio, position.y / devicePixelRatio);
+          const id = el?.closest?.(".pane")?.getAttribute("data-tab");
+          const tab = tabs.find((tb) => tb.id === id);
+          const project = projects.find((p) => p.id === tab?.projectId);
+          if (!tab || !project || !paths.length) return;
+          const text = paths.map((p) => shellPath(p, project.location)).join(" ") + " ";
+          window.dispatchEvent(new CustomEvent("raya:paste", { detail: { id: tab.id, text } }));
+        })
+        .then((u) => un.push(u))
+        .catch(() => {});
+    }
     // The changes list follows events: the task picked, the panel opened, the window focused,
     // the agent stopping, an action done. Only while the agent works does it also look every
     // 15 s (each look is a git run, a wsl.exe on WSL).
@@ -1940,6 +1959,11 @@
                   scale={mode === "canvas" ? zoom : 1}
                   onSubmit={() => ranCommand(tab)}
                   refocus={focusTick}
+                  saveImage={(bytes, ext) =>
+                    api.pasteImage(tab.projectId, bytes, ext).catch((e) => {
+                      say(errorText(e), true);
+                      return "";
+                    })}
                 />
               </div>
               <div class="resize" role="presentation" onpointerdown={(e) => startDrag(e, tab.id, () => boxes[tab.id], (b) => (boxes[tab.id] = b), "se")}></div>

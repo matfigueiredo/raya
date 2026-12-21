@@ -268,6 +268,8 @@ export const api = {
   taskDiff: (taskId: string) => invoke<string>("task_diff", { taskId }),
   taskMerge: (taskId: string) => invoke<string>("task_merge", { taskId }),
   baseStatus: (projectId: string) => invoke<BaseStatus>("base_status", { projectId }),
+  /** Saves a pasted image on the project's side; answers its path there. */
+  pasteImage: (projectId: string, bytes: Uint8Array, ext: string) => invoke<string>("paste_image", bytes, { headers: { "x-project": projectId, "x-ext": ext } }),
   stopWaiting: (taskId: string) => invoke<Task>("task_stop_waiting", { taskId }),
   syncBase: (taskId: string) => invoke<SyncOutcome>("task_sync_base", { taskId }),
   askSync: (taskId: string) => invoke<void>("task_ask_sync", { taskId }),
@@ -289,6 +291,21 @@ export const api = {
   agentInstall: (projectId: string, agent: Agent, termId: string, cols: number, rows: number, onData: Channel<unknown>) =>
     invoke<void>("agent_install", { projectId, agent, termId, cols, rows, onData }),
 };
+
+/** A path of this computer (a file dropped on the window) as the shell of a project's terminal
+ *  takes it: inside WSL, `C:\x` is `/mnt/c/x` and the distro's own files lose their
+ *  `\\wsl.localhost\<distro>` start; quoted when it has spaces or shell characters. */
+export function shellPath(path: string, loc: Location): string {
+  let p = path;
+  if (loc.kind === "wsl") {
+    const unc = p.match(/^\\\\wsl(?:\.localhost|\$)\\([^\\]+)\\?(.*)$/i);
+    const drive = p.match(/^([A-Za-z]):\\(.*)$/);
+    if (unc && unc[1].toLowerCase() === loc.distro.toLowerCase()) p = "/" + unc[2].replace(/\\/g, "/");
+    else if (drive) p = `/mnt/${drive[1].toLowerCase()}/${drive[2].replace(/\\/g, "/")}`;
+  }
+  if (!/[\s'"()&;$`!*?[\]{}<>|#~]/.test(p)) return p;
+  return loc.kind === "windows" ? `"${p}"` : `'${p.replace(/'/g, `'\\''`)}'`;
+}
 
 export function locationLabel(loc: Location): string {
   if (loc.kind === "wsl") return `WSL · ${loc.distro}`;

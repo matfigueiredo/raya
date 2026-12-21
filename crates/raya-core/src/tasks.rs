@@ -133,6 +133,24 @@ pub(crate) fn raya_dir(loc: &Location) -> Result<(String, String)> {
     }
 }
 
+/// Where an image pasted into a terminal is saved, on the project's side: `~/.raya/paste/`.
+/// Answers the path as the terminal's programs see it and the path the app writes to (inside
+/// WSL they differ). Pasted images older than a day are cleared on the way.
+pub fn paste_file(loc: &Location, ext: &str) -> Result<(String, String)> {
+    let (inside, host) = raya_dir(loc)?;
+    let dir = host_path(&host, "paste");
+    std::fs::create_dir_all(&dir)?;
+    let day = std::time::Duration::from_secs(24 * 3600);
+    for old in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        if old.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > day)) {
+            let _ = std::fs::remove_file(old.path());
+        }
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let name = format!("image-{stamp}.{ext}");
+    Ok((join(loc, &join(loc, &inside, "paste"), &name), host_path(&dir, &name)))
+}
+
 /// The user's home on the project's side, as the app can open it.
 pub(crate) fn user_settings_home(loc: &Location) -> Result<String> {
     Ok(match loc {

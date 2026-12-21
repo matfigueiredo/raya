@@ -1134,6 +1134,30 @@ fn refresh_repos(app: &App, project: &Project) -> Result<Option<Project>, String
     Ok(Some(project))
 }
 
+/// Saves an image pasted into a terminal on the project's side and answers its path there, for
+/// the terminal to type in: agents read an image from its path. The bytes come as the request's
+/// body; the project and the file type in headers.
+#[tauri::command]
+async fn paste_image(app: State<'_, App>, request: tauri::ipc::Request<'_>) -> CmdResult<String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("imagem inválida".into()) };
+    let header = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    if bytes.is_empty() || bytes.len() > 25 * 1024 * 1024 {
+        return Err("a imagem está vazia ou é grande demais (mais de 25 MB)".into());
+    }
+    let ext = match header("x-ext").as_str() {
+        e @ ("png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp") => e.to_string(),
+        _ => "png".to_string(),
+    };
+    let project_id = header("x-project");
+    let loc = {
+        let st = app.state.lock().unwrap();
+        st.projects.iter().find(|p| p.id == project_id).map(|p| p.location.clone()).ok_or("projeto não encontrado")?
+    };
+    let (inside, host) = tasks::paste_file(&loc, &ext).map_err(err)?;
+    std::fs::write(&host, bytes).map_err(|e| format!("não deu para salvar a imagem: {e}"))?;
+    Ok(inside)
+}
+
 /// Opens an http(s) address in the default browser (links clicked in a terminal).
 #[tauri::command]
 fn open_url(url: String) -> CmdResult<()> {
@@ -1799,7 +1823,8 @@ pub fn run() {
             links_pause,
             link_log,
             port_open,
-            listening_ports
+            listening_ports,
+            paste_image
         ])
         .build(tauri::generate_context!())
         .expect("error while building Raya")
