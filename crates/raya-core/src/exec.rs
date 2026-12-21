@@ -130,8 +130,22 @@ pub fn wsl_distros() -> Vec<String> {
         .collect()
 }
 
+/// The user's home inside a WSL distro. Asked once per distro and kept for the rest of the
+/// run (the plan usage alone used to ask every 30 s): each `wsl.exe` costs a process, and on
+/// company machines a security agent may stop programs that start many of them.
 pub fn wsl_home(distro: &str) -> Result<String> {
-    wsl_sh(distro, "printf %s \"$HOME\"", &[])
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static HOMES: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    let homes = HOMES.get_or_init(Default::default);
+    if let Some(home) = homes.lock().unwrap().get(distro) {
+        return Ok(home.clone());
+    }
+    let home = wsl_sh(distro, "printf %s \"$HOME\"", &[])?;
+    if !home.is_empty() {
+        homes.lock().unwrap().insert(distro.to_string(), home.clone());
+    }
+    Ok(home)
 }
 
 /// The user's own login shell in a WSL distro when it reads POSIX scripts (bash, zsh, sh,

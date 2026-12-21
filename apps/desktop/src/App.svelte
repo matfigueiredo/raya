@@ -226,6 +226,19 @@
     }),
   );
 
+  /** What the repositories of the selected task's folder have in common at the start of their
+   *  names ("dna-mdb-Daily-Report-" in front of FE, WebApp…), up to a "-", "_" or ".": the
+   *  changes panel shows only the part that tells them apart. Empty with a single repository. */
+  let repoPrefix = $derived.by(() => {
+    const dirs = (selectedTask?.repos?.length ? selectedTask.repos : selectedProject?.repos ?? []).map((r) => r.dir);
+    if (dirs.length < 2) return "";
+    let p = dirs[0];
+    for (const d of dirs) while (!d.startsWith(p)) p = p.slice(0, -1);
+    const end = Math.max(p.lastIndexOf("-"), p.lastIndexOf("_"), p.lastIndexOf("."));
+    return end > 0 ? p.slice(0, end + 1) : "";
+  });
+  const repoLabel = (dir: string) => (repoPrefix && dir.startsWith(repoPrefix) && dir.length > repoPrefix.length ? dir.slice(repoPrefix.length) : dir);
+
   function say(text: string, bad = false) {
     toast = { text, bad, n: (toast?.n ?? 0) + 1 };
     clearTimeout(toastTimer);
@@ -1367,12 +1380,16 @@
     const onFocus = () => {
       projects.filter((p) => !p.git).forEach(refreshGit);
       projects.filter(hasGit).forEach((p) => checkBase(p));
+      if (changesShown) refreshChanges();
     };
     window.addEventListener("focus", onFocus);
     un.push(() => window.removeEventListener("focus", onFocus));
+    // The changes list follows events: the task picked, the panel opened, the window focused,
+    // the agent stopping, an action done. Only while the agent works does it also look every
+    // 15 s (each look is a git run, a wsl.exe on WSL).
     const changesTimer = setInterval(() => {
-      if (!document.hidden && changesShown) refreshChanges();
-    }, 4000);
+      if (!document.hidden && changesShown && selectedTaskId && statuses[selectedTaskId] === "working") refreshChanges();
+    }, 15000);
     return () => {
       un.forEach((u) => u());
       clearInterval(memTimer);
@@ -1982,19 +1999,14 @@
                 {#each changes.slice(0, 40) as c, i ((c.repo ?? "") + "/" + c.path)}
                   {#if c.repo && c.repo !== changes[i - 1]?.repo}
                     {@const rb = (selectedTask.repos ?? selectedProject?.repos)?.find((r) => r.dir === c.repo)?.base_branch}
-                    <div class="repo-head">
+                    <div class="repo-head" use:tip={rb ? `${c.repo} · ${t("panel.repoBase", { b: rb })}` : c.repo}>
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
-                      <span>{c.repo}</span>
-                      {#if rb}
-                        <span class="repo-base" use:tip={t("panel.repoBase", { b: rb })}>
-                          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="12" r="2" /><path d="M6 7v10M6 9c0 3 3 3 10 3" /></svg>
-                          {rb}
-                        </span>
-                      {/if}
+                      <span class="repo-name">{repoLabel(c.repo)}</span>
                     </div>
                   {/if}
-                  <div class="file" class:in-repo={!!c.repo}>
-                    <span class="fpath" title={c.path}>{c.path}</span>
+                  {@const cut = c.path.lastIndexOf("/") + 1}
+                  <div class="file" class:in-repo={!!c.repo} title={c.path}>
+                    <span class="fpath">{#if cut}<span class="fdir">{c.path.slice(0, cut)}</span>{/if}<span class="fname">{c.path.slice(cut)}</span></span>
                     {#if c.kind === "new"}<span class="add">{t("panel.new")}</span>
                     {:else if c.kind === "binary"}<span class="muted">{t("panel.binary")}</span>
                     {:else}<span><span class="add">+{c.added}</span> <span class="del">−{c.removed}</span></span>{/if}
@@ -2002,7 +2014,7 @@
                 {/each}
                 {#if changes.length > 40}<div class="muted">{t("panel.more", { n: changes.length - 40 })}</div>{/if}
               </div>
-              <div class="total mono"><span class="add">+{totals.added}</span> <span class="del">−{totals.removed}</span></div>
+              {#if totals.added || totals.removed}<div class="total mono"><span class="add">+{totals.added}</span> <span class="del">−{totals.removed}</span></div>{/if}
             {/if}
             <div class="actions">
               <button class="btn ico" onclick={showDiff}>
@@ -3689,7 +3701,8 @@
 
   /* ---------- Right panel ---------- */
   .panel {
-    width: 320px;
+    /* Wider on a big screen, where paths and repository names fit on one line. */
+    width: clamp(320px, 24vw, 440px);
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
@@ -3744,24 +3757,36 @@
     color: var(--muted);
     flex-shrink: 0;
   }
-  .repo-base {
-    margin-left: auto;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    color: var(--muted);
-    font-weight: 400;
-  }
-  .file.in-repo {
-    padding-left: 18px;
-  }
-  .fpath {
+  .repo-name {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    direction: rtl;
-    text-align: left;
+  }
+  .file.in-repo {
+    padding-left: 18px;
+  }
+  /* The file's name stays whole; its folder gives way first. */
+  .fpath {
+    display: flex;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .fdir {
+    flex: 0 1000 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--muted);
+  }
+  .fname {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .file > :last-child {
+    flex-shrink: 0;
   }
   .total {
     margin-top: 8px;

@@ -29,9 +29,9 @@ if (multiView) {
     git: false,
     board,
     repos: [
-      { dir: "back", base_branch: "main" },
-      { dir: "front", base_branch: "main" },
-      { dir: "functions", base_branch: "dev" },
+      { dir: "acme-daily-report-back", base_branch: "main" },
+      { dir: "acme-daily-report-front", base_branch: "main" },
+      { dir: "acme-daily-report-functions", base_branch: "dev" },
     ],
   });
 }
@@ -83,9 +83,9 @@ if (multiView) {
       ...task("t10", "p3", L("Relatório em PDF semanal", "Weekly PDF report"), "claude", 3110, slug, "progress", 8),
       worktree: `/home/dev/raya/daily-report/${slug}/daily-report`,
       repos: [
-        { dir: "back", base_branch: "main" },
-        { dir: "front", base_branch: "main" },
-        { dir: "functions", base_branch: "dev" },
+        { dir: "acme-daily-report-back", base_branch: "main" },
+        { dir: "acme-daily-report-front", base_branch: "main" },
+        { dir: "acme-daily-report-functions", base_branch: "dev" },
       ],
     },
     { ...task("t11", "p3", L("Revisar textos do e-mail", "Review the email copy"), "codex", 3111, "", "review", 30), branch: "", worktree: "/home/dev/daily-report", in_project: true },
@@ -125,11 +125,12 @@ if (isPreview) {
       case "task_changes":
         if ((args as { taskId: string }).taskId === "t10")
           return [
-            { path: "src/reports/weekly.ts", added: 64, removed: 3, kind: "changed", repo: "back" },
-            { path: "src/routes/reports.ts", added: 12, removed: 0, kind: "changed", repo: "back" },
-            { path: "src/pages/Reports.tsx", added: 41, removed: 9, kind: "changed", repo: "front" },
-            { path: "src/components/PdfButton.tsx", added: null, removed: null, kind: "new", repo: "front" },
-            { path: "sendWeeklyReport.ts", added: 27, removed: 2, kind: "changed", repo: "functions" },
+            { path: "src/reports/weekly.ts", added: 64, removed: 3, kind: "changed", repo: "acme-daily-report-back" },
+            { path: "src/routes/reports.ts", added: 12, removed: 0, kind: "changed", repo: "acme-daily-report-back" },
+            { path: "src/pages/Reports.tsx", added: 41, removed: 9, kind: "changed", repo: "acme-daily-report-front" },
+            { path: "src/components/PdfButton.tsx", added: null, removed: null, kind: "new", repo: "acme-daily-report-front" },
+            { path: "sendWeeklyReport.ts", added: 27, removed: 2, kind: "changed", repo: "acme-daily-report-functions" },
+            { path: "docs/migrations/to-deploy/202612171200.add_weekly_report_view.sql", added: null, removed: null, kind: "new", repo: "acme-daily-report-functions" },
           ];
         return [
           { path: "src/api/payments.ts", added: 48, removed: 6, kind: "changed" },
