@@ -168,7 +168,7 @@ pub fn voice_remove(app: AppHandle) -> Result<(), String> {
 }
 
 /// Turns a recording into text. The body is the audio: 32-bit floats, mono, 16 kHz; the
-/// header `x-lang` says the language ("pt", "en"; anything else: detected).
+/// header `x-lang` is the window's language, used only if the spoken one cannot be told.
 #[tauri::command]
 pub async fn voice_transcribe(app: AppHandle, request: Request<'_>) -> Result<String, String> {
     let InvokeBody::Raw(bytes) = request.body() else { return Err("VOICE_FAILED".into()) };
@@ -200,18 +200,23 @@ pub(crate) fn transcribe(model: &std::path::Path, samples: &[f32], lang: &str) -
     let path = model.to_str().ok_or("caminho do modelo inválido")?;
     let ctx = WhisperContext::new_with_params(path, WhisperContextParameters::default()).map_err(|e| format!("não deu para abrir o modelo de voz: {e}"))?;
     let mut state = ctx.create_state().map_err(|e| e.to_string())?;
+    let threads = std::thread::available_parallelism().map(|n| n.get().min(8)).unwrap_or(4);
+    // The language is the one spoken, not the window's: Whisper hears it in the first
+    // 30 seconds. The window's language is only what is left if that fails.
+    state.pcm_to_mel(samples, threads).map_err(|e| e.to_string())?;
+    let spoken = state.lang_detect(0, threads).ok().and_then(|(id, _)| whisper_rs::get_lang_str(id)).unwrap_or(lang);
     let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-    let (language, hint) = match lang {
-        "pt" => (Some("pt"), "Pedido a um agente de programação: endpoint, webhook, backend, frontend, deploy, commit, branch, pull request, merge, testes, API."),
-        "en" => (Some("en"), "A request to a coding agent: endpoint, webhook, backend, frontend, deploy, commit, branch, pull request, merge, tests, API."),
-        _ => (None, ""),
+    let hint = match spoken {
+        "pt" => "Pedido a um agente de programação: endpoint, webhook, backend, frontend, deploy, commit, branch, pull request, merge, testes, API.",
+        "en" => "A request to a coding agent: endpoint, webhook, backend, frontend, deploy, commit, branch, pull request, merge, tests, API.",
+        _ => "",
     };
-    p.set_language(language.or(Some("auto")));
+    p.set_language(Some(if spoken.is_empty() { "auto" } else { spoken }));
     if !hint.is_empty() {
         // Technical words come out spelled as developers write them.
         p.set_initial_prompt(hint);
     }
-    p.set_n_threads(std::thread::available_parallelism().map(|n| n.get().min(8) as i32).unwrap_or(4));
+    p.set_n_threads(threads as i32);
     p.set_print_progress(false);
     p.set_print_realtime(false);
     p.set_print_special(false);
@@ -285,7 +290,8 @@ mod tests {
         let bytes = std::fs::read(std::env::var("RAYA_WHISPER_WAV").unwrap()).unwrap();
         let at = bytes.windows(4).position(|w| w == b"data").unwrap() + 8;
         let speech: Vec<f32> = bytes[at..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
-        let text = transcribe(&model, &speech, "pt").unwrap();
+        // Portuguese spoken with the window in English stays Portuguese.
+        let text = transcribe(&model, &speech, "en").unwrap();
         println!("speech: {text}");
         assert!(text.contains("webhook") && text.contains("pull request"), "{text}");
         let quiet: Vec<f32> = speech.iter().map(|x| x * 0.1).collect();
@@ -293,6 +299,14 @@ mod tests {
         let text = transcribe(&model, &quiet, "pt").unwrap();
         println!("quiet: {text}");
         assert!(text.contains("pagamento"), "{text}");
+        if let Ok(wav) = std::env::var("RAYA_WHISPER_WAV_EN") {
+            let bytes = std::fs::read(wav).unwrap();
+            let at = bytes.windows(4).position(|w| w == b"data").unwrap() + 8;
+            let english: Vec<f32> = bytes[at..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+            let text = transcribe(&model, &english, "pt").unwrap();
+            println!("english: {text}");
+            assert!(text.to_lowercase().contains("deploy") && !text.contains("ção"), "{text}");
+        }
         // Silence with a little room noise.
         let noise: Vec<f32> = (0..16_000 * 4).map(|i| ((i * 7919 % 97) as f32 / 97.0 - 0.5) * 0.004).collect();
         assert!(silent(&noise));
