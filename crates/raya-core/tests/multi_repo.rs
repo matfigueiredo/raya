@@ -103,11 +103,11 @@ fn a_folder_of_repositories() {
     let changes = git::changes(&front.wt, &front.base).unwrap();
     assert!(changes.iter().any(|c| c.path == "a.txt" && c.added == Some(1)));
     git(&front.wt, &["commit", "-qam", "two"]);
-    assert_eq!(git::ahead(&front.wt, &front.base), 1);
+    assert_eq!(git::ahead(&front.wt, &front.base).unwrap(), 1);
     let diff = git::diff_in(&front.wt, &front.base, "front/").unwrap();
     assert!(diff.contains("a/front/a.txt") && diff.contains("b/front/a.txt"), "{diff}");
     let back = tasks::task_repos(&project, &task).into_iter().find(|r| r.dir == "back").unwrap();
-    assert_eq!((back.base.as_str(), git::ahead(&back.wt, &back.base)), ("dev", 0));
+    assert_eq!((back.base.as_str(), git::ahead(&back.wt, &back.base).unwrap()), ("dev", 0));
 
     // The same name again gets -2; a branch the user names must be free in every repository.
     let mut state = AppState::default();

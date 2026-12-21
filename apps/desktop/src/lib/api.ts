@@ -185,6 +185,8 @@ export interface BaseStatus {
   ready: string[];
   /** Working tasks whose agent was just told the awaited task arrived. */
   told: string[];
+  /** Cards that stopped waiting because the awaited task was deleted. */
+  stopped?: string[];
 }
 export type SyncOutcome = "merged" | "conflict" | "dirty";
 

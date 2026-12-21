@@ -274,6 +274,12 @@ fn create_task_named(state: &AppState, project: &Project, input: &NewTask, keep_
         return create_multi_task(state, project, input, title, slug, &project_slug, column, at, no_prompt && keep_title.is_none());
     }
 
+    // A task that works in the project folder itself needs it there (on WSL a terminal opened
+    // "in" a missing folder would quietly start in the home folder instead).
+    if (!project.git || input.in_project) && exec::folder_gone(&project.location) {
+        return Err(anyhow!("a pasta do projeto não existe mais ({})", project.location.path()));
+    }
+
     // A plain folder (or a folder that groups repositories, worked in right there): the task
     // works in the folder itself.
     if !project.git {
@@ -373,10 +379,18 @@ fn create_task_named(state: &AppState, project: &Project, input: &NewTask, keep_
     if let Some(parent) = Path::new(&view).parent() {
         std::fs::create_dir_all(parent)?;
     }
-    if input.existing_branch && custom_branch.is_some() {
-        git::worktree_checkout(&project.location, &branch, &worktree)?;
+    let made = if input.existing_branch && custom_branch.is_some() {
+        git::worktree_checkout(&project.location, &branch, &worktree)
     } else {
-        git::worktree_add(&project.location, &branch, &worktree, &project.base_branch)?;
+        git::worktree_add(&project.location, &branch, &worktree, &project.base_branch)
+    };
+    if let Err(e) = made {
+        // The task's folder made above stays empty: without this, the next try would find
+        // the name taken and become "-2".
+        if let Some(parent) = Path::new(&view).parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
+        return Err(e);
     }
     copy_env_files(&project.location, &worktree);
 
@@ -404,14 +418,24 @@ fn create_task_named(state: &AppState, project: &Project, input: &NewTask, keep_
     })
 }
 
-/// Where Raya keeps a project's task folders: `<home>/raya/<project>`.
+/// Where Raya keeps a project's task folders: `<home>/raya/<project>`. A project that lives
+/// right there (`~/raya`, say: Raya's own code) gets `<home>/raya-tasks/<project>` instead, so
+/// its tasks' copies never land inside its own working tree.
 fn tasks_root(loc: &Location, project_slug: &str) -> Result<String> {
-    Ok(match loc {
-        Location::Windows { .. } => format!(r"{}\raya\{}", user_home_windows(), project_slug),
-        Location::Wsl { distro, .. } => format!("{}/raya/{}", wsl_home(distro)?, project_slug),
-        Location::Local { .. } => format!("{}/raya/{}", local_home(), project_slug),
-    })
+    let (home, sep) = match loc {
+        Location::Windows { .. } => (user_home_windows(), '\\'),
+        Location::Wsl { distro, .. } => (wsl_home(distro)?, '/'),
+        Location::Local { .. } => (local_home(), '/'),
+    };
+    let root = |folder: &str| format!("{home}{sep}{folder}{sep}{project_slug}");
+    let plain = |p: &str| p.replace('\\', "/").trim_end_matches('/').to_lowercase();
+    let project = plain(loc.path());
+    let inside = |r: &str| plain(r) == project || plain(r).starts_with(&format!("{project}/"));
+    Ok(TASK_FOLDERS.iter().map(|f| root(f)).find(|r| !inside(r)).unwrap_or_else(|| root(TASK_FOLDERS[0])))
 }
+
+/// The folders in the user's home that hold task folders (see `tasks_root`).
+const TASK_FOLDERS: [&str; 2] = ["raya", "raya-tasks"];
 
 /// The name of a project folder, as a task's own copy of it is named.
 fn inner_name(project: &Project, project_slug: &str) -> String {
@@ -528,12 +552,14 @@ fn create_multi_task(
     if name_after_branch {
         title = branch_name(&branch);
     }
+    // The folder first: a worktree git could not remove (a file still open on Windows) is
+    // only forgotten by `prune` once its folder is gone, and only then can the branch go.
     let undo = |made: &[Location]| {
+        remove_task_folder(loc, &task_dir);
         for m in made {
             git::worktree_prune(m);
             let _ = exec::run(m, "git", &["branch", "-D", &branch]);
         }
-        remove_task_folder(loc, &task_dir);
     };
     if let Err(e) = std::fs::create_dir(host_view(loc, &worktree)) {
         undo(&[]);
@@ -584,7 +610,7 @@ fn create_multi_task(
 /// left of the worktrees). Only a folder whose grandparent is Raya's own `raya` folder: never
 /// anything of the user's.
 fn remove_task_folder(loc: &Location, task_dir: &str) {
-    let ours = parent_path(task_dir).and_then(parent_path).is_some_and(|raya| folder_name(raya) == "raya");
+    let ours = parent_path(task_dir).and_then(parent_path).is_some_and(|raya| TASK_FOLDERS.contains(&folder_name(raya)));
     if !ours {
         return;
     }
@@ -607,7 +633,8 @@ fn copy_root_files(project: &Location, dest: &str) {
         Location::Windows { path } | Location::Local { path } => {
             if let Ok(entries) = std::fs::read_dir(path) {
                 for e in entries.flatten() {
-                    let Ok(meta) = e.metadata() else { continue };
+                    // Through links, as the WSL side does (AGENTS.md -> CLAUDE.md is common).
+                    let Ok(meta) = std::fs::metadata(e.path()) else { continue };
                     let to = Path::new(dest).join(e.file_name());
                     if meta.is_file() && meta.len() < MAX && !to.exists() {
                         let _ = std::fs::copy(e.path(), to);
@@ -653,8 +680,9 @@ pub fn remove_task(project: &Project, task: &Task) -> Result<()> {
         let mut first_err = None;
         for r in task_repos(project, task) {
             // A repository renamed or deleted since: nothing for git to do there; its copy
-            // goes with the task's folder below.
-            if !exec::folder_exists(&r.main) {
+            // goes with the task's folder below. (Gone for sure: a WSL that does not answer
+            // is an error below, not a reason to skip.)
+            if exec::folder_gone(&r.main) {
                 continue;
             }
             if let Err(e) = remove_worktree_at(&r.main, r.wt.path()) {
@@ -671,6 +699,11 @@ pub fn remove_task(project: &Project, task: &Task) -> Result<()> {
     }
     // An idea that never started has nothing on disk.
     if !project.git || task.draft.is_some() || task.in_project || task.worktree == project.location.path() {
+        return Ok(());
+    }
+    // The project folder was moved or deleted: git has nowhere to run and nothing to tidy. The
+    // task leaves the list; its copy, if still on disk, is left alone.
+    if exec::folder_gone(&project.location) {
         return Ok(());
     }
     let result = remove_worktree(project, task);
@@ -699,7 +732,7 @@ fn remove_worktree_at(repo: &Location, worktree: &str) -> Result<()> {
         Err(e) => {
             // Already gone (removed by hand, pruned, or half-removed by an earlier try):
             // nothing is left for git to delete, so the task can leave the list.
-            let gone = !crate::exec::folder_exists(&repo.with_path(worktree.to_string()));
+            let gone = crate::exec::folder_gone(&repo.with_path(worktree.to_string()));
             if gone || e.to_string().contains("is not a working tree") {
                 git::worktree_prune(repo);
                 Ok(())
@@ -737,7 +770,11 @@ fn claude_settings(loc: &Location, task_id: &str) -> Result<String> {
             format!("f='{notice}'; if [ -f \"$f\" ]; then cat \"$f\"; rm -f \"$f\"; fi"),
         ),
         Location::Windows { .. } => (
-            format!("powershell -NoProfile -Command \"[Console]::In.ReadToEnd() | Set-Content -NoNewline -Encoding utf8 -Path '{turns}'\""),
+            // Read as UTF-8 (Windows PowerShell would use the console's code page and garble
+            // accents), written beside and moved into place so a reader never sees half of it.
+            format!(
+                "powershell -NoProfile -Command \"[IO.File]::WriteAllText('{turns}.tmp', (New-Object IO.StreamReader([Console]::OpenStandardInput(), [Text.Encoding]::UTF8)).ReadToEnd()); Move-Item -Force '{turns}.tmp' '{turns}'\""
+            ),
             format!("powershell -NoProfile -Command \"if (Test-Path '{notice}') {{ Get-Content -Raw '{notice}'; Remove-Item '{notice}' }}\""),
         ),
     };

@@ -51,6 +51,12 @@ pub fn migrate(state: &mut AppState) -> bool {
     let AppState { projects, tasks, .. } = state;
     for t in tasks.iter_mut() {
         let Some(p) = projects.iter().find(|p| p.id == t.project_id) else { continue };
+        // Tasks of a plain folder made before "right in the project" was recorded: they work
+        // in the project folder itself, and say so now.
+        if !t.in_project && t.draft.is_none() && t.repos.is_empty() && t.worktree == p.location.path() {
+            t.in_project = true;
+            changed = true;
+        }
         if !t.column.is_empty() && p.board.columns.iter().any(|c| c.id == t.column) {
             continue;
         }

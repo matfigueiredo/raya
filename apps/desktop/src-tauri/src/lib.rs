@@ -221,12 +221,17 @@ async fn add_project(app: State<'_, App>, path: String, distro: Option<String>, 
         } else {
             path.clone()
         };
+        // "/home/me/app/" and "/home/me/app" are the same folder (and the same project).
+        let trimmed = linux.trim_end_matches('/');
+        let linux = if trimmed.is_empty() { "/".to_string() } else { trimmed.to_string() };
         Location::Wsl { distro, path: linux }
     } else {
         exec::location_from_picked(&path)
     };
-    if exec::run(&picked, "true", &[]).is_err() && matches!(picked, Location::Wsl { .. }) {
-        return Err("pasta não encontrada".into());
+    // Asked outright on WSL: a command "run in" a folder that is not there runs in the home
+    // folder instead, and git would then look at (or `git init`) the wrong place.
+    if matches!(picked, Location::Wsl { .. }) && !exec::folder_exists(&picked) {
+        return Err(if exec::folder_gone(&picked) { "pasta não encontrada" } else { "não deu para acessar o WSL agora. Tente de novo em instantes" }.into());
     }
     if let Location::Windows { path } | Location::Local { path } = &picked {
         if !std::path::Path::new(path).is_dir() {
@@ -257,6 +262,9 @@ async fn add_project(app: State<'_, App>, path: String, distro: Option<String>, 
             _ => return Err("NOT_GIT".into()),
         },
     };
+    if git && branch == "HEAD" {
+        return Err("este repositório não está em nenhuma branch agora (HEAD solto). Faça checkout de uma branch e adicione de novo".into());
+    }
     let name = location.path().trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("projeto").to_string();
     let mut st = app.state.lock().unwrap();
     if st.projects.iter().any(|p| p.location == location) {
@@ -330,8 +338,12 @@ async fn create_task(app: State<'_, App>, input: NewTask) -> CmdResult<Task> {
         let p = st.projects.iter().find(|p| p.id == input.project_id).cloned().ok_or("projeto não encontrado")?;
         (st.clone(), p)
     };
-    let task = tasks::create_task(&snapshot, &project, &input).map_err(err)?;
+    let mut task = tasks::create_task(&snapshot, &project, &input).map_err(err)?;
     let mut st = app.state.lock().unwrap();
+    // Another task may have taken the same port while git was working.
+    if st.tasks.iter().any(|t| t.port != 0 && t.port == task.port) {
+        task.port = tasks::allocate_port(&st);
+    }
     st.tasks.push(task.clone());
     app.save(&st)?;
     Ok(task)
@@ -340,6 +352,10 @@ async fn create_task(app: State<'_, App>, input: NewTask) -> CmdResult<Task> {
 /// Edits a backlog card that has not started.
 #[tauri::command]
 async fn task_update_draft(app: State<'_, App>, task_id: String, title: String, prompt: String, agent: Agent) -> CmdResult<Task> {
+    // Starting works on a copy of the card: an edit now would be lost when it lands.
+    if app.starting.lock().unwrap().contains(&task_id) {
+        return Err("essa tarefa já está começando".into());
+    }
     let mut st = app.state.lock().unwrap();
     let t = st.tasks.iter_mut().find(|t| t.id == task_id).ok_or("tarefa não encontrada")?;
     if t.draft.is_none() {
@@ -533,15 +549,23 @@ fn pr_worker(handle: AppHandle) {
         } else {
             vec![(project.location.clone(), task_location(&project, &task))]
         };
-        let sides: Vec<(Location, Location)> = sides
-            .into_iter()
+        // A pull request seen before is asked about again even after its branch left GitHub (a
+        // merge that deletes the branch, then a fetch that prunes it): otherwise the card would
+        // say "open" for good and the cards waiting for this one would never start.
+        let known = task.pr.as_ref().is_some_and(|p| matches!(p.state, PrState::Open | PrState::Draft));
+        let on_github: Vec<(Location, Location)> = sides
+            .iter()
             .filter(|(main, _)| {
                 pushed
                     .entry(format!("{main:?}"))
                     .or_insert_with(|| git::pushed_branches(main).into_iter().collect())
                     .contains(&task.branch)
             })
+            .cloned()
             .collect();
+        // `pruned`: the branch is on GitHub nowhere anymore, so every repository is asked.
+        let pruned = on_github.is_empty() && known;
+        let sides = if pruned { sides } else { on_github };
         if sides.is_empty() {
             continue;
         }
@@ -569,7 +593,10 @@ fn pr_worker(handle: AppHandle) {
                     None => failed = true,
                 }
             }
-            if failed && prs.is_empty() {
+            // A lookup that failed says nothing: with any of them missing, only an open or
+            // draft pull request found in another repository is news (the rest waits for a
+            // full answer, so one failure cannot clear the card's badge).
+            if failed && !prs.iter().any(|p| matches!(p.state, PrState::Open | PrState::Draft)) {
                 None
             } else {
                 let rank = |s: PrState| match s {
@@ -579,7 +606,9 @@ fn pr_worker(handle: AppHandle) {
                     PrState::Merged => 2,
                 };
                 // Merged only once every repository with the branch on GitHub has its PR merged.
-                let all_merged = prs.len() == sides.len() && prs.iter().all(|p| p.state == PrState::Merged);
+                // (After a prune nobody knows which repositories had the branch: the pull requests
+                // found speak for all.)
+                let all_merged = !prs.is_empty() && (pruned || prs.len() == sides.len()) && prs.iter().all(|p| p.state == PrState::Merged);
                 prs.sort_by_key(|p| rank(p.state));
                 let first = prs.into_iter().find(|p| all_merged || p.state != PrState::Merged);
                 Some(first)
@@ -753,12 +782,19 @@ fn spawn_terminal(
     let screen_id = task_id.clone();
     let registered = task_id.clone();
     let exit_term = term_id.to_string();
+    let data_term = term_id.to_string();
     app.pty
         .spawn(
             term_id,
             spec,
             move |bytes| {
-                if let Some(tid) = &activity_id {
+                // An older terminal of the same task (still printing after a newer one opened)
+                // must not write into the newer one's screen or count as its activity.
+                let current = match activity_id.as_ref().or(screen_id.as_ref()) {
+                    Some(tid) => hd.state::<App>().agent_terms.lock().unwrap().get(tid) == Some(&data_term),
+                    None => false,
+                };
+                if let Some(tid) = activity_id.as_ref().filter(|_| current) {
                     let app = hd.state::<App>();
                     // Only while the terminal is alive: output flushed after the exit must not
                     // bring the entry back (the task would show "waiting" forever).
@@ -777,7 +813,7 @@ fn spawn_terminal(
                     }
                     drop(map);
                 }
-                if let Some(tid) = &screen_id {
+                if let Some(tid) = screen_id.as_ref().filter(|_| current) {
                     if let Some(p) = hd.state::<App>().screens.lock().unwrap().get_mut(tid) {
                         p.process(&bytes);
                     }
@@ -790,10 +826,13 @@ fn spawn_terminal(
                     let state = h.state::<App>();
                     {
                         let mut terms = state.agent_terms.lock().unwrap();
-                        if terms.get(&task_id) == Some(&exit_term) {
-                            terms.remove(&task_id);
-                            state.screens.lock().unwrap().remove(&task_id);
+                        // An older terminal of this task ending after a newer one opened: the
+                        // newer one keeps its screen, its watch and its status.
+                        if terms.get(&task_id) != Some(&exit_term) {
+                            return;
                         }
+                        terms.remove(&task_id);
+                        state.screens.lock().unwrap().remove(&task_id);
                     }
                     state.watched.lock().unwrap().remove(&task_id);
                     state.activity.lock().unwrap().remove(&task_id);
@@ -825,6 +864,11 @@ async fn open_task_terminal(
     on_data: Channel<InvokeResponseBody>,
 ) -> CmdResult<()> {
     let (project, task) = app.started_task(&task_id)?;
+    // On WSL a terminal opened "in" a folder that is gone starts in the home folder, and the
+    // agent would work there (with the task's first message). Asked before anything starts.
+    if matches!(project.location, Location::Wsl { .. }) && exec::folder_gone(&task_location(&project, &task)) {
+        return Err(format!("a pasta desta tarefa não existe mais ({}). Apague a tarefa para tirá-la da lista", task.worktree).into());
+    }
     // Tasks right in the project folder (and every task of a project without git) share it.
     let shared_folder = app
         .state
@@ -909,6 +953,9 @@ async fn open_shell(
         let folder = task.as_ref().map(|t| t.worktree.clone()).unwrap_or_else(|| p.location.path().to_string());
         (p.location.clone(), folder, task)
     };
+    if matches!(location, Location::Wsl { .. }) && exec::folder_gone(&location.with_path(folder.clone())) {
+        return Err(format!("esta pasta não existe mais ({folder})").into());
+    }
     // The browser helper ($BROWSER) may not be there yet if no task terminal opened on this side.
     let _ = raya_core::links::prepare_open(&location);
     let launch = tasks::shell_launch(&location, &folder, task.as_ref());
@@ -966,10 +1013,12 @@ async fn available_agents(app: State<'_, App>, project_id: String) -> CmdResult<
 fn pty_write(app: State<'_, App>, id: String, data: String) -> CmdResult<()> {
     let task = app.agent_terms.lock().unwrap().iter().find(|(_, t)| **t == id).map(|(k, _)| k.clone());
     if let Some(task) = task {
-        bus::user_typed(&app, &task);
         // Typed by the user (escape sequences are arrow keys, mouse and the terminal's own
-        // replies): the status watcher tells an answered agent from a quiet one with this.
+        // replies, like focus reports: those must not count as the user stepping in): the
+        // status watcher tells an answered agent from a quiet one with this, and the lead's
+        // message budget starts over.
         if !data.starts_with('\x1b') {
+            bus::user_typed(&app, &task);
             if let Some(a) = app.activity.lock().unwrap().get_mut(&task) {
                 let now = Instant::now();
                 a.input_at = Some(now);
@@ -1020,10 +1069,15 @@ async fn project_refresh_git(app: State<'_, App>, project_id: String) -> CmdResu
     if project.git {
         return Ok(None);
     }
+    // A folder that groups repositories stays one, even if someone runs `git init` at its top:
+    // its tasks are copies of the repositories inside, and would lose them.
+    if project.is_multi() {
+        return Ok(refresh_repos(&app, &project)?.map(|project| GitRefresh { project, tasks: vec![] }));
+    }
     let Ok(info) = git::repo_info(&project.location) else { return Ok(refresh_repos(&app, &project)?.map(|project| GitRefresh { project, tasks: vec![] })) };
     // The repository must be the folder itself, not a parent of it.
     let norm = |p: &str| p.trim_end_matches(['/', '\\']).replace('\\', "/").to_lowercase();
-    if norm(&info.toplevel) != norm(project.location.path()) || !git::has_commits(&project.location) {
+    if norm(&info.toplevel) != norm(project.location.path()) || !git::has_commits(&project.location) || info.branch == "HEAD" {
         return Ok(refresh_repos(&app, &project)?.map(|project| GitRefresh { project, tasks: vec![] }));
     }
     let mut st = app.state.lock().unwrap();
@@ -1158,6 +1212,8 @@ struct BaseStatus {
     ready: Vec<String>,
     /// Working tasks whose agent was just told the awaited task arrived.
     told: Vec<String>,
+    /// Cards that stopped waiting because the awaited task was deleted.
+    stopped: Vec<String>,
 }
 
 /// Where each task stands against the project's base branch, and what waiting tasks do now
@@ -1189,11 +1245,12 @@ async fn base_status(app: State<'_, App>, project_id: String) -> CmdResult<BaseS
         .filter_map(|t| counts.get(&t.branch).filter(|(ahead, n)| *ahead > 0 && *n > 0).map(|(_, n)| (t.id.clone(), *n)))
         .collect();
 
-    let (mut ready, mut told, mut settled) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut ready, mut told, mut settled, mut stopped) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for t in list.iter().filter(|t| t.after.is_some()) {
         let wait = t.after.as_ref().unwrap();
         let Some(pre) = list.iter().find(|p| p.id == wait.task) else {
             settled.push(t.id.clone()); // the awaited task was deleted: stop waiting
+            stopped.push(t.id.clone());
             continue;
         };
         if !own(pre) {
@@ -1227,7 +1284,7 @@ async fn base_status(app: State<'_, App>, project_id: String) -> CmdResult<BaseS
         }
         app.save(&st)?;
     }
-    Ok(BaseStatus { behind, ready, told })
+    Ok(BaseStatus { behind, ready, told, stopped })
 }
 
 /// A project that groups repositories: for each task with a copy of its own, the commits its
@@ -1300,6 +1357,14 @@ async fn task_sync_base(app: State<'_, App>, task_id: String) -> CmdResult<git::
 #[tauri::command]
 async fn task_ask_sync(app: State<'_, App>, task_id: String) -> CmdResult<()> {
     let (project, task) = app.started_task(&task_id)?;
+    // Nobody to ask: a terminal-only task has no agent, and a closed terminal would get the
+    // request at some later opening, long after the button said "asked".
+    if task.agent == Agent::Shell {
+        return Err("esta tarefa não tem agente: use \"Trazer a base\"".into());
+    }
+    if !app.agent_terms.lock().unwrap().contains_key(&task_id) {
+        return Err("o terminal do agente está fechado: abra a tarefa e peça de novo".into());
+    }
     let base = &project.base_branch;
     let text = if tasks::multi_task(&project, &task) {
         let each: Vec<String> = tasks::task_repos(&project, &task).iter().map(|r| format!("in {}/ run git merge {}", r.dir, r.base)).collect();
@@ -1328,11 +1393,20 @@ async fn task_merge(app: State<'_, App>, task_id: String) -> CmdResult<String> {
 /// repositories where the task has commits; everything is checked first, so a problem in one
 /// stops the merge before any repository moves. Answers with the folders merged (one per line).
 fn merge_multi(project: &Project, task: &Task) -> CmdResult<String> {
-    let repos: Vec<tasks::TaskRepo> = tasks::task_repos(project, task).into_iter().filter(|r| git::ahead(&r.wt, &r.base) > 0 || git::is_dirty(&r.wt).unwrap_or(false)).collect();
+    // A repository that cannot be read (its base branch renamed or deleted, its copy gone)
+    // stops everything with its name, instead of being left out of a merge that says it worked.
+    let mut repos: Vec<tasks::TaskRepo> = Vec::new();
+    for r in tasks::task_repos(project, task) {
+        let ahead = git::ahead(&r.wt, &r.base).map_err(|e| format!("{}: não deu para comparar com a branch {} ({e})", r.dir, r.base))?;
+        if ahead > 0 || git::is_dirty(&r.wt).map_err(|e| format!("{}: {e}", r.dir))? {
+            repos.push(r);
+        }
+    }
     if repos.is_empty() {
         return Err("nenhum repositório tem commits desta tarefa ainda. Peça ao agente para fazer o commit e tente de novo".into());
     }
     for r in &repos {
+        git::on_branch(&r.wt, &task.branch).map_err(|e| format!("{}: {e}", r.dir))?;
         if git::is_dirty(&r.wt).unwrap_or(false) {
             return Err(format!("{}: a tarefa tem mudanças sem commit. Peça ao agente para fazer o commit (ou faça você) e tente de novo", r.dir));
         }
@@ -1361,7 +1435,12 @@ fn pr_multi(project: &Project, task: &Task) -> CmdResult<String> {
     let mut lines = Vec::new();
     for r in tasks::task_repos(project, task) {
         let branch = if task.in_project { git::current_branch(&r.wt).unwrap_or_default() } else { task.branch.clone() };
-        if branch.is_empty() || branch == r.base || git::ahead(&r.wt, &r.base) == 0 {
+        if branch.is_empty() || branch == r.base {
+            continue;
+        }
+        let said = |lines: &Vec<String>| if lines.is_empty() { String::new() } else { format!("PR aberto em {}. ", lines.iter().map(|l| l.split('\t').next().unwrap_or("")).collect::<Vec<_>>().join(", ")) };
+        let ahead = git::ahead(&r.wt, &r.base).map_err(|e| format!("{}{}: não deu para comparar com a branch {} ({e})", said(&lines), r.dir, r.base))?;
+        if ahead == 0 {
             continue;
         }
         let out = match git::open_pr(&r.wt, &branch, &r.base) {
@@ -1369,10 +1448,7 @@ fn pr_multi(project: &Project, task: &Task) -> CmdResult<String> {
             // Opened before (the repository had commits then, and has new ones now): the push
             // went through, and that pull request carries them.
             Err(e) if e.to_string().contains("already exists") => continue,
-            Err(e) => {
-                let before = if lines.is_empty() { String::new() } else { format!("PR aberto em {}. ", lines.iter().map(|l: &String| l.split('\t').next().unwrap_or("")).collect::<Vec<_>>().join(", ")) };
-                return Err(format!("{before}{}: {e}", r.dir));
-            }
+            Err(e) => return Err(format!("{}{}: {e}", said(&lines), r.dir)),
         };
         lines.push(format!("{}\t{}", r.dir, out.lines().last().unwrap_or("").trim()));
     }
@@ -1568,6 +1644,11 @@ fn start_status_watcher(handle: AppHandle) {
         }
 
         for (task_id, status, real) in updates {
+            // Its terminal ended while this round was being gathered: the exit already said
+            // "idle", and a status read before it must not land on top.
+            if !app.agent_terms.lock().unwrap().contains_key(&task_id) {
+                continue;
+            }
             let changed = {
                 let mut map = app.statuses.lock().unwrap();
                 let prev = map.insert(task_id.clone(), status.clone());
@@ -1664,6 +1745,16 @@ pub fn run() {
             app.manage(PendingUpdate::default());
             start_status_watcher(app.handle().clone());
             Ok(())
+        })
+        // The page loading again (a reload) starts from no tabs: the terminals of the page
+        // before it end here, or they would run with no tab and their tasks would open a
+        // second agent beside them.
+        .on_page_load(|webview, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                if let Some(app) = webview.try_state::<App>() {
+                    app.pty.kill_all();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_state,

@@ -47,6 +47,16 @@ pub fn folder_exists(loc: &Location) -> bool {
     }
 }
 
+/// True only when the side could be asked and the folder is not there. A WSL distro that does
+/// not answer (stopped, starting up, a service timeout) is "cannot tell", not "gone": nothing
+/// is forgotten or skipped on its account.
+pub fn folder_gone(loc: &Location) -> bool {
+    match loc {
+        Location::Windows { path } | Location::Local { path } => !std::path::Path::new(path).is_dir(),
+        Location::Wsl { distro, path } => wsl_sh(distro, r#"[ -d "$1" ] && echo y || echo n"#, &[path]).is_ok_and(|out| out.trim() == "n"),
+    }
+}
+
 /// Runs `program args` with `cwd` as working folder, on the side `loc` points to.
 pub fn run(loc: &Location, program: &str, args: &[&str]) -> Result<String> {
     let what = format!("{program} {}", args.join(" "));
@@ -123,6 +133,10 @@ pub fn wsl_distros() -> Vec<String> {
     let Ok(out) = hidden(Command::new("wsl.exe")).args(["-l", "-q"]).output() else {
         return vec![];
     };
+    // Without WSL (or without any distro) it prints an explanation instead of names.
+    if !out.status.success() {
+        return vec![];
+    }
     decode_wsl_text(&out.stdout)
         .lines()
         .map(|l| l.trim().trim_matches('\u{feff}').to_string())
@@ -156,10 +170,14 @@ pub fn wsl_home(distro: &str) -> Result<String> {
 pub fn wsl_shell(distro: &str) -> String {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
-    static CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    // A fallback to bash because the shell did not answer in time is kept only for a while
+    // (a cold WSL start is slow once; rc files that hang are slow every time).
+    static CACHE: OnceLock<Mutex<HashMap<String, (String, Option<std::time::Instant>)>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(s) = cache.lock().unwrap().get(distro) {
-        return s.clone();
+    if let Some((s, until)) = cache.lock().unwrap().get(distro) {
+        if until.is_none_or(|u| std::time::Instant::now() < u) {
+            return s.clone();
+        }
     }
     let Ok(found) = wsl_sh(distro, "getent passwd \"$(id -un)\" | cut -d: -f7", &[]) else {
         return "bash".into(); // could not ask (WSL starting up?): try again next time
@@ -167,8 +185,10 @@ pub fn wsl_shell(distro: &str) -> String {
     let found = found.trim().to_string();
     let name = found.rsplit('/').next().unwrap_or("");
     let posix = found.starts_with('/') && matches!(name, "bash" | "zsh" | "sh" | "dash" | "ksh" | "ash");
-    let shell = if posix && name != "bash" && !wsl_shell_answers(distro, &found) { "bash".to_string() } else if posix { found } else { "bash".into() };
-    cache.lock().unwrap().insert(distro.to_string(), shell.clone());
+    let timed_out = posix && name != "bash" && !wsl_shell_answers(distro, &found);
+    let shell = if posix && !timed_out { found } else { "bash".to_string() };
+    let until = timed_out.then(|| std::time::Instant::now() + std::time::Duration::from_secs(600));
+    cache.lock().unwrap().insert(distro.to_string(), (shell.clone(), until));
     shell
 }
 
@@ -356,7 +376,9 @@ fn expand_env_vars(s: &str) -> String {
 
 pub fn which_windows(program: &str) -> Option<String> {
     let path = windows_path();
-    let exts = ["", ".exe", ".cmd", ".bat"];
+    // The bare name last: next to `code.cmd` VS Code ships `code`, a shell script Windows
+    // cannot start (npm does the same for its commands).
+    let exts = [".exe", ".cmd", ".bat", ""];
     for dir in std::env::split_paths(&path) {
         for ext in exts {
             let candidate = dir.join(format!("{program}{ext}"));

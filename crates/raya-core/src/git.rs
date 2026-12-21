@@ -14,13 +14,30 @@ pub struct RepoInfo {
 pub fn repo_info(loc: &Location) -> Result<RepoInfo> {
     let toplevel = run(loc, "git", &["rev-parse", "--show-toplevel"])
         .map_err(|_| anyhow!("esta pasta não é um repositório git"))?;
-    let branch = run(loc, "git", &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_else(|_| "main".into());
+    let mut branch = run(loc, "git", &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_else(|_| "main".into());
+    // No branch checked out (a tag, the middle of a rebase): "HEAD" is not a base tasks can
+    // start from or merge into. The repository's main branch is, when it can be told.
+    if branch.trim() == "HEAD" {
+        if let Some(main) = default_branch(loc) {
+            branch = main;
+        }
+    }
     // Windows git prints forward slashes; keep the Windows style for Windows projects.
     let toplevel = match loc {
         Location::Windows { .. } => toplevel.replace('/', "\\"),
         Location::Wsl { .. } | Location::Local { .. } => toplevel,
     };
     Ok(RepoInfo { toplevel, branch })
+}
+
+/// The repository's main branch: what `origin` calls its default, else `main` or `master` when
+/// one of them exists here.
+fn default_branch(loc: &Location) -> Option<String> {
+    let remote = run(loc, "git", &["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"])
+        .ok()
+        .and_then(|r| r.trim().strip_prefix("origin/").map(String::from))
+        .filter(|b| branch_exists(loc, b));
+    remote.or_else(|| ["main", "master"].into_iter().find(|b| branch_exists(loc, b)).map(String::from))
 }
 
 /// The branch checked out in a folder right now.
@@ -115,7 +132,7 @@ pub fn changes_many(loc: &Location, repos: &[(String, String, String)]) -> Vec<F
             // security agents on company machines kill the process tree of a script that prints
             // octal escapes (`printf '\036'`), a pattern malware uses to hide commands. Neither a
             // numstat line ("1\t2\tpath") nor a status line ("?? path") can start with "@raya ".
-            let script = r#"while [ $# -ge 3 ]; do d=$1; w=$2; b=$3; shift 3; git -C "$w" rev-parse --is-inside-work-tree >/dev/null 2>&1 || continue; mb=$(git -C "$w" merge-base "$b" HEAD 2>/dev/null) || mb=$b; echo "@raya repo $d"; git -C "$w" diff --numstat "$mb" 2>/dev/null; echo "@raya new"; git -C "$w" status --porcelain=v1 -uall 2>/dev/null; done; true"#;
+            let script = r#"while [ $# -ge 3 ]; do d=$1; w=$2; b=$3; shift 3; git -C "$w" rev-parse --is-inside-work-tree >/dev/null 2>&1 || continue; mb=$(git -C "$w" merge-base "$b" HEAD 2>/dev/null) || mb=$b; echo "@raya repo $d"; git -C "$w" -c core.quotepath=off diff --numstat "$mb" 2>/dev/null; echo "@raya new"; git -C "$w" -c core.quotepath=off status --porcelain=v1 -uall 2>/dev/null; done; true"#;
             let args: Vec<&str> = repos.iter().flat_map(|(d, w, b)| [d.as_str(), w.as_str(), b.as_str()]).collect();
             let Ok(out) = crate::exec::sh(loc, script, &args) else { return files };
             let (mut dir, mut untracked) = (String::new(), false);
@@ -129,13 +146,13 @@ pub fn changes_many(loc: &Location, repos: &[(String, String, String)]) -> Vec<F
                     continue;
                 } else if untracked {
                     if let Some(p) = line.strip_prefix("?? ") {
-                        files.push(FileChange { path: p.trim_matches('"').to_string(), added: None, removed: None, kind: "new".into(), repo: Some(dir.clone()) });
+                        files.push(FileChange { path: shown_path(p), added: None, removed: None, kind: "new".into(), repo: Some(dir.clone()) });
                     }
                 } else {
                     let mut parts = line.splitn(3, '\t');
                     if let (Some(a), Some(r), Some(p)) = (parts.next(), parts.next(), parts.next()) {
                         files.push(FileChange {
-                            path: p.to_string(),
+                            path: shown_path(p),
                             added: a.parse().ok(),
                             removed: r.parse().ok(),
                             kind: if a == "-" { "binary".into() } else { "changed".into() },
@@ -149,9 +166,27 @@ pub fn changes_many(loc: &Location, repos: &[(String, String, String)]) -> Vec<F
     files
 }
 
+/// A path as git lists it, made plain: the quotes git puts around odd names go, and a rename
+/// ("old => new", "src/{old => new}/file") becomes the new path.
+fn shown_path(listed: &str) -> String {
+    let p = listed.trim_matches('"');
+    if let (Some(open), Some(close)) = (p.find('{'), p.rfind('}')) {
+        if open < close {
+            if let Some((_, to)) = p[open + 1..close].split_once(" => ") {
+                return format!("{}{}{}", &p[..open], to, &p[close + 1..]).replace("//", "/");
+            }
+        }
+    }
+    match p.split_once(" => ") {
+        Some((_, to)) => to.to_string(),
+        None => p.to_string(),
+    }
+}
+
 /// Commits of the checked-out branch that `base` does not have.
-pub fn ahead(wt: &Location, base: &str) -> u32 {
-    run(wt, "git", &["rev-list", "--count", &format!("{base}..HEAD")]).ok().and_then(|n| n.trim().parse().ok()).unwrap_or(0)
+pub fn ahead(wt: &Location, base: &str) -> Result<u32> {
+    let n = run(wt, "git", &["rev-list", "--count", &format!("{base}..HEAD")])?;
+    n.trim().parse().map_err(|_| anyhow!("resposta inesperada do git: {n}"))
 }
 
 /// Turns a plain folder into a git repository with everything in it as the first commit.
@@ -170,7 +205,8 @@ pub fn worktree_add(repo: &Location, branch: &str, worktree: &str, base: &str) -
 }
 
 pub fn worktree_remove(repo: &Location, worktree: &str) -> Result<()> {
-    run(repo, "git", &["worktree", "remove", "--force", worktree])?;
+    // English messages whatever git's language: the caller looks for "is not a working tree".
+    run_env(repo, "git", &["worktree", "remove", "--force", worktree], &[("LC_ALL", "C")])?;
     let _ = run(repo, "git", &["worktree", "prune"]);
     Ok(())
 }
@@ -178,7 +214,7 @@ pub fn worktree_remove(repo: &Location, worktree: &str) -> Result<()> {
 /// A worktree on a branch that already exists. Git refuses when that branch is checked out
 /// somewhere else (often the main folder).
 pub fn worktree_checkout(repo: &Location, branch: &str, worktree: &str) -> Result<()> {
-    run(repo, "git", &["worktree", "add", worktree, branch]).map_err(|e| {
+    run_env(repo, "git", &["worktree", "add", worktree, branch], &[("LC_ALL", "C")]).map_err(|e| {
         if e.to_string().contains("already") {
             anyhow!("a branch {branch} já está aberta em outra pasta (talvez a principal). Troque a pasta principal de branch ou crie uma branch nova")
         } else {
@@ -191,7 +227,8 @@ pub fn worktree_checkout(repo: &Location, branch: &str, worktree: &str) -> Resul
 /// Local branches, most recently used first.
 pub fn branches(repo: &Location) -> Result<Vec<String>> {
     let out = run(repo, "git", &["branch", "--sort=-committerdate", "--format=%(refname:short)"])?;
-    Ok(out.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect())
+    // "(HEAD detached at abc123)" is listed too when no branch is checked out: not a branch.
+    Ok(out.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('(')).map(String::from).collect())
 }
 
 pub fn branch_exists(repo: &Location, branch: &str) -> bool {
@@ -223,8 +260,11 @@ pub struct FileChange {
 /// else (WSL falls back to the home folder) and answer with something meaningless.
 fn ensure_worktree(wt: &Location) -> Result<()> {
     let path = wt.path();
-    if !folder_exists(wt) {
+    if crate::exec::folder_gone(wt) {
         return Err(anyhow!("a pasta desta tarefa não existe mais ({path}). Apague a tarefa para tirá-la da lista"));
+    }
+    if !folder_exists(wt) {
+        return Err(anyhow!("não deu para acessar a pasta desta tarefa agora ({path}). O WSL pode estar parado ou iniciando: tente de novo"));
     }
     run(wt, "git", &["rev-parse", "--is-inside-work-tree"])
         .map_err(|_| anyhow!("a pasta desta tarefa não é mais um repositório git ({path})"))?;
@@ -240,13 +280,13 @@ pub fn changes(wt: &Location, base: &str) -> Result<Vec<FileChange>> {
     ensure_worktree(wt)?;
     let mb = merge_base(wt, base);
     let mut files = Vec::new();
-    for line in run(wt, "git", &["diff", "--numstat", &mb])?.lines() {
+    for line in run(wt, "git", &["-c", "core.quotepath=off", "diff", "--numstat", &mb])?.lines() {
         let mut parts = line.splitn(3, '\t');
         let (a, r, p) = (parts.next(), parts.next(), parts.next());
         if let (Some(a), Some(r), Some(p)) = (a, r, p) {
             let binary = a == "-";
             files.push(FileChange {
-                path: p.to_string(),
+                path: shown_path(p),
                 added: a.parse().ok(),
                 removed: r.parse().ok(),
                 kind: if binary { "binary".into() } else { "changed".into() },
@@ -254,9 +294,9 @@ pub fn changes(wt: &Location, base: &str) -> Result<Vec<FileChange>> {
             });
         }
     }
-    for line in run(wt, "git", &["status", "--porcelain=v1", "-uall"])?.lines() {
+    for line in run(wt, "git", &["-c", "core.quotepath=off", "status", "--porcelain=v1", "-uall"])?.lines() {
         if let Some(p) = line.strip_prefix("?? ") {
-            files.push(FileChange { path: p.trim_matches('"').to_string(), added: None, removed: None, kind: "new".into(), repo: None });
+            files.push(FileChange { path: shown_path(p), added: None, removed: None, kind: "new".into(), repo: None });
         }
     }
     Ok(files)
@@ -297,6 +337,7 @@ pub fn is_dirty(loc: &Location) -> Result<bool> {
 /// Merges the task branch into the base branch in the main checkout.
 pub fn merge_into_base(repo: &Location, wt: &Location, base: &str, branch: &str) -> Result<String> {
     ensure_worktree(wt)?;
+    on_branch(wt, branch)?;
     if is_dirty(wt)? {
         return Err(anyhow!(
             "a tarefa tem mudanças sem commit. Peça ao agente para fazer o commit (ou faça você) e tente de novo"
@@ -314,6 +355,18 @@ pub fn merge_into_base(repo: &Location, wt: &Location, base: &str, branch: &str)
         let _ = run(repo, "git", &["merge", "--abort"]);
         anyhow!("não deu para juntar (provável conflito) e a pasta principal ficou como estava. Traga a {base} para a branch da tarefa, resolva lá e tente de novo. ({e})")
     })
+}
+
+/// The task's folder must be on the task's branch: an agent that switched to another one has
+/// its commits there, and merging or pushing the task's branch would leave them out while
+/// saying it worked.
+pub fn on_branch(wt: &Location, branch: &str) -> Result<()> {
+    let current = run(wt, "git", &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
+    let current = current.trim();
+    if !current.is_empty() && current != branch {
+        return Err(anyhow!("a pasta da tarefa está na branch {current}, não na {branch}. Volte para a {branch} (ou leve os commits para ela) e tente de novo"));
+    }
+    Ok(())
 }
 
 /// For each branch: (commits of its own the base lacks, commits of the base it lacks). One git
@@ -387,6 +440,11 @@ pub enum SyncOutcome {
 /// merge: one that stops on conflicts is undone.
 pub fn merge_base_in(wt: &Location, base: &str) -> Result<SyncOutcome> {
     ensure_worktree(wt)?;
+    // A merge already under way there (the agent resolving conflicts, as it was asked to):
+    // starting another would fail, and undoing "it" would throw the agent's work away.
+    if run(wt, "git", &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok() {
+        return Err(anyhow!("a pasta da tarefa já está no meio de um merge (o agente pode estar resolvendo os conflitos). Espere terminar e tente de novo"));
+    }
     // English messages whatever the user's language, so "would be overwritten" is found.
     match run_env(wt, "git", &["merge", "--no-edit", base], &[("LC_ALL", "C")]) {
         Ok(_) => Ok(SyncOutcome::Merged),
@@ -407,6 +465,7 @@ pub fn merge_base_in(wt: &Location, base: &str) -> Result<SyncOutcome> {
 /// Pushes the branch and opens a pull request with the GitHub CLI.
 pub fn open_pr(wt: &Location, branch: &str, base: &str) -> Result<String> {
     ensure_worktree(wt)?;
+    on_branch(wt, branch)?;
     run(wt, "git", &["push", "-u", "origin", branch])?;
     run(wt, "gh", &["pr", "create", "--fill", "--base", base, "--head", branch])
         .map_err(|e| anyhow!("o push foi feito, mas não deu para abrir o PR com o gh: {e}"))
@@ -440,6 +499,17 @@ pub fn pr_json(wt: &Location, branch: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shows_plain_paths() {
+        assert_eq!(shown_path("src/a.ts"), "src/a.ts");
+        assert_eq!(shown_path("\"docs/meu arquivo.md\""), "docs/meu arquivo.md");
+        assert_eq!(shown_path("old.md => new.md"), "new.md");
+        assert_eq!(shown_path("src/{old => new}/file.ts"), "src/new/file.ts");
+        assert_eq!(shown_path("src/{ => sub}/file.ts"), "src/sub/file.ts");
+        assert_eq!(shown_path("src/{sub => }/file.ts"), "src/file.ts");
+        assert_eq!(shown_path("relatório.md"), "relatório.md");
+    }
 
     /// A throwaway repository on `main` with one commit, plus a worktree on `task`.
     fn repo(name: &str) -> (std::path::PathBuf, Location, Location) {

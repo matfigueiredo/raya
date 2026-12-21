@@ -419,6 +419,10 @@
             say(t("base.told", { task: tk.title, base: p.base_branch }));
           }
         }
+        for (const id of r.stopped ?? []) {
+          const tk = tasks.find((x) => x.id === id);
+          if (tk) tk.after = null;
+        }
         for (const id of r.ready) {
           const tk = tasks.find((x) => x.id === id);
           if (tk) startWaiting(tk, p);

@@ -21,7 +21,8 @@ pub struct SpawnSpec {
 
 struct Session {
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    /// Shared so a write does not hold the map of every terminal while it waits on this one.
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
 }
 
@@ -76,10 +77,17 @@ impl PtyManager {
         let writer = pair.master.take_writer()?;
         let killer = child.clone_killer();
 
-        self.sessions
-            .lock()
-            .unwrap()
-            .insert(id.to_string(), Session { master: pair.master, writer, killer });
+        {
+            let mut map = self.sessions.lock().unwrap();
+            map.insert(id.to_string(), Session { master: pair.master, writer: Arc::new(Mutex::new(writer)), killer });
+            // Closed while it was starting (the check above came before the kill): it ends now,
+            // instead of running with no tab.
+            if self.cancelled.lock().unwrap().remove(id) {
+                if let Some(s) = map.get_mut(id) {
+                    let _ = s.killer.kill();
+                }
+            }
+        }
 
         thread::Builder::new().name(format!("pty-read-{id}")).spawn(move || {
             let mut buf = vec![0u8; 32 * 1024];
@@ -95,18 +103,26 @@ impl PtyManager {
         let sid = id.to_string();
         thread::Builder::new().name(format!("pty-wait-{id}")).spawn(move || {
             let code = child.wait().ok().map(|s| s.exit_code());
-            // Dropping the session closes the master, which also ends the reader thread.
-            sessions.lock().unwrap().remove(&sid);
+            // Dropping the session closes the master, which also ends the reader thread on
+            // Windows. Taken out first: closing a pseudo console can wait for the programs still
+            // attached to it, and that must not hold the map every terminal shares.
+            let gone = sessions.lock().unwrap().remove(&sid);
+            drop(gone);
             on_exit(code);
         })?;
         Ok(())
     }
 
     pub fn write(&self, id: &str, data: &[u8]) -> Result<()> {
-        let mut map = self.sessions.lock().unwrap();
-        let s = map.get_mut(id).ok_or_else(|| anyhow!("terminal {id} is not open"))?;
-        s.writer.write_all(data)?;
-        s.writer.flush()?;
+        // A program that is not reading (a big paste into one that ignores stdin) blocks only
+        // this terminal's writes, not every terminal.
+        let writer = {
+            let map = self.sessions.lock().unwrap();
+            map.get(id).ok_or_else(|| anyhow!("terminal {id} is not open"))?.writer.clone()
+        };
+        let mut w = writer.lock().unwrap();
+        w.write_all(data)?;
+        w.flush()?;
         Ok(())
     }
 

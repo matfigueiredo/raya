@@ -178,15 +178,29 @@ pub fn notify_lead(app: &App, lead: &str) {
         Some(Agent::Claude) => {
             if let Ok((_, win)) = links::bus_dir(&loc, lead) {
                 let _ = std::fs::create_dir_all(&win);
-                let _ = std::fs::write(raya_core::exec::host_path(&win, "notice"), text);
+                let path = raya_core::exec::host_path(&win, "notice");
+                let before = std::fs::read_to_string(&path).unwrap_or_default();
+                let _ = std::fs::write(&path, with_lead_note(&before, &text));
             }
         }
         // The others have no such hook: the note is typed in once, when the agent is idle.
         Some(Agent::Codex | Agent::Gemini | Agent::Opencode | Agent::Copilot | Agent::Antigravity) => {
-            app.bus.lock().unwrap().notices.insert(lead.to_string(), format!("{text} (Just reply \"ok\"; no action needed now.)"));
+            let note = format!("{text} (Just reply \"ok\"; no action needed now.)");
+            let mut bus = app.bus.lock().unwrap();
+            let before = bus.notices.get(lead).cloned().unwrap_or_default();
+            bus.notices.insert(lead.to_string(), with_lead_note(&before, &note));
         }
         _ => {}
     }
+}
+
+/// The notes waiting for an agent, with the note about its links replaced by `note` (only the
+/// latest list of who it can reach matters). Anything else waiting, like "X was merged into
+/// main", stays.
+fn with_lead_note(before: &str, note: &str) -> String {
+    let mut lines: Vec<&str> = before.lines().filter(|l| !l.trim().is_empty() && !l.starts_with("[Raya] ")).collect();
+    lines.push(note);
+    lines.join("\n")
 }
 
 /// Tells a task's agent something. `now` false: Claude Code gets it along with the user's
