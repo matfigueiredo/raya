@@ -218,7 +218,7 @@
   const beforeMax: Record<string, Box> = {};
   let openPorts = $state<number[] | null>(null);
   /** Width of the canvas area (the window minus the sidebar; the right panel is hidden in canvas mode). */
-  const canvasW = () => Math.max(480, innerWidth - (sideOpen ? 272 : 0));
+  const canvasW = () => Math.max(480, innerWidth - (sideOpen ? sideW : 0));
 
   let en = $derived(i18n.lang === "en");
   let selectedTask = $derived(tasks.find((tk) => tk.id === selectedTaskId) ?? null);
@@ -1009,6 +1009,48 @@
     if (tab.taskId) selectedTaskId = tab.taskId;
   }
 
+  // ---------- The sidebar's width ----------
+  // Dragged at its right edge (long project names), kept between runs.
+  const SIDE_W_KEY = "raya.sideW";
+  const SIDE_W = 272;
+  const clampSide = (w: number) => (Number.isFinite(w) ? Math.round(Math.min(Math.min(520, innerWidth * 0.5), Math.max(220, w))) : SIDE_W);
+  let sideW = $state(clampSide(Number(localStorage.getItem(SIDE_W_KEY)) || SIDE_W));
+  let sideResizing = $state(false);
+  function saveSideW() {
+    try {
+      localStorage.setItem(SIDE_W_KEY, String(sideW));
+    } catch {}
+  }
+  function startSideDrag(e: PointerEvent) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    sideResizing = true;
+    const move = (ev: PointerEvent) => (sideW = clampSide(ev.clientX));
+    const up = () => {
+      sideResizing = false;
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+      removeEventListener("pointercancel", up);
+      removeEventListener("blur", up);
+      saveSideW();
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+    addEventListener("pointercancel", up);
+    addEventListener("blur", up);
+  }
+  function resetSideW() {
+    sideW = SIDE_W;
+    saveSideW();
+  }
+  function sideKey(e: KeyboardEvent) {
+    const step = e.key === "ArrowLeft" ? -16 : e.key === "ArrowRight" ? 16 : 0;
+    if (!step) return;
+    e.preventDefault();
+    sideW = clampSide(sideW + step);
+    saveSideW();
+  }
+
   function startSplitDrag(e: PointerEvent) {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -1697,8 +1739,8 @@
     </div>
   </header>
 
-  <div class="body">
-    <nav class="sidebar" class:closed={!sideOpen || mode === "lanes"} aria-label={t("side.projects")} inert={!sideOpen || mode === "lanes"}>
+  <div class="body" class:side-resizing={sideResizing}>
+    <nav class="sidebar" class:closed={!sideOpen || mode === "lanes"} style:--side-w="{sideW}px" aria-label={t("side.projects")} inert={!sideOpen || mode === "lanes"}>
       <div class="side-head">
         <span>{t("side.projects")}</span>
         <div class="side-head-btns">
@@ -1801,6 +1843,22 @@
         </button>
       </div>
     </nav>
+    {#if sideOpen && mode !== "lanes"}
+      <div
+        class="side-grip"
+        role="separator"
+        tabindex="0"
+        aria-orientation="vertical"
+        aria-label={t("side.resize")}
+        aria-valuenow={sideW}
+        aria-valuemin={220}
+        aria-valuemax={520}
+        use:tip={t("side.resizeTip")}
+        onpointerdown={startSideDrag}
+        ondblclick={resetSideW}
+        onkeydown={sideKey}
+      ></div>
+    {/if}
 
     <main class="center" class:lanes={mode === "lanes"} style="--dw:{drawerWc}px">
       {#if mode === "lanes"}
@@ -2705,7 +2763,7 @@
     min-height: 0;
   }
   .sidebar {
-    width: 272px;
+    width: var(--side-w, 272px);
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
@@ -2717,11 +2775,60 @@
       border-color 220ms var(--ease);
   }
   .sidebar > :global(*) {
-    min-width: 272px;
+    min-width: var(--side-w, 272px);
   }
   .sidebar.closed {
     width: 0;
     border-right-color: transparent;
+  }
+  /* The sidebar's right edge: dragged to make it wider or narrower. No width of its own. */
+  .side-grip {
+    position: relative;
+    width: 0;
+    flex-shrink: 0;
+    z-index: 6;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .side-grip::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -5px;
+    width: 9px;
+  }
+  .side-grip::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -1px;
+    width: 1px;
+    background: transparent;
+    transition: background-color 140ms var(--ease);
+  }
+  .side-grip:hover::after {
+    background: var(--line-2);
+    transition-delay: 250ms;
+  }
+  .side-grip:focus-visible::after,
+  .body.side-resizing .side-grip::after {
+    background: var(--mint);
+    transition-delay: 0s;
+  }
+  .side-grip:focus-visible {
+    outline: none;
+  }
+  .body.side-resizing {
+    cursor: col-resize;
+    user-select: none;
+  }
+  .body.side-resizing .sidebar {
+    transition: none;
+  }
+  .body.side-resizing .center {
+    pointer-events: none;
   }
   .side-toggle {
     margin-right: -6px;

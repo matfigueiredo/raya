@@ -264,7 +264,7 @@
   }
 </script>
 
-<Modal title={variant === "draft" ? t("new.draftTitle") : variant === "start" ? t("new.startTitle") : t("new.title")} width={640} onClose={close}>
+<Modal title={variant === "draft" ? t("new.draftTitle") : variant === "start" ? t("new.startTitle") : t("new.title")} width={940} onClose={close}>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <form onsubmit={submit} onkeydown={onKey}>
     <div class="where">
@@ -283,89 +283,16 @@
       {/if}
     </div>
 
+    <!-- Two columns when the window has room: what to do and where on the left, the agents
+         (the longest list) on the right, so everything fits without scrolling. -->
+    <div class="cols">
+      <div class="col">
     <div class="field-group">
       <label class="label" for="prompt">{t("new.prompt")}{#if variant !== "draft"} <span class="optional">{t("new.optional")}</span>{/if}</label>
       <!-- svelte-ignore a11y_autofocus -->
       <textarea id="prompt" aria-describedby="prompt-hint" class="field" rows="4" autofocus use:focusNow bind:value={prompt} placeholder={t("new.promptPh")}></textarea>
       <p class="hint" id="prompt-hint">{variant === "draft" ? t("new.draftHint") : t("new.promptHint")}</p>
     </div>
-
-    <div class="field-group">
-      <span class="label">{t("new.agent")}</span>
-      <div class="agents" role="radiogroup" aria-label={t("new.agent")}>
-        {#each agentIds as id (id)}
-          <div class="arow" class:on={agent === id} class:sep={id === "shell"}>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={agent === id}
-              class="arow-main"
-              class:missing={isMissing(id)}
-              disabled={install.state === "running" && id !== install.agent}
-              onclick={() => pick(id)}
-            >
-              <AgentMark agent={id} />
-              <span class="agent-text">
-                <span class="agent-name">{id === "shell" ? t("new.onlyTerminal") : agentLabel[id]}</span>
-                <small>{hint(id)}</small>
-              </span>
-              <span class="arow-end">
-                {#if install.state === "done" && install.agent === id}
-                  <span class="pill ok">{t("new.installed")}</span>
-                {:else if isMissing(id)}
-                  <span class="pill warn">{t("new.missing.tag")}</span>
-                {:else if id === settings.default_agent}
-                  <span class="pill">{t("new.default")}</span>
-                {/if}
-                <span class="radio" aria-hidden="true"></span>
-              </span>
-            </button>
-            {#if agent === id && variant !== "draft" && (isMissing(id) || (install.state !== "idle" && install.agent === id))}
-              <div class="arow-more" class:ok={install.state === "done"} role="status">
-                {#if install.state === "done"}
-                  <p class="install-msg"><strong>{t("new.missing.done", { agent: agentLabel[id] })}</strong></p>
-                {:else}
-                  <p class="install-msg">
-                    <strong>{install.state === "running" ? t("new.missing.installing", { agent: agentLabel[id] }) : t("new.missing.title", { agent: agentLabel[id], where: project.location.kind === "wsl" ? t("new.missing.wsl") : t("new.missing.here") })}</strong>
-                    {#if install.state === "failed"}{t("new.missing.failed", { agent: agentLabel[id] })}
-                    {:else if install.state === "idle" && noInstaller}{t("new.missing.noInstaller", { agent: agentLabel[id] })}
-                    {:else if install.state === "idle" && installCmd}{t("new.missing.body")}{/if}
-                  </p>
-                  {#if installCmd}
-                    <div class="cmd-row">
-                      <code>{installCmd}</code>
-                      <button type="button" class="btn ghost small" onclick={copyCmd}>
-                        {#if copied}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
-                        {:else}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></svg>{/if}
-                        {t("new.missing.copy")}
-                      </button>
-                    </div>
-                  {/if}
-                {/if}
-                {#if install.termId}
-                  <div class="install-term" class:ended={install.state !== "running"}>
-                    {#key install.termId}
-                      <Terminal termId={install.termId} visible={true} focus={install.state === "running"} start={(cols, rows, ch) => api.agentInstall(project.id, install.agent, install.termId!, cols, rows, ch)} onFailed={() => (install = { ...install, state: "failed" })} />
-                    {/key}
-                  </div>
-                {/if}
-              </div>
-            {/if}
-          </div>
-        {/each}
-      </div>
-    </div>
-
-    {#if variant === "new" && project.git && waitable.length}
-      <div class="field-group">
-        <label class="label" for="after">{t("new.when")}</label>
-        <select id="after" class="field" bind:value={after}>
-          <option value="">{t("new.when.now")}</option>
-          {#each waitable as w (w.id)}<option value={w.id}>{t("new.when.after", { task: w.title })}</option>{/each}
-        </select>
-        {#if waiting}<p class="hint">{t("new.when.hint", { task: waitable.find((w) => w.id === after)?.title ?? "", base: project.base_branch })}</p>{/if}
-      </div>
-    {/if}
 
     {#if hasGit(project) && !asDraft}
       <div class="field-group">
@@ -462,12 +389,93 @@
       <p class="hint plain">{t("new.plainHint")}</p>
     {/if}
 
+      </div>
+      <div class="col">
+    <div class="field-group">
+      <span class="label">{t("new.agent")}</span>
+      <div class="agents" role="radiogroup" aria-label={t("new.agent")}>
+        {#each agentIds as id (id)}
+          <div class="arow" class:on={agent === id} class:sep={id === "shell"}>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={agent === id}
+              class="arow-main"
+              class:missing={isMissing(id)}
+              disabled={install.state === "running" && id !== install.agent}
+              onclick={() => pick(id)}
+            >
+              <AgentMark agent={id} />
+              <span class="agent-text">
+                <span class="agent-name">{id === "shell" ? t("new.onlyTerminal") : agentLabel[id]}</span>
+                <small>{hint(id)}</small>
+              </span>
+              <span class="arow-end">
+                {#if install.state === "done" && install.agent === id}
+                  <span class="pill ok">{t("new.installed")}</span>
+                {:else if isMissing(id)}
+                  <span class="pill warn">{t("new.missing.tag")}</span>
+                {:else if id === settings.default_agent}
+                  <span class="pill">{t("new.default")}</span>
+                {/if}
+                <span class="radio" aria-hidden="true"></span>
+              </span>
+            </button>
+            {#if agent === id && variant !== "draft" && (isMissing(id) || (install.state !== "idle" && install.agent === id))}
+              <div class="arow-more" class:ok={install.state === "done"} role="status">
+                {#if install.state === "done"}
+                  <p class="install-msg"><strong>{t("new.missing.done", { agent: agentLabel[id] })}</strong></p>
+                {:else}
+                  <p class="install-msg">
+                    <strong>{install.state === "running" ? t("new.missing.installing", { agent: agentLabel[id] }) : t("new.missing.title", { agent: agentLabel[id], where: project.location.kind === "wsl" ? t("new.missing.wsl") : t("new.missing.here") })}</strong>
+                    {#if install.state === "failed"}{t("new.missing.failed", { agent: agentLabel[id] })}
+                    {:else if install.state === "idle" && noInstaller}{t("new.missing.noInstaller", { agent: agentLabel[id] })}
+                    {:else if install.state === "idle" && installCmd}{t("new.missing.body")}{/if}
+                  </p>
+                  {#if installCmd}
+                    <div class="cmd-row">
+                      <code>{installCmd}</code>
+                      <button type="button" class="btn ghost small" onclick={copyCmd}>
+                        {#if copied}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
+                        {:else}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></svg>{/if}
+                        {t("new.missing.copy")}
+                      </button>
+                    </div>
+                  {/if}
+                {/if}
+                {#if install.termId}
+                  <div class="install-term" class:ended={install.state !== "running"}>
+                    {#key install.termId}
+                      <Terminal termId={install.termId} visible={true} focus={install.state === "running"} start={(cols, rows, ch) => api.agentInstall(project.id, install.agent, install.termId!, cols, rows, ch)} onFailed={() => (install = { ...install, state: "failed" })} />
+                    {/key}
+                  </div>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        {/each}
+      </div>
+    </div>
+
+    {#if variant === "new" && project.git && waitable.length}
+      <div class="field-group">
+        <label class="label" for="after">{t("new.when")}</label>
+        <select id="after" class="field" bind:value={after}>
+          <option value="">{t("new.when.now")}</option>
+          {#each waitable as w (w.id)}<option value={w.id}>{t("new.when.after", { task: w.title })}</option>{/each}
+        </select>
+        {#if waiting}<p class="hint">{t("new.when.hint", { task: waitable.find((w) => w.id === after)?.title ?? "", base: project.base_branch })}</p>{/if}
+      </div>
+    {/if}
+
     {#if !asDraft && where === "own"}
       <label class="check">
         <input type="checkbox" bind:checked={installDeps} />
         {t("new.install")}
       </label>
     {/if}
+      </div>
+    </div>
 
     {#if error}<p class="error" role="alert">{error}</p>{/if}
 
@@ -486,6 +494,17 @@
     display: flex;
     flex-direction: column;
     gap: 20px;
+  }
+  .cols {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  .col {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    min-width: 0;
   }
   .where {
     display: flex;
@@ -864,11 +883,19 @@
     color: var(--red);
     user-select: text;
   }
+  /* Always in sight: when the window is too short for everything, the content scrolls behind
+     the buttons instead of pushing them off the screen. */
   .actions {
+    position: sticky;
+    bottom: -24px;
+    z-index: 3;
     display: flex;
     justify-content: flex-end;
     gap: 8px;
-    padding-top: 4px;
+    margin: -6px -26px -24px;
+    padding: 14px 26px 20px;
+    border-top: 1px solid var(--line);
+    background: var(--panel-2);
   }
   .actions .btn {
     height: 38px;
@@ -884,5 +911,33 @@
     border-color: rgba(11, 26, 18, 0.25);
     background: rgba(11, 26, 18, 0.12);
     color: var(--mint-ink);
+  }
+
+  /* Layout by window size: after the rules above, which these adjust. */
+  @media (min-width: 900px) {
+    .cols {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 26px;
+    }
+    /* The installer of a missing agent uses the column's whole width. */
+    .arow-more {
+      padding-left: 14px;
+    }
+  }
+  /* A short window: the same content, tighter, so the buttons stay in sight. */
+  @media (max-height: 720px) {
+    form {
+      gap: 14px;
+    }
+    .col {
+      gap: 14px;
+    }
+    textarea {
+      height: 78px;
+    }
+    .arow-main {
+      padding-top: 6px;
+      padding-bottom: 6px;
+    }
   }
 </style>
