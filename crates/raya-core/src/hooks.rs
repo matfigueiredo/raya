@@ -400,6 +400,7 @@ pub fn remove(loc: &Location) -> Result<()> {
             }
         }
     }
+    remove_skill(loc, &mut errors);
     for path in [opencode_plugin(loc), copilot_hooks(loc)].into_iter().flatten() {
         match std::fs::remove_file(&path) {
             Ok(()) => {}
@@ -414,6 +415,84 @@ pub fn remove(loc: &Location) -> Result<()> {
     }
 }
 
+/// The skill that tells an agent how to reach the agents linked to it in Raya. Without it an
+/// agent knows only the one-time note it got when the link was made, and a skill of another
+/// orchestrator installed on the same machine (Maestri, say) wins when the user asks "send
+/// this to the other agent". It applies only inside Raya's terminals (`RAYA_TASK_ID` set).
+pub const SKILL: &str = r#"---
+name: raya
+description: Talk to the other coding agents running in Raya - send one a request, ask it a question, wait for its answer, list who you can reach. Use it whenever RAYA_TASK_ID is set in the environment (a terminal opened by the Raya app) and the user asks you to message, ask, delegate to, wait for or check on another agent. Inside Raya, other agent orchestrators (Maestri and the like) cannot reach these agents.
+---
+
+# Raya: agents linked to this one
+
+You are running in a terminal of the Raya app (`$RAYA_TASK_ID` is set). The user links
+agents on Raya's canvas; the `raya` command reaches the ones linked to you, each working in
+its own branch and terminal. Use it for anything about other agents here, never another
+orchestrator's command or skill: those do not see Raya's agents.
+
+If `RAYA_TASK_ID` is not set, this skill does not apply.
+
+## Commands
+
+- `raya list`: the agents linked to you and what each is doing now.
+- `raya send <name> "request"`: delivers a message and returns at once.
+- `raya wait [name...]`: blocks until one of them finishes its turn (or needs the user), then
+  prints its final answer. Give the shell call a long timeout (600000 ms).
+- `raya ask <name> "question"`: send, then wait for that agent's answer.
+- `--max <seconds>` limits how long `wait` and `ask` block (default 540).
+- A message of `-` is read from stdin: `printf '%s' "$text" | raya send <name> -` keeps long
+  or multi-line text (Markdown, code) intact.
+
+Names come from `raya list` (with or without `@`). Only an agent's final answer comes back,
+so keep requests short and self-contained: say what to do and what to report.
+
+## If the command is not found
+
+`raya` lives in `~/.raya/bin` (on Windows `%USERPROFILE%\.raya\bin`, run through Git Bash),
+which Raya puts first on the terminal's PATH. Call it by that full path if your shell lost the
+PATH. A sandbox that hides the home folder hides it too: run `raya` outside the sandbox.
+"#;
+
+/// Raya's skill folders: `~/.agents/skills` (Codex, Gemini CLI, Antigravity, OpenCode, GitHub
+/// Copilot) and `~/.claude/skills` (Claude Code), as the app can write them.
+fn skill_files(loc: &Location) -> Result<Vec<String>> {
+    let home = home(loc)?;
+    Ok([".agents", ".claude"].iter().map(|d| host_path(&home, &format!("{d}/skills/raya/SKILL.md"))).collect())
+}
+
+/// Puts Raya's skill where the agents look for skills, on the project's side. Written only
+/// when missing or different (an older one is brought up to date; a file the user wrote
+/// there, without Raya's name in it, is left alone).
+pub fn install_skill(loc: &Location) -> Result<()> {
+    for path in skill_files(loc)? {
+        match std::fs::read_to_string(&path) {
+            Ok(text) if text == SKILL => continue,
+            Ok(text) if !text.contains("name: raya") => continue,
+            _ => write_atomic(&path, SKILL)?,
+        }
+    }
+    Ok(())
+}
+
+/// Takes Raya's skill out again (only a file that is Raya's own, and its folder once empty).
+fn remove_skill(loc: &Location, errors: &mut Vec<String>) {
+    let Ok(files) = skill_files(loc) else { return };
+    for path in files {
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        if !text.contains("name: raya") || !text.contains("RAYA_TASK_ID") {
+            continue;
+        }
+        if let Err(e) = std::fs::remove_file(&path) {
+            errors.push(format!("{path}: {e}"));
+            continue;
+        }
+        if let Some(dir) = std::path::Path::new(&path).parent() {
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
+}
+
 /// Every side Raya may have put hooks on: this machine, plus the WSL distros in use.
 pub fn known_locations(distros: &[String]) -> Vec<Location> {
     let mut out = vec![if cfg!(windows) { Location::Windows { path: String::new() } } else { Location::Local { path: String::new() } }];
@@ -424,6 +503,16 @@ pub fn known_locations(distros: &[String]) -> Vec<Location> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_skill_says_when_it_applies() {
+        let front = SKILL.strip_prefix("---\n").and_then(|s| s.split_once("\n---\n")).map(|(f, _)| f).unwrap();
+        assert!(front.lines().any(|l| l == "name: raya"));
+        let desc = front.lines().find_map(|l| l.strip_prefix("description: ")).unwrap();
+        // Agents keep descriptions short and refuse some characters (Claude Code: < and >).
+        assert!(desc.len() < 1024 && !desc.contains(['<', '>', ':']), "{desc}");
+        assert!(desc.contains("RAYA_TASK_ID") && SKILL.contains("raya send") && SKILL.contains("raya wait"));
+    }
 
     #[test]
     fn gemini_merge_keeps_the_users_settings() {

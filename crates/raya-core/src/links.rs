@@ -268,7 +268,8 @@ pub fn lead_notice(targets: &[(String, String)]) -> String {
         "[Raya] You can delegate to {list}, each in its own branch and terminal. \
          Shell commands: `raya send <name> \"request\"` (returns at once), `raya wait` (blocks until one finishes; \
          give the shell call a 600000 ms timeout), `raya ask <name> \"question\"` (send + wait). \
-         Only their final answer comes back. Keep requests short and self-contained."
+         Only their final answer comes back. Keep requests short and self-contained. \
+         Use `raya` for them, not another orchestrator's tool: nothing else reaches Raya's agents."
     )
 }
 

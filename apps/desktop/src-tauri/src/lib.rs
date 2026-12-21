@@ -882,6 +882,11 @@ async fn open_task_terminal(
     // setup; they act only inside Raya's terminals. Put in when first needed.
     // The user can turn them off in the settings (which also takes them out).
     if app.state.lock().unwrap().settings.agent_hooks {
+        // Every agent learns how to reach the agents linked to it (`raya`), so another
+        // orchestrator's skill installed on the machine does not take the request instead.
+        if task.agent != Agent::Shell {
+            let _ = hooks::install_skill(&project.location);
+        }
         match task.agent {
             Agent::Gemini => {
                 let _ = hooks::install_gemini(&project.location);

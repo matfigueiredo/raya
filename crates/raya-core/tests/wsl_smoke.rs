@@ -167,3 +167,25 @@ fn wsl_folder_of_repositories() {
     assert_eq!(gone.trim(), "ok");
     let _ = wsl_sh(&distro, r#"rm -rf "$1" "$HOME/raya/raya-smoke-multi""#, &[&folder]);
 }
+
+/// The `raya` skill lands where the agents look (`~/.agents/skills` and `~/.claude/skills`),
+/// is left as it is the second time, and other skills there are not touched.
+#[test]
+#[ignore]
+fn wsl_raya_skill() {
+    let distro = exec::wsl_distros().into_iter().next().expect("no WSL distro");
+    let loc = Location::Wsl { distro: distro.clone(), path: String::new() };
+    let list = |dir: &str| exec::wsl_sh(&distro, r#"ls -1 "$HOME/$1" 2>/dev/null | sort | tr '\n' ' '"#, &[dir]).unwrap();
+    let before = (list(".agents/skills"), list(".claude/skills"));
+    raya_core::hooks::install_skill(&loc).unwrap();
+    let stamp = exec::wsl_sh(&distro, r#"stat -c %Y "$HOME/.agents/skills/raya/SKILL.md""#, &[]).unwrap();
+    raya_core::hooks::install_skill(&loc).unwrap();
+    for dir in [".agents/skills", ".claude/skills"] {
+        let text = exec::wsl_sh(&distro, r#"cat "$HOME/$1/raya/SKILL.md""#, &[dir]).unwrap();
+        assert!(text.starts_with("---\nname: raya\n"), "{dir}: {text}");
+    }
+    assert_eq!(exec::wsl_sh(&distro, r#"stat -c %Y "$HOME/.agents/skills/raya/SKILL.md""#, &[]).unwrap(), stamp);
+    // Only Raya's own skill goes away again.
+    exec::wsl_sh(&distro, r#"for d in .agents .claude; do rm -f "$HOME/$d/skills/raya/SKILL.md"; rmdir "$HOME/$d/skills/raya"; done"#, &[]).unwrap();
+    assert_eq!((list(".agents/skills"), list(".claude/skills")), before);
+}
