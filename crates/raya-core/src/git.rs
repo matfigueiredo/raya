@@ -110,22 +110,27 @@ pub fn changes_many(loc: &Location, repos: &[(String, String, String)]) -> Vec<F
             }
         }
         Location::Wsl { .. } | Location::Local { .. } => {
-            // Per repository: a line "\x1e<dir>", its numstat lines, a line "\x1f", then its
-            // untracked files.
-            let script = r#"while [ $# -ge 3 ]; do d=$1; w=$2; b=$3; shift 3; cd "$w" 2>/dev/null && git rev-parse --is-inside-work-tree >/dev/null 2>&1 || continue; mb=$(git merge-base "$b" HEAD 2>/dev/null || echo "$b"); printf '\036%s\n' "$d"; git diff --numstat "$mb" 2>/dev/null; printf '\037\n'; git status --porcelain=v1 -uall 2>/dev/null | sed -n 's/^?? //p'; done; true"#;
+            // Per repository: a line "@raya repo <dir>", its numstat lines, a line "@raya new",
+            // then its `git status` lines (the untracked ones are kept). Plain-text markers only:
+            // security agents on company machines kill the process tree of a script that prints
+            // octal escapes (`printf '\036'`), a pattern malware uses to hide commands. Neither a
+            // numstat line ("1\t2\tpath") nor a status line ("?? path") can start with "@raya ".
+            let script = r#"while [ $# -ge 3 ]; do d=$1; w=$2; b=$3; shift 3; git -C "$w" rev-parse --is-inside-work-tree >/dev/null 2>&1 || continue; mb=$(git -C "$w" merge-base "$b" HEAD 2>/dev/null) || mb=$b; echo "@raya repo $d"; git -C "$w" diff --numstat "$mb" 2>/dev/null; echo "@raya new"; git -C "$w" status --porcelain=v1 -uall 2>/dev/null; done; true"#;
             let args: Vec<&str> = repos.iter().flat_map(|(d, w, b)| [d.as_str(), w.as_str(), b.as_str()]).collect();
             let Ok(out) = crate::exec::sh(loc, script, &args) else { return files };
             let (mut dir, mut untracked) = (String::new(), false);
             for line in out.lines() {
-                if let Some(d) = line.strip_prefix('\u{1e}') {
+                if let Some(d) = line.strip_prefix("@raya repo ") {
                     dir = d.to_string();
                     untracked = false;
-                } else if line == "\u{1f}" {
+                } else if line == "@raya new" {
                     untracked = true;
                 } else if dir.is_empty() || line.is_empty() {
                     continue;
                 } else if untracked {
-                    files.push(FileChange { path: line.trim_matches('"').to_string(), added: None, removed: None, kind: "new".into(), repo: Some(dir.clone()) });
+                    if let Some(p) = line.strip_prefix("?? ") {
+                        files.push(FileChange { path: p.trim_matches('"').to_string(), added: None, removed: None, kind: "new".into(), repo: Some(dir.clone()) });
+                    }
                 } else {
                     let mut parts = line.splitn(3, '\t');
                     if let (Some(a), Some(r), Some(p)) = (parts.next(), parts.next(), parts.next()) {
