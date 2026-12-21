@@ -1563,7 +1563,25 @@
     <nav class="sidebar" class:closed={!sideOpen || mode === "lanes"} aria-label={t("side.projects")} inert={!sideOpen || mode === "lanes"}>
       <div class="side-head">
         <span>{t("side.projects")}</span>
-        <button class="icon-btn" aria-label={t("side.addProject")} use:tip={t("side.addProject")} onclick={() => (addingProject = true)}>{@render plus(14)}</button>
+        <div class="side-head-btns">
+          {#if projects.length > 1}
+            {@const anyOpen = projects.some((p) => !collapsed[p.id])}
+            <button
+              class="icon-btn"
+              aria-label={anyOpen ? t("side.collapseAll") : t("side.expandAll")}
+              use:tip={anyOpen ? t("side.collapseAll") : t("side.expandAll")}
+              onclick={() => {
+                const close = anyOpen;
+                projects.forEach((p) => (collapsed[p.id] = close));
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                {#if anyOpen}<path d="M7 20l5-5 5 5M7 4l5 5 5-5" />{:else}<path d="M7 15l5 5 5-5M7 9l5-5 5 5" />{/if}
+              </svg>
+            </button>
+          {/if}
+          <button class="icon-btn" aria-label={t("side.addProject")} use:tip={t("side.addProject")} onclick={() => (addingProject = true)}>{@render plus(14)}</button>
+        </div>
       </div>
 
       <div class="projects">
@@ -2631,10 +2649,20 @@
     letter-spacing: 0.08em;
     color: var(--muted);
   }
+  .side-head-btns {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
   .projects {
     flex: 1;
     overflow-y: auto;
     padding: 0 8px;
+  }
+  /* The list scrolls, so a focus ring drawn outside a row would be cut at its edges: here it
+     goes inside. */
+  .projects :focus-visible {
+    outline-offset: -2px;
   }
   .empty-side {
     margin: 4px 8px;
