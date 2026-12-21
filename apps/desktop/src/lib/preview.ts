@@ -107,6 +107,18 @@ export const previewOutput = [
   `\x1b[33m◐\x1b[0m ${L("Criando", "Creating")} src/checkout/PixQrCode.tsx …\r\n`,
 ].join("");
 
+// The notes the preview's project folder holds.
+const notes = new Map<string, string>([
+  ["README.md", L("# Loja\n\nCheckout com Pix e cartão.\n", "# Shop\n\nCheckout with Pix and cards.\n")],
+  [
+    "plano.md",
+    L(
+      "# Plano do checkout\n\n## Para hoje\n- Webhook do gateway com `assinatura` validada\n- **Testes** de ponta a ponta\n- [x] Revisar o `README` com o agente\n- [ ] Abrir o PR\n\n> Perguntar ao time sobre o prazo.\n\nDocs: https://docs.example.com/pix\n",
+      "# Checkout plan\n\n## Today\n- Gateway webhook with a validated `signature`\n- End-to-end **tests**\n- [x] Review the `README` with the agent\n- [ ] Open the PR\n\n> Ask the team about the deadline.\n\nDocs: https://docs.example.com/pix\n",
+    ),
+  ],
+]);
+
 if (isPreview) {
   mockWindows("main");
   mockIPC((cmd, args) => {
@@ -201,6 +213,39 @@ if (isPreview) {
         const bytes = args as unknown as Uint8Array;
         (window as unknown as { __voiceBytes?: number }).__voiceBytes = bytes.byteLength;
         return L("Cria um endpoint de webhook no backend e depois abre um pull request.", "Add a webhook endpoint to the backend, then open a pull request.");
+      }
+      // Notes: files kept in memory, two already in the folder.
+      case "md_create": {
+        const base = (args as { base: string }).base;
+        let name = `${base}.md`;
+        for (let n = 2; notes.has(name); n++) name = `${base}-${n}.md`;
+        notes.set(name, "");
+        return { name, path: `/home/dev/shop-web/${name}` };
+      }
+      case "md_list":
+        return [...notes.keys()].sort().map((name) => ({ name, path: `/home/dev/shop-web/${name}` }));
+      case "md_read":
+        return { text: notes.get((args as { name: string }).name) ?? "", stamp: "1" };
+      case "md_write": {
+        const a = args as { name: string; text: string; expected: string | null };
+        // `window.__conflict`: the next save finds the file written by someone else.
+        const w = window as unknown as { __conflict?: boolean };
+        if (w.__conflict && a.expected !== null) throw "MD_CHANGED";
+        notes.set(a.name, a.text);
+        (window as unknown as { __notes?: Map<string, string> }).__notes = notes;
+        return null;
+      }
+      case "md_rename": {
+        const a = args as { from: string; to: string };
+        if (notes.has(a.to)) throw "MD_EXISTS";
+        notes.set(a.to, notes.get(a.from) ?? "");
+        notes.delete(a.from);
+        return { name: a.to, path: `/home/dev/shop-web/${a.to}` };
+      }
+      case "md_discard_if_empty": {
+        const n = (args as { name: string }).name;
+        if (notes.get(n) === "") notes.delete(n);
+        return null;
       }
       case "board_set_columns":
       case "task_pr_status":

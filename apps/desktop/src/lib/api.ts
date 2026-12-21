@@ -211,6 +211,12 @@ export interface StartOptions {
   in_project?: boolean;
 }
 
+/** A note: its file name, and where it is as the task's terminal names it. */
+export interface MdFile {
+  name: string;
+  path: string;
+}
+
 export const api = {
   getState: () => invoke<StateView>("get_state"),
   addProject: (path: string, distro: string | null, mode: "init" | "plain" | null = null) =>
@@ -276,6 +282,16 @@ export const api = {
   /** Audio (32-bit float, mono, 16 kHz) to text. */
   voiceTranscribe: (samples: Float32Array, lang: string) =>
     invoke<string>("voice_transcribe", new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength), { headers: { "x-lang": lang } }),
+  /** Markdown notes in a task's folder (or the project's): a new one is `<base>.md`, or `<base>-2.md`... */
+  mdCreate: (projectId: string, taskId: string | null, base: string) => invoke<MdFile>("md_create", { projectId, taskId, base }),
+  mdList: (projectId: string, taskId: string | null) => invoke<MdFile[]>("md_list", { projectId, taskId }),
+  /** The note's text and a stamp of when it was written. */
+  mdRead: (projectId: string, taskId: string | null, name: string) => invoke<{ text: string; stamp: string | null }>("md_read", { projectId, taskId, name }),
+  /** Saves; with `expected` (the stamp last seen), refuses with MD_CHANGED if someone wrote it since. */
+  mdWrite: (projectId: string, taskId: string | null, name: string, text: string, expected: string | null) =>
+    invoke<string | null>("md_write", { projectId, taskId, name, text, expected }),
+  mdRename: (projectId: string, taskId: string | null, from: string, to: string) => invoke<MdFile>("md_rename", { projectId, taskId, from, to }),
+  mdDiscardIfEmpty: (projectId: string, taskId: string | null, name: string) => invoke<void>("md_discard_if_empty", { projectId, taskId, name }),
   /** Saves a pasted image on the project's side; answers its path there. */
   pasteImage: (projectId: string, bytes: Uint8Array, ext: string) => invoke<string>("paste_image", bytes, { headers: { "x-project": projectId, "x-ext": ext } }),
   stopWaiting: (taskId: string) => invoke<Task>("task_stop_waiting", { taskId }),

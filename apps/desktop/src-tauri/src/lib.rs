@@ -1,5 +1,6 @@
 mod bus;
 mod memory;
+mod md;
 mod voice;
 
 use raya_core::board;
@@ -1834,7 +1835,13 @@ pub fn run() {
             voice::voice_state,
             voice::voice_download,
             voice::voice_remove,
-            voice::voice_transcribe
+            voice::voice_transcribe,
+            md::md_create,
+            md::md_list,
+            md::md_read,
+            md::md_write,
+            md::md_rename,
+            md::md_discard_if_empty
         ])
         .build(tauri::generate_context!())
         .expect("error while building Raya")

@@ -9,12 +9,13 @@
   import { Channel } from "@tauri-apps/api/core";
   import { Recorder, MAX_SECONDS } from "./lib/voice.svelte";
   import TerminalView from "./lib/Terminal.svelte";
+  import MarkdownView, { whileRenaming } from "./lib/MarkdownView.svelte";
   import NewTaskDialog from "./lib/NewTaskDialog.svelte";
   import AddProjectDialog from "./lib/AddProjectDialog.svelte";
   import DiffModal from "./lib/DiffModal.svelte";
   import SettingsDialog from "./lib/SettingsDialog.svelte";
   import CommandPalette, { type PaletteItem } from "./lib/CommandPalette.svelte";
-  import { api, agentLabel, baseName, errorText, hasGit, isMulti, locationLabel, shellPath, type ClaudeUsage, type Column, type FileChange, type LinkLogEntry, type LinkView, type Project, type Status, type Task } from "./lib/api";
+  import { api, agentLabel, baseName, errorText, hasGit, isMulti, locationLabel, shellPath, type ClaudeUsage, type Column, type FileChange, type LinkLogEntry, type LinkView, type MdFile, type Project, type Status, type Task } from "./lib/api";
   import { settings } from "./lib/settings.svelte";
   import { isPreview } from "./lib/env";
   import { i18n, t, listOf } from "./lib/i18n.svelte";
@@ -25,12 +26,14 @@
 
   interface Tab {
     id: string;
-    kind: "agent" | "shell";
+    kind: "agent" | "shell" | "md";
     taskId: string | null;
     projectId: string;
     title: string;
     alive: boolean;
     start: (cols: number, rows: number, ch: Channel<unknown>) => Promise<void>;
+    /** A Markdown note instead of a terminal: its file, and whether this tab made it. */
+    md?: { name: string; path: string; fresh: boolean };
   }
   interface Box {
     x: number;
@@ -156,6 +159,112 @@
   }
   const voiceKeys = "Ctrl+Shift+Space";
   /** The backend answers voice failures with a code: the message is the window's, in its language. */
+  // Markdown notes beside the terminals (the "+" menu, Ctrl+Shift+M).
+  let newMenu = $state<{ top: number; left: number; files: MdFile[] | null } | null>(null);
+  let renaming = $state<{ id: string; value: string } | null>(null);
+
+  function noteError(e: unknown) {
+    const code = errorText(e).trim();
+    const known: Record<string, Parameters<typeof t>[0]> = {
+      MD_NAME: "md.errName",
+      MD_EXISTS: "md.errExists",
+      MD_GONE: "md.errGone",
+      MD_IO: "md.errIo",
+      MD_NOT_STARTED: "md.errNotStarted",
+      MD_ENCODING: "md.errEncoding",
+    };
+    say(known[code] ? t(known[code]) : code, true);
+  }
+
+  /** The folder a new note or terminal goes in: the selected task's, or the project's own. */
+  function noteHome() {
+    const project = selectedProject;
+    if (!project) return null;
+    return { project, taskId: selectedTask && selectedTask.project_id === project.id ? selectedTask.id : null };
+  }
+
+  /** Opens a note in a tab: `file` when it exists, else a new `notas.md` (or `notas-2.md`...). */
+  async function openNote(file?: MdFile) {
+    newMenu = null;
+    const home = noteHome();
+    if (!home) {
+      addingProject = true;
+      return;
+    }
+    const { project, taskId } = home;
+    try {
+      const f = file ?? (await api.mdCreate(project.id, taskId, t("md.base")));
+      // The same file in any tab (a project's note and a task that works in the project folder
+      // share it): that tab, not a second one writing over it.
+      const open = tabs.find((tb) => tb.kind === "md" && tb.md?.path === f.path);
+      if (open) {
+        setActive(open.id);
+        return;
+      }
+      const id = nextTermId();
+      tabs.push({ id, kind: "md", taskId, projectId: project.id, title: f.name, alive: true, start: async () => {}, md: { name: f.name, path: f.path, fresh: !file } });
+      setActive(id);
+      if (mode === "canvas") ensureBox(id);
+    } catch (e) {
+      noteError(e);
+    }
+  }
+
+  function toggleNewMenu(e: MouseEvent) {
+    if (newMenu) {
+      newMenu = null;
+      return;
+    }
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    newMenu = { top: r.bottom + 6, left: Math.max(8, Math.min(r.left, innerWidth - 308)), files: null };
+  }
+
+  async function listNotes() {
+    const home = noteHome();
+    if (!home || !newMenu) return;
+    try {
+      const files = await api.mdList(home.project.id, home.taskId);
+      if (newMenu) newMenu.files = files;
+    } catch (e) {
+      newMenu = null;
+      noteError(e);
+    }
+  }
+
+  // The menu closes on a click elsewhere or Escape.
+  $effect(() => {
+    if (!newMenu) return;
+    const away = (e: PointerEvent) => {
+      if (!(e.target as HTMLElement).closest?.(".new-menu, .new-btn")) newMenu = null;
+    };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && (newMenu = null);
+    window.addEventListener("pointerdown", away, true);
+    window.addEventListener("keydown", esc, true);
+    return () => {
+      window.removeEventListener("pointerdown", away, true);
+      window.removeEventListener("keydown", esc, true);
+    };
+  });
+
+  /** A note's new name: the file is renamed on disk, its words saved first. */
+  async function renameNote(tab: Tab, value: string) {
+    renaming = null;
+    if (!tab.md) return;
+    let to = value.trim();
+    if (!to) return;
+    if (!/\.md$/i.test(to)) to += ".md";
+    if (to === tab.md.name) return;
+    try {
+      await whileRenaming(tab.id, async () => {
+        const f = await api.mdRename(tab.projectId, tab.taskId, tab.md!.name, to);
+        tab.md = { name: f.name, path: f.path, fresh: false };
+        tab.title = f.name;
+      });
+    } catch (e) {
+      noteError(e);
+    }
+  }
+
   function voiceError(e: unknown) {
     const code = errorText(e).trim();
     const known: Record<string, Parameters<typeof t>[0]> = {
@@ -408,7 +517,8 @@
       }
     });
   });
-  let runningAgents = $derived(tabs.filter((tb) => tb.kind === "agent" && tb.alive).length);
+  // Agents at work right now: an open terminal alone (idle, or waiting for you) is not one.
+  let runningAgents = $derived(new Set(tabs.filter((tb) => tb.kind === "agent" && tb.alive && tb.taskId && statusOf(tb.taskId) === "working").map((tb) => tb.taskId)).size);
   let laneWorking = $derived(tasks.filter((tk) => statuses[tk.id] === "working").length);
   let laneWaiting = $derived(tasks.filter((tk) => statuses[tk.id] === "waiting").length);
   let waitingCount = $derived(laneWaiting);
@@ -1505,6 +1615,7 @@
     act("new-task", t("side.newTask"), () => newTask(mode === "lanes" ? boardProject : selectedProject), "Ctrl+Shift+N");
     // In Raias a terminal opens beside the task whose panel is open (as the shortcut does).
     if (mode !== "lanes" || drawerTask) act("terminal", t("pal.newTerminal"), () => openShell(), "Ctrl+Shift+T");
+    if (mode !== "lanes" || drawerTask) act("note", t("pal.newNote"), () => openNote(), "Ctrl+Shift+M");
     act("add-project", t("side.addProject"), () => (addingProject = true));
     const toMode: Record<Mode, string> = { lanes: t("pal.toLanes"), tabs: t("pal.toTabs"), canvas: t("pal.toCanvas") };
     for (const m of MODES) if (m !== mode) act(`mode-${m}`, toMode[m], () => setMode(m));
@@ -1577,6 +1688,8 @@
       } else if (k === "t") {
         // In Raias a shell opens beside the task whose panel is open; with no panel there is nowhere to show it.
         if (mode !== "lanes" || drawerTask) openShell();
+      } else if (k === "m") {
+        if (mode !== "lanes" || drawerTask) openNote();
       } else if (k === "w" && activeTabId && (mode !== "lanes" || drawerTask)) closeTab(activeTabId);
       else if (k === "d" && mode === "tabs") toggleSplit();
       else if (k === " " && !e.repeat) toggleVoice();
@@ -2111,15 +2224,38 @@
             {@const st = tab.taskId ? statusOf(tab.taskId) : null}
             {@const side = pair ? pair.indexOf(tab.id) : -1}
             <div class="tab" data-tab={tab.id} class:active={shown(tab.id)} class:half={side >= 0 && tab.id !== activeTabId} role="presentation" in:fly={{ y: 6, duration: d(180), easing: cubicOut }}>
-              <button role="tab" aria-selected={tab.id === activeTabId} class="tab-btn" onclick={() => selectTab(tab)}>
-                {#if tab.kind === "agent"}<span class="dot {st}"></span>{:else}<span class="mono prompt-ico">&gt;_</span>{/if}
-                <span class="tab-title" class:dead={!tab.alive}>{tab.title}</span>
-                {#if side >= 0}<span class="tab-side">{@render splitIcon(14, side as 0 | 1)}<span class="sr-only">{side === 0 ? t("tabs.leftHalf") : t("tabs.rightHalf")}</span></span>{/if}
-              </button>
+              {#if renaming?.id === tab.id}
+                <!-- A field can't sit inside the tab's button: renaming takes the button's place. -->
+                <div class="tab-btn renaming">
+                  <span class="mono md-ico">MD</span>
+                  <input
+                    class="tab-rename mono"
+                    aria-label={t("md.rename")}
+                    bind:value={renaming.value}
+                    {@attach (el: HTMLInputElement) => {
+                      // After the note's own focus, which the double-click also asked for.
+                      const id = setTimeout(() => (el.focus(), el.select()), 60);
+                      return () => clearTimeout(id);
+                    }}
+                    onkeydown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === "Enter") renameNote(tab, renaming?.value ?? "");
+                      else if (e.key === "Escape") renaming = null;
+                    }}
+                    onblur={() => renaming?.id === tab.id && renameNote(tab, renaming.value)}
+                  />
+                </div>
+              {:else}
+                <button role="tab" aria-selected={tab.id === activeTabId} class="tab-btn" onclick={() => selectTab(tab)} ondblclick={() => tab.md && (renaming = { id: tab.id, value: tab.md.name.replace(/\.md$/i, "") })}>
+                  {#if tab.kind === "agent"}<span class="dot {st}"></span>{:else if tab.kind === "md"}<span class="mono md-ico">MD</span>{:else}<span class="mono prompt-ico">&gt;_</span>{/if}
+                  <span class="tab-title" class:dead={!tab.alive}>{tab.title}</span>
+                  {#if side >= 0}<span class="tab-side">{@render splitIcon(14, side as 0 | 1)}<span class="sr-only">{side === 0 ? t("tabs.leftHalf") : t("tabs.rightHalf")}</span></span>{/if}
+                </button>
+              {/if}
               <button class="tab-x" aria-label={t("tabs.close")} onclick={() => closeTab(tab.id)}>{@render xIcon()}</button>
             </div>
           {/each}
-          <button class="icon-btn" aria-label={t("tabs.newTerminal")} use:tip={`${t("tabs.newTerminal")} · Ctrl+Shift+T`} onclick={() => openShell()}>{@render plus(14)}</button>
+          <button class="icon-btn new-btn" class:open={!!newMenu} aria-label={t("tabs.new")} aria-haspopup="menu" aria-expanded={!!newMenu} use:tip={t("tabs.new")} onclick={toggleNewMenu}>{@render plus(14)}</button>
           {#if stripTabs.length}
             <div class="strip-end">
               <div class="voice-wrap">
@@ -2203,7 +2339,7 @@
               onfocusin={() => focusHalf(tab)}
             >
               <div class="card-head" role="presentation" onpointerdown={(e) => startDrag(e, tab.id, () => boxes[tab.id], (b) => (boxes[tab.id] = b))} ondblclick={() => toggleMax(tab.id, () => boxes[tab.id], (b) => (boxes[tab.id] = b))}>
-                {#if tab.kind === "agent"}<span class="dot {st}"></span>{:else}<span class="mono prompt-ico">&gt;_</span>{/if}
+                {#if tab.kind === "agent"}<span class="dot {st}"></span>{:else if tab.kind === "md"}<span class="mono md-ico">MD</span>{:else}<span class="mono prompt-ico">&gt;_</span>{/if}
                 <span class="card-title">{tab.title}</span>
                 {#if tab.kind === "agent" && isLinked(tab.taskId)}<span class="who mono">{at(tab.taskId ?? "")}</span>{/if}
                 {#if tab.kind === "agent" && isLead(tab.taskId)}<span class="lead-badge">{t("link.lead")}</span>{/if}
@@ -2211,6 +2347,20 @@
                 <button class="tab-x" aria-label={t("tabs.close")} onpointerdown={(e) => e.stopPropagation()} onclick={() => closeTab(tab.id)}>{@render xIcon()}</button>
               </div>
               <div class="pane-body">
+                {#if tab.kind === "md" && tab.md}
+                  <MarkdownView
+                    tabId={tab.id}
+                    projectId={tab.projectId}
+                    taskId={tab.taskId}
+                    name={tab.md.name}
+                    path={tab.md.path}
+                    fresh={tab.md.fresh}
+                    visible={mode === "canvas" || (mode === "tabs" ? shown(tab.id) : tab.id === activeTabId && !!drawerTask)}
+                    focus={tab.id === activeTabId && (mode !== "lanes" || !!drawerTask)}
+                    refocus={focusTick}
+                    onError={noteError}
+                  />
+                {:else}
                 <TerminalView
                   termId={tab.id}
                   visible={mode === "canvas" || (mode === "tabs" ? shown(tab.id) : tab.id === activeTabId && !!drawerTask)}
@@ -2225,6 +2375,7 @@
                       return "";
                     })}
                 />
+                {/if}
               </div>
               <div class="resize" role="presentation" onpointerdown={(e) => startDrag(e, tab.id, () => boxes[tab.id], (b) => (boxes[tab.id] = b), "se")}></div>
             </div>
@@ -2663,6 +2814,29 @@
   />
 {/if}
 <!-- Outside the tab strip, which scrolls sideways and would cut it off. -->
+{#if newMenu}
+  <div class="new-menu" role="menu" aria-label={t("tabs.new")} style:top="{newMenu.top}px" style:left="{newMenu.left}px">
+    {#if newMenu.files === null}
+      <button type="button" role="menuitem" onclick={() => ((newMenu = null), openShell())}>
+        <span class="mono prompt-ico">&gt;_</span>{t("tabs.newTerminal")}<kbd class="mono">Ctrl+Shift+T</kbd>
+      </button>
+      <button type="button" role="menuitem" onclick={() => openNote()}>
+        <span class="mono md-ico">MD</span>{t("md.new")}<kbd class="mono">Ctrl+Shift+M</kbd>
+      </button>
+      <div class="menu-sep"></div>
+      <button type="button" role="menuitem" onclick={listNotes}>
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M4 1.8h5.2L12.5 5v9.2H4z" /><path d="M9 1.8V5h3.5" /></svg>{t("md.open")}
+      </button>
+    {:else}
+      <div class="menu-head">{t("md.inFolder")}</div>
+      {#each newMenu.files as f (f.name)}
+        <button type="button" role="menuitem" onclick={() => openNote(f)}><span class="mono md-ico">MD</span><span class="menu-name">{f.name}</span></button>
+      {:else}
+        <p class="menu-empty">{t("md.none")}</p>
+      {/each}
+    {/if}
+  </div>
+{/if}
 {#if voice.phase === "offer" || voice.phase === "downloading"}
   <div class="voice-pop" role="dialog" aria-label={t("voice.offerTitle")} style:top="{voicePop.top}px" style:right="{voicePop.right}px">
     <strong>{t("voice.offerTitle")}</strong>
@@ -3694,6 +3868,106 @@
   }
   .prompt-ico {
     font-size: 11px;
+    color: var(--muted);
+  }
+  .md-ico {
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--blue-text);
+    border: 1px solid #33445f;
+    border-radius: 4px;
+    padding: 2px 3px;
+    flex-shrink: 0;
+  }
+  .tab-btn.renaming {
+    cursor: default;
+  }
+  .tab-rename {
+    width: 130px;
+    font-size: 12px;
+    padding: 2px 6px;
+    border: 1px solid var(--mint);
+    border-radius: 5px;
+    background: var(--bg);
+    color: var(--text);
+    outline: none;
+  }
+  .new-btn.open {
+    background: var(--raised);
+    color: var(--text);
+  }
+  .new-menu {
+    position: fixed;
+    z-index: 40;
+    width: 300px;
+    max-height: min(420px, 70vh);
+    overflow-y: auto;
+    padding: 6px;
+    border: 1px solid var(--line-2);
+    border-radius: 12px;
+    background: var(--panel-2);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  }
+  .new-menu button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--text-2);
+    font: 13px var(--ui-font);
+    text-align: left;
+    cursor: pointer;
+  }
+  .new-menu button:hover,
+  .new-menu button:focus-visible {
+    background: var(--raised);
+    color: var(--text);
+    outline: none;
+  }
+  .new-menu button > :first-child {
+    width: 22px;
+    text-align: center;
+    flex-shrink: 0;
+    color: var(--muted);
+  }
+  .new-menu button > .md-ico:first-child {
+    width: auto;
+    margin: 0 2px;
+    color: var(--blue-text);
+  }
+  .new-menu kbd {
+    margin-left: auto;
+    font-size: 10.5px;
+    color: var(--muted);
+    border: 1px solid var(--line-2);
+    border-radius: 5px;
+    padding: 1px 5px;
+  }
+  .menu-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .menu-sep {
+    height: 1px;
+    margin: 5px 4px;
+    background: var(--line);
+  }
+  .menu-head {
+    padding: 6px 10px 4px;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .menu-empty {
+    margin: 4px 10px 8px;
+    font-size: 12.5px;
     color: var(--muted);
   }
   .tab-x {
