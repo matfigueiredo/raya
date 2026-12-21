@@ -64,94 +64,119 @@
   );
 </script>
 
-<Modal title={t("set.title")} width={560} onClose={cancel}>
-  <div class="grid">
-    <label class="label" for="lang">{t("set.language")}</label>
-    <select id="lang" class="field" bind:value={draft.language}>
-      <option value="auto">{t("set.lang.auto")}</option>
-      <option value="pt">Português (Brasil)</option>
-      <option value="en">English</option>
-    </select>
+<Modal title={t("set.title")} width={920} onClose={cancel}>
+  <!-- Two columns when the window has room (how Raya looks and new tasks on the left, what it
+       does in the background on the right), one on a narrow window; the buttons stay in sight. -->
+  <div class="cols">
+    <div class="col">
+      <section>
+        <h2>{t("set.secLook")}</h2>
+        <div class="grid">
+          <label class="label" for="lang">{t("set.language")}</label>
+          <select id="lang" class="field" bind:value={draft.language}>
+            <option value="auto">{t("set.lang.auto")}</option>
+            <option value="pt">Português (Brasil)</option>
+            <option value="en">English</option>
+          </select>
 
-    <label class="label" for="ui">{t("set.uiFont")}</label>
-    <select id="ui" class="field" bind:value={draft.ui_font}>
-      {#each uiFonts as f (f)}<option value={f}>{f === "system" ? t("set.system") : f}</option>{/each}
-    </select>
+          <label class="label" for="ui">{t("set.uiFont")}</label>
+          <select id="ui" class="field" bind:value={draft.ui_font}>
+            {#each uiFonts as f (f)}<option value={f}>{f === "system" ? t("set.system") : f}</option>{/each}
+          </select>
 
-    <label class="label" for="tf">{t("set.termFont")}</label>
-    <select id="tf" class="field" bind:value={draft.term_font}>
-      {#each termFonts as f (f)}<option value={f}>{f}</option>{/each}
-    </select>
+          <label class="label" for="tf">{t("set.termFont")}</label>
+          <select id="tf" class="field" bind:value={draft.term_font}>
+            {#each termFonts as f (f)}<option value={f}>{f}</option>{/each}
+          </select>
 
-    <label class="label" for="ts">{t("set.termSize")}</label>
-    <div class="size">
-      <input id="ts" type="range" min="10" max="20" step="1" bind:value={draft.term_font_size} />
-      <span class="mono">{draft.term_font_size}px</span>
+          <label class="label" for="ts">{t("set.termSize")}</label>
+          <div class="size">
+            <input id="ts" type="range" min="10" max="20" step="1" bind:value={draft.term_font_size} />
+            <span class="mono">{draft.term_font_size}px</span>
+          </div>
+
+          <div class="preview mono" style="font-family: {termFontStack(draft.term_font)}; font-size: {draft.term_font_size}px" aria-label={t("set.preview")}>
+            <span class="g">●</span> Editando src/api/payments.ts <span class="g">+48</span> <span class="r">−6</span><br />
+            <span class="a">◐</span> npm test -- payments<br />
+            0O 1lI {"{} [] => !== <="}
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>{t("set.secTasks")}</h2>
+        <div class="grid">
+          <label class="label" for="agent">{t("set.defaultAgent")}</label>
+          <select id="agent" class="field" bind:value={draft.default_agent}>
+            {#each agents as a (a)}<option value={a}>{a === "shell" ? t("new.onlyTerminal") : agentLabel[a]}</option>{/each}
+          </select>
+        </div>
+        <div class="toggles">
+          <div class="toggle">
+            <span id="t-deps">{t("set.installDeps")}</span>
+            <button type="button" class="switch" role="switch" aria-checked={draft.install_deps} aria-labelledby="t-deps" onclick={() => (draft.install_deps = !draft.install_deps)}></button>
+          </div>
+        </div>
+      </section>
     </div>
 
-    <div class="preview mono" style="font-family: {termFontStack(draft.term_font)}; font-size: {draft.term_font_size}px" aria-label={t("set.preview")}>
-      <span class="g">●</span> Editando src/api/payments.ts <span class="g">+48</span> <span class="r">−6</span><br />
-      <span class="a">◐</span> npm test -- payments<br />
-      0O 1lI {"{} [] => !== <="}
-    </div>
+    <div class="col">
+      <section>
+        <h2>{t("set.secBehavior")}</h2>
+        <div class="toggles">
+          <div class="toggle">
+            <span id="t-notif">{t("set.notifications")}<small>{t("set.notificationsHint")}</small></span>
+            <button type="button" class="switch" role="switch" aria-checked={draft.notifications} aria-labelledby="t-notif" onclick={() => (draft.notifications = !draft.notifications)}></button>
+          </div>
+          <div class="toggle">
+            <span id="t-hooks">{t("set.agentHooks")}<small>{t("set.agentHooksHint")}</small></span>
+            <button type="button" class="switch" role="switch" aria-checked={draft.agent_hooks} aria-labelledby="t-hooks" onclick={() => (draft.agent_hooks = !draft.agent_hooks)}></button>
+          </div>
+          <div class="toggle">
+            <span id="t-usage">{t("set.claudeUsage")}<small>{t("set.claudeUsageHint")}</small></span>
+            <button type="button" class="switch" role="switch" aria-checked={draft.claude_usage} aria-labelledby="t-usage" onclick={() => (draft.claude_usage = !draft.claude_usage)}></button>
+          </div>
+          <div class="toggle" class:hidden={updater.store}>
+            <span id="t-auto">{t("set.autoUpdate")}<small>{t("set.autoUpdateHint")}</small></span>
+            <button type="button" class="switch" role="switch" aria-checked={draft.auto_update} aria-labelledby="t-auto" onclick={() => (draft.auto_update = !draft.auto_update)}></button>
+          </div>
+        </div>
+      </section>
 
-    <label class="label" for="agent">{t("set.defaultAgent")}</label>
-    <select id="agent" class="field" bind:value={draft.default_agent}>
-      {#each agents as a (a)}<option value={a}>{a === "shell" ? t("new.onlyTerminal") : agentLabel[a]}</option>{/each}
-    </select>
-  </div>
-
-  <div class="toggles">
-    <div class="toggle">
-      <span id="t-deps">{t("set.installDeps")}</span>
-      <button type="button" class="switch" role="switch" aria-checked={draft.install_deps} aria-labelledby="t-deps" onclick={() => (draft.install_deps = !draft.install_deps)}></button>
+      <section>
+        <h2>{t("set.secApp")}</h2>
+        <div class="rows">
+          {#if voiceModel?.model}
+            <div class="updates">
+              <div>
+                <strong>{t("set.voice")}</strong>
+                <span>{t(voiceModel.model === "light" ? "set.voiceLight" : "set.voiceBalanced", { mb: voiceModel.size_mb })}</span>
+              </div>
+              <button type="button" class="btn" onclick={removeVoice}>{t("set.voiceRemove")}</button>
+            </div>
+          {/if}
+          <div class="updates">
+            <div>
+              <strong>{t("set.updates")}</strong>
+              <span>
+                {t("set.version", { v: updater.current || "—" })}
+                {#if updater.phase === "uptodate"} · {t("set.upToDate")}{/if}
+                {#if updater.phase === "error"} · <span class="err">{t("set.updateError")}</span>{/if}
+              </span>
+            </div>
+            {#if updater.store}
+              <span class="store-note">{t("set.storeUpdates")}</span>
+            {:else if updater.available}
+              <button type="button" class="btn primary" onclick={installUpdate}>{t("upd.update")} {updater.available.version}</button>
+            {:else}
+              <button type="button" class="btn" disabled={updater.phase === "checking"} onclick={checkNow}>
+                {updater.phase === "checking" ? t("set.checking") : t("set.check")}
+              </button>
+            {/if}
+          </div>
+        </div>
+      </section>
     </div>
-    <div class="toggle">
-      <span id="t-notif">{t("set.notifications")}<small>{t("set.notificationsHint")}</small></span>
-      <button type="button" class="switch" role="switch" aria-checked={draft.notifications} aria-labelledby="t-notif" onclick={() => (draft.notifications = !draft.notifications)}></button>
-    </div>
-    <div class="toggle">
-      <span id="t-hooks">{t("set.agentHooks")}<small>{t("set.agentHooksHint")}</small></span>
-      <button type="button" class="switch" role="switch" aria-checked={draft.agent_hooks} aria-labelledby="t-hooks" onclick={() => (draft.agent_hooks = !draft.agent_hooks)}></button>
-    </div>
-    <div class="toggle">
-      <span id="t-usage">{t("set.claudeUsage")}<small>{t("set.claudeUsageHint")}</small></span>
-      <button type="button" class="switch" role="switch" aria-checked={draft.claude_usage} aria-labelledby="t-usage" onclick={() => (draft.claude_usage = !draft.claude_usage)}></button>
-    </div>
-    <div class="toggle" class:hidden={updater.store}>
-      <span id="t-auto">{t("set.autoUpdate")}<small>{t("set.autoUpdateHint")}</small></span>
-      <button type="button" class="switch" role="switch" aria-checked={draft.auto_update} aria-labelledby="t-auto" onclick={() => (draft.auto_update = !draft.auto_update)}></button>
-    </div>
-  </div>
-
-  {#if voiceModel?.model}
-    <div class="updates">
-      <div>
-        <strong>{t("set.voice")}</strong>
-        <span>{t(voiceModel.model === "light" ? "set.voiceLight" : "set.voiceBalanced", { mb: voiceModel.size_mb })}</span>
-      </div>
-      <button type="button" class="btn" onclick={removeVoice}>{t("set.voiceRemove")}</button>
-    </div>
-  {/if}
-
-  <div class="updates">
-    <div>
-      <strong>{t("set.updates")}</strong>
-      <span>
-        {t("set.version", { v: updater.current || "—" })}
-        {#if updater.phase === "uptodate"} · {t("set.upToDate")}{/if}
-        {#if updater.phase === "error"} · <span class="err">{t("set.updateError")}</span>{/if}
-      </span>
-    </div>
-    {#if updater.store}
-      <span class="store-note">{t("set.storeUpdates")}</span>
-    {:else if updater.available}
-      <button type="button" class="btn primary" onclick={installUpdate}>{t("upd.update")} {updater.available.version}</button>
-    {:else}
-      <button type="button" class="btn" disabled={updater.phase === "checking"} onclick={checkNow}>
-        {updater.phase === "checking" ? t("set.checking") : t("set.check")}
-      </button>
-    {/if}
   </div>
 
   <div class="actions">
@@ -161,9 +186,38 @@
 </Modal>
 
 <style>
+  .cols {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+  .col {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    min-width: 0;
+  }
+  section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  h2 {
+    margin: 0;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .rows {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
   .grid {
     display: grid;
-    grid-template-columns: 200px minmax(0, 1fr);
+    grid-template-columns: 150px minmax(0, 1fr);
     gap: 12px 16px;
     align-items: center;
   }
@@ -257,13 +311,36 @@
   .err {
     color: var(--red);
   }
+  /* Always in sight: on a short window the settings scroll behind the buttons. */
   .actions {
+    position: sticky;
+    bottom: -24px;
+    z-index: 3;
     display: flex;
     justify-content: flex-end;
     gap: 8px;
+    margin: -6px -26px -24px;
+    padding: 14px 26px 20px;
+    border-top: 1px solid var(--line);
+    background: var(--panel-2);
   }
   .actions .btn {
     height: 38px;
     min-width: 88px;
+  }
+  @media (min-width: 900px) {
+    .cols {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 26px;
+    }
+  }
+  @media (max-height: 720px) {
+    .preview {
+      padding: 8px 12px;
+      line-height: 1.45;
+    }
+    .toggle {
+      padding: 9px 12px;
+    }
   }
 </style>
