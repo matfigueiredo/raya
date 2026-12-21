@@ -22,7 +22,7 @@ fn wsl_task_roundtrip() {
     let loc = Location::Wsl { distro: distro.clone(), path: repo.clone() };
     let info = git::repo_info(&loc).unwrap();
     assert_eq!(info.toplevel, repo);
-    let project = Project { id: "p".into(), name: "raya-smoke-repo".into(), location: loc.clone(), base_branch: info.branch, git: true, board: Default::default() };
+    let project = Project { id: "p".into(), name: "raya-smoke-repo".into(), location: loc.clone(), base_branch: info.branch, git: true, board: Default::default(), repos: vec![] };
 
     let input = NewTask {
         project_id: "p".into(),
@@ -101,7 +101,7 @@ fn wsl_plain_folder_and_init() {
     assert!(git::repo_info(&loc).is_err(), "should not be a repo yet");
 
     // Plain mode: a task works in the folder itself and removing it touches nothing.
-    let project = Project { id: "p".into(), name: "plain".into(), location: loc.clone(), base_branch: String::new(), git: false, board: Default::default() };
+    let project = Project { id: "p".into(), name: "plain".into(), location: loc.clone(), base_branch: String::new(), git: false, board: Default::default(), repos: vec![] };
     let input = NewTask { project_id: "p".into(), prompt: "tarefa".into(), agent: Agent::Shell, branch: None, existing_branch: false, install_deps: false, draft: false, in_project: false, after: None };
     let task = tasks::create_task(&AppState::default(), &project, &input).unwrap();
     assert_eq!(task.worktree, dir);
@@ -113,4 +113,57 @@ fn wsl_plain_folder_and_init() {
     let info = git::repo_info(&loc).unwrap();
     println!("branch after init: {}", info.branch);
     wsl_sh(&distro, r#"rm -rf "$1""#, &[&dir]).unwrap();
+}
+
+/// A folder in WSL that groups repositories: found with one `wsl.exe`, a task gets a worktree
+/// of each plus the loose top files, and deleting it leaves the folder as it was.
+#[test]
+#[ignore]
+fn wsl_folder_of_repositories() {
+    let distro = exec::wsl_distros().into_iter().next().expect("no WSL distro");
+    let home = exec::wsl_home(&distro).unwrap();
+    let folder = format!("{home}/raya-smoke-multi");
+    wsl_sh(
+        &distro,
+        r#"rm -rf "$1" "$HOME/raya/raya-smoke-multi" && mkdir -p "$1/docs" && cd "$1" && echo rules > CLAUDE.md && for r in front:main back:dev; do d=${r%%:*}; b=${r#*:}; mkdir "$d" && (cd "$d" && git init -q -b "$b" && git config user.email t@t && git config user.name t && echo hi > a.txt && echo S=1 > .env && printf '.env\n' > .gitignore && git add a.txt .gitignore && git commit -qm init); done"#,
+        &[&folder],
+    )
+    .unwrap();
+    let loc = Location::Wsl { distro: distro.clone(), path: folder.clone() };
+    let repos = git::sub_repos(&loc).unwrap();
+    let found: Vec<(&str, &str)> = repos.iter().map(|r| (r.dir.as_str(), r.base_branch.as_str())).collect();
+    assert_eq!(found, vec![("back", "dev"), ("front", "main")]);
+    let project = Project { id: "p".into(), name: "raya-smoke-multi".into(), location: loc.clone(), base_branch: String::new(), git: false, board: Default::default(), repos };
+
+    let input = NewTask { project_id: "p".into(), prompt: "Relatório semanal".into(), agent: Agent::Shell, branch: None, existing_branch: false, install_deps: false, draft: false, in_project: false, after: None };
+    let task = tasks::create_task(&AppState::default(), &project, &input).unwrap();
+    assert_eq!(task.worktree, format!("{home}/raya/raya-smoke-multi/relatorio-semanal/raya-smoke-multi"));
+    let check = wsl_sh(
+        &distro,
+        r#"cd "$1" && test -f CLAUDE.md && test ! -e docs && test -f front/.env && git -C front rev-parse --abbrev-ref HEAD && git -C back rev-parse --abbrev-ref HEAD"#,
+        &[&task.worktree],
+    )
+    .unwrap();
+    assert_eq!(check.lines().collect::<Vec<_>>(), vec!["raya/relatorio-semanal", "raya/relatorio-semanal"]);
+
+    // A change in back shows up there, against back's own base.
+    wsl_sh(&distro, r#"cd "$1/back" && echo more >> a.txt"#, &[&task.worktree]).unwrap();
+    let back = tasks::task_repos(&project, &task).into_iter().find(|r| r.dir == "back").unwrap();
+    assert!(git::changes(&back.wt, &back.base).unwrap().iter().any(|c| c.path == "a.txt" && c.added == Some(1)));
+    // All repositories at once, in one shell: the same answer, marked with each repository.
+    wsl_sh(&distro, r#"cd "$1/front" && echo new > b.txt"#, &[&task.worktree]).unwrap();
+    let repos: Vec<(String, String, String)> = tasks::task_repos(&project, &task).into_iter().map(|r| (r.dir, r.wt.path().to_string(), r.base)).collect();
+    let all = git::changes_many(&loc, &repos);
+    assert!(all.iter().any(|c| c.repo.as_deref() == Some("back") && c.path == "a.txt" && c.added == Some(1)), "{all:?}");
+    assert!(all.iter().any(|c| c.repo.as_deref() == Some("front") && c.path == "b.txt" && c.kind == "new"), "{all:?}");
+    assert_eq!(all.len(), 2);
+
+    // The terminal opens in the task's folder, the one that holds both copies.
+    let launch = tasks::task_launch(&project, &task, false, false).unwrap();
+    assert!(launch.args.windows(2).any(|w| w[0] == "--cd" && w[1] == task.worktree), "{:?}", launch.args);
+
+    tasks::remove_task(&project, &task).unwrap();
+    let gone = wsl_sh(&distro, r#"test ! -e "$1" && test ! -e "$(dirname "$1")" && test -f "$2/back/a.txt" && echo ok"#, &[&task.worktree, &folder]).unwrap();
+    assert_eq!(gone.trim(), "ok");
+    let _ = wsl_sh(&distro, r#"rm -rf "$1" "$HOME/raya/raya-smoke-multi""#, &[&folder]);
 }

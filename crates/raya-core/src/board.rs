@@ -217,6 +217,7 @@ mod tests {
             base_branch: "main".into(),
             git: true,
             board: Board::default(),
+            repos: vec![],
         }
     }
 
@@ -241,6 +242,7 @@ mod tests {
             pr: None,
             in_project: false,
             after: None,
+            repos: vec![],
         }
     }
 

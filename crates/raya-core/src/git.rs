@@ -2,7 +2,7 @@
 //! and on Linux).
 
 use crate::exec::{folder_exists, run, run_env};
-use crate::model::Location;
+use crate::model::{Location, SubRepo};
 use anyhow::{anyhow, Result};
 use serde::Serialize;
 
@@ -31,6 +31,122 @@ pub fn current_branch(loc: &Location) -> Result<String> {
         return Err(anyhow!("a pasta do projeto não está em nenhuma branch agora (HEAD solto). Faça checkout de uma branch e tente de novo"));
     }
     Ok(b)
+}
+
+/// Repositories directly inside a folder that is not one itself (`front/`, `back/`…), each with
+/// the branch checked out there. Only one level down; hidden folders and `node_modules` are
+/// skipped, and so are repositories with no commit yet or no branch checked out. Sorted by
+/// name. One `wsl.exe` for the whole look on WSL. None: the folder could not be read (WSL
+/// starting, say), which is not the same as "no repositories".
+pub fn sub_repos(loc: &Location) -> Option<Vec<SubRepo>> {
+    let mut found: Vec<SubRepo> = match loc {
+        Location::Wsl { .. } | Location::Local { .. } => {
+            let script = r#"cd "$1" || exit 3; for d in */; do d=${d%/}; case "$d" in node_modules|'*') continue;; esac; [ -e "$d/.git" ] || continue; b=$(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null) || continue; printf '%s\t%s\n' "$d" "$b"; done; true"#;
+            crate::exec::sh(loc, script, &[loc.path()])
+                .ok()?
+                .lines()
+                .filter_map(|l| l.split_once('\t'))
+                .map(|(d, b)| SubRepo { dir: d.to_string(), base_branch: b.trim().to_string() })
+                .collect()
+        }
+        Location::Windows { path } => std::fs::read_dir(path)
+            .ok()?
+            .flatten()
+            .filter(|e| e.path().is_dir() && e.path().join(".git").exists())
+            .filter_map(|e| {
+                let dir = e.file_name().to_string_lossy().to_string();
+                if dir.starts_with('.') || dir == "node_modules" {
+                    return None;
+                }
+                let at = loc.with_path(e.path().to_string_lossy().to_string());
+                let b = run(&at, "git", &["rev-parse", "--abbrev-ref", "HEAD"]).ok()?;
+                Some(SubRepo { dir, base_branch: b.trim().to_string() })
+            })
+            .collect(),
+    };
+    found.retain(|r| !r.dir.starts_with('.') && !r.base_branch.is_empty() && r.base_branch != "HEAD");
+    found.sort_by_key(|r| r.dir.to_lowercase());
+    // A folder full of unrelated repositories (~/code) is not one project made of a few.
+    if found.len() > MAX_SUB_REPOS {
+        found.clear();
+    }
+    Some(found)
+}
+
+/// At most this many repositories make a project that groups several.
+pub const MAX_SUB_REPOS: usize = 12;
+
+/// Which of these folders (inside `loc`) still hold a repository (`<dir>/.git` is there). One
+/// `wsl.exe` on WSL.
+pub fn still_repos(loc: &Location, dirs: &[String]) -> Vec<String> {
+    if dirs.is_empty() {
+        return vec![];
+    }
+    match loc {
+        Location::Windows { path } | Location::Local { path } => {
+            dirs.iter().filter(|d| std::path::Path::new(path).join(d.as_str()).join(".git").exists()).cloned().collect()
+        }
+        Location::Wsl { distro, path } => {
+            let script = r#"cd "$1" || exit 0; shift; for d in "$@"; do [ -e "$d/.git" ] && printf '%s\n' "$d"; done; true"#;
+            let mut args = vec![path.as_str()];
+            args.extend(dirs.iter().map(String::as_str));
+            crate::exec::wsl_sh(distro, script, &args).map(|out| out.lines().map(String::from).collect()).unwrap_or_else(|_| dirs.to_vec())
+        }
+    }
+}
+
+/// Every change of several checkouts at once (in a folder that groups repositories): one
+/// shell for all of them on WSL and Linux, instead of five git runs per repository. Each
+/// entry: (repository folder name, checkout path, base branch). A checkout that cannot be read
+/// is left out.
+pub fn changes_many(loc: &Location, repos: &[(String, String, String)]) -> Vec<FileChange> {
+    let mut files = Vec::new();
+    match loc {
+        Location::Windows { .. } => {
+            for (dir, wt, base) in repos {
+                if let Ok(list) = changes(&loc.with_path(wt.clone()), base) {
+                    files.extend(list.into_iter().map(|c| FileChange { repo: Some(dir.clone()), ..c }));
+                }
+            }
+        }
+        Location::Wsl { .. } | Location::Local { .. } => {
+            // Per repository: a line "\x1e<dir>", its numstat lines, a line "\x1f", then its
+            // untracked files.
+            let script = r#"while [ $# -ge 3 ]; do d=$1; w=$2; b=$3; shift 3; cd "$w" 2>/dev/null && git rev-parse --is-inside-work-tree >/dev/null 2>&1 || continue; mb=$(git merge-base "$b" HEAD 2>/dev/null || echo "$b"); printf '\036%s\n' "$d"; git diff --numstat "$mb" 2>/dev/null; printf '\037\n'; git status --porcelain=v1 -uall 2>/dev/null | sed -n 's/^?? //p'; done; true"#;
+            let args: Vec<&str> = repos.iter().flat_map(|(d, w, b)| [d.as_str(), w.as_str(), b.as_str()]).collect();
+            let Ok(out) = crate::exec::sh(loc, script, &args) else { return files };
+            let (mut dir, mut untracked) = (String::new(), false);
+            for line in out.lines() {
+                if let Some(d) = line.strip_prefix('\u{1e}') {
+                    dir = d.to_string();
+                    untracked = false;
+                } else if line == "\u{1f}" {
+                    untracked = true;
+                } else if dir.is_empty() || line.is_empty() {
+                    continue;
+                } else if untracked {
+                    files.push(FileChange { path: line.trim_matches('"').to_string(), added: None, removed: None, kind: "new".into(), repo: Some(dir.clone()) });
+                } else {
+                    let mut parts = line.splitn(3, '\t');
+                    if let (Some(a), Some(r), Some(p)) = (parts.next(), parts.next(), parts.next()) {
+                        files.push(FileChange {
+                            path: p.to_string(),
+                            added: a.parse().ok(),
+                            removed: r.parse().ok(),
+                            kind: if a == "-" { "binary".into() } else { "changed".into() },
+                            repo: Some(dir.clone()),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    files
+}
+
+/// Commits of the checked-out branch that `base` does not have.
+pub fn ahead(wt: &Location, base: &str) -> u32 {
+    run(wt, "git", &["rev-list", "--count", &format!("{base}..HEAD")]).ok().and_then(|n| n.trim().parse().ok()).unwrap_or(0)
 }
 
 /// Turns a plain folder into a git repository with everything in it as the first commit.
@@ -93,6 +209,9 @@ pub struct FileChange {
     pub removed: Option<u32>,
     /// "changed", "new" (untracked) or "binary".
     pub kind: String,
+    /// In a project that groups repositories: the repository's folder (`path` is inside it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
 }
 
 /// A task's folder must still exist and be a git checkout; otherwise git would run somewhere
@@ -126,21 +245,35 @@ pub fn changes(wt: &Location, base: &str) -> Result<Vec<FileChange>> {
                 added: a.parse().ok(),
                 removed: r.parse().ok(),
                 kind: if binary { "binary".into() } else { "changed".into() },
+                repo: None,
             });
         }
     }
     for line in run(wt, "git", &["status", "--porcelain=v1", "-uall"])?.lines() {
         if let Some(p) = line.strip_prefix("?? ") {
-            files.push(FileChange { path: p.trim_matches('"').to_string(), added: None, removed: None, kind: "new".into() });
+            files.push(FileChange { path: p.trim_matches('"').to_string(), added: None, removed: None, kind: "new".into(), repo: None });
         }
     }
     Ok(files)
 }
 
 pub fn diff(wt: &Location, base: &str) -> Result<String> {
+    diff_in(wt, base, "")
+}
+
+/// The diff with `prefix` (a repository's folder, like "front/") in front of every path, so the
+/// diffs of several repositories read as one.
+pub fn diff_in(wt: &Location, base: &str, prefix: &str) -> Result<String> {
     ensure_worktree(wt)?;
     let mb = merge_base(wt, base);
-    let mut text = run(wt, "git", &["diff", "--no-color", &mb])?;
+    let (src, dst) = (format!("--src-prefix=a/{prefix}"), format!("--dst-prefix=b/{prefix}"));
+    let mut text = run(wt, "git", &["diff", "--no-color", &src, &dst, &mb])?;
+    cut_diff(&mut text);
+    Ok(text)
+}
+
+/// Diffs too large to show are cut, with a note.
+pub fn cut_diff(text: &mut String) {
     const LIMIT: usize = 400_000;
     if text.len() > LIMIT {
         let mut cut = LIMIT;
@@ -150,7 +283,6 @@ pub fn diff(wt: &Location, base: &str) -> Result<String> {
         text.truncate(cut);
         text.push_str("\n\n… diff cortado: grande demais para mostrar aqui.\n");
     }
-    Ok(text)
 }
 
 pub fn is_dirty(loc: &Location) -> Result<bool> {

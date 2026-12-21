@@ -12,10 +12,10 @@
   import DiffModal from "./lib/DiffModal.svelte";
   import SettingsDialog from "./lib/SettingsDialog.svelte";
   import CommandPalette, { type PaletteItem } from "./lib/CommandPalette.svelte";
-  import { api, agentLabel, errorText, locationLabel, type ClaudeUsage, type Column, type FileChange, type LinkLogEntry, type LinkView, type Project, type Status, type Task } from "./lib/api";
+  import { api, agentLabel, baseName, errorText, hasGit, isMulti, locationLabel, type ClaudeUsage, type Column, type FileChange, type LinkLogEntry, type LinkView, type Project, type Status, type Task } from "./lib/api";
   import { settings } from "./lib/settings.svelte";
   import { isPreview } from "./lib/env";
-  import { i18n, t } from "./lib/i18n.svelte";
+  import { i18n, t, listOf } from "./lib/i18n.svelte";
   import { loadSettings } from "./lib/settings.svelte";
   import { tip } from "./lib/tip";
   import { platform } from "./lib/platform.svelte";
@@ -354,7 +354,7 @@
   const baseAgain = new Set<string>();
   const baseCheckedAt = new Map<string, number>();
   function checkBase(p: Project | null | undefined, force = false) {
-    if (!p || !p.git) return;
+    if (!p || !hasGit(p)) return;
     if (checkingBase.has(p.id)) {
       if (force) baseAgain.add(p.id);
       return;
@@ -406,7 +406,7 @@
   let syncing = $state("");
   let drBaseH = $state(0);
   async function syncBase(task: Task, ask: boolean) {
-    const base = projects.find((p) => p.id === task.project_id)?.base_branch ?? "main";
+    const base = baseName(projects.find((p) => p.id === task.project_id), t("base.word"));
     syncing = task.id;
     try {
       if (ask) {
@@ -479,7 +479,7 @@
     await load();
   }
   function prRefresh() {
-    if (mode === "lanes" && boardProject?.git && !isPreview) api.prStatus(boardProject.id).catch(() => {});
+    if (mode === "lanes" && hasGit(boardProject) && !isPreview) api.prStatus(boardProject.id).catch(() => {});
   }
   $effect(() => {
     void boardProject?.id;
@@ -992,9 +992,14 @@
     const project = projects.find((p) => p.id === task.project_id);
     // A jotted-down task has no worktree or branch yet, like a task in a plain folder; a task
     // right in the project folder has none of its own: deleting it touches nothing on disk.
-    const plain = (!!project && !project.git) || !!task.draft || task.in_project;
+    const copies = task.repos?.length && !task.draft && !task.in_project ? listOf(task.repos.map((r) => r.dir)) : "";
+    const plain = !copies && ((!!project && !hasGit(project)) || !!task.draft || task.in_project);
     const ok = await ask(
-      plain ? t("ask.deleteTaskPlain", { title: task.title }) : t("ask.deleteTask", { title: task.title, branch: task.branch }),
+      plain
+        ? t("ask.deleteTaskPlain", { title: task.title })
+        : copies
+          ? t("ask.deleteTaskMulti", { title: task.title, list: copies, branch: task.branch })
+          : t("ask.deleteTask", { title: task.title, branch: task.branch }),
       { title: t("side.deleteTask"), kind: "warning", okLabel: t("ask.delete"), cancelLabel: t("ask.cancel") },
     );
     if (!ok) return;
@@ -1255,7 +1260,7 @@
     initUpdater();
     load()
       .then(() => {
-        projects.filter((p) => p.git).forEach((p) => checkBase(p, true));
+        projects.filter(hasGit).forEach((p) => checkBase(p, true));
         if (!isPreview || !tasks[0]) return;
         const view = new URLSearchParams(location.search).get("view");
         if (view === "welcome") return;
@@ -1268,6 +1273,7 @@
           if (view === "raias-new") newTask(projects[0], "new");
           return;
         }
+        if (view === "multi-new") return setMode("tabs"), newTask(projects[0]);
         if (view !== "canvas") setMode("tabs");
         openTask(tasks[0]);
         if (view === "split" && tasks[1]) {
@@ -1294,7 +1300,7 @@
         const p = tk && projects.find((x) => x.id === tk.project_id);
         if (p && !p.git) refreshGit(p);
         // A finished turn may have merged something: not on every "waiting".
-        else if (p && ev.payload.status === "done") checkBase(p, true);
+        if (p && hasGit(p) && ev.payload.status === "done") checkBase(p, true);
       }
       if (ev.payload.task_id === selectedTaskId && changesShown) refreshChanges();
     }).then((u) => un.push(u));
@@ -1360,7 +1366,7 @@
     });
     const onFocus = () => {
       projects.filter((p) => !p.git).forEach(refreshGit);
-      projects.filter((p) => p.git).forEach((p) => checkBase(p));
+      projects.filter(hasGit).forEach((p) => checkBase(p));
     };
     window.addEventListener("focus", onFocus);
     un.push(() => window.removeEventListener("focus", onFocus));
@@ -1399,7 +1405,7 @@
 
 {#snippet baseBanner(task: Task)}
   {@const n = behind[task.id]}
-  {@const base = projects.find((p) => p.id === task.project_id)?.base_branch ?? "main"}
+  {@const base = baseName(projects.find((p) => p.id === task.project_id), t("base.word"))}
   {#if n && !task.in_project && !task.draft}
     <div class="base-note" role="status">
       <p><strong>{n === 1 ? t("base.behind1", { base }) : t("base.behindN", { n, base })}</strong> {t("base.panel")}</p>
@@ -1520,8 +1526,13 @@
               <button class="project-toggle" aria-expanded={!collapsed[project.id]} onclick={() => (collapsed[project.id] = !collapsed[project.id])}>
                 <svg class:closed={collapsed[project.id]} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
                 <span class="pname">{project.name}</span>
+                {#if isMulti(project)}
+                  <span class="repos-ico" use:tip={t("side.reposTip", { list: listOf(project.repos!.map((r) => r.dir)) })} aria-label={t("side.reposTip", { list: listOf(project.repos!.map((r) => r.dir)) })}>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5z" /><path d="m2 13 10 5 10-5" /><path d="m2 18 10 5 10-5" /></svg>
+                  </span>
+                {/if}
               </button>
-              {#if !project.git}<span class="loc plain">{t("side.noGit")}</span>{/if}
+              {#if !project.git && !isMulti(project)}<span class="loc plain">{t("side.noGit")}</span>{/if}
               {#if project.location.kind !== "local"}<span class="loc" class:wsl={project.location.kind === "wsl"}>{project.location.kind === "wsl" ? "WSL" : "Windows"}</span>{/if}
               <button class="icon-btn small project-del" aria-label="{t('side.removeProject')}: {project.name}" use:tip={t("side.removeProject")} onclick={() => removeProject(project)}>
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg>
@@ -1630,7 +1641,7 @@
             <div class="dr-term"></div>
             {#if behind[drawerTask.id]}<div class="dr-base" bind:offsetHeight={drBaseH}>{@render baseBanner(drawerTask)}</div>{/if}
             <div class="dr-foot">
-              <button class="btn ghost" onclick={showDiff} disabled={!boardProject?.git}>
+              <button class="btn ghost" onclick={showDiff} disabled={!hasGit(boardProject)}>
                 {t("lanes.viewDiff")}{#if changes.length}&nbsp;<span class="add mono">+{totals.added}</span>&nbsp;<span class="del mono">−{totals.removed}</span>{/if}
               </button>
               <button class="btn" onclick={() => setMode("tabs")}>{t("lanes.openInTabs")}</button>
@@ -1953,7 +1964,7 @@
 
     {#if mode === "tabs" && panelOpen}
       <aside class="panel" aria-label={t("panel.changes")} transition:fly={{ x: 24, duration: d(220), easing: cubicOut }}>
-        {#if selectedTask && selectedProject && !selectedProject.git}
+        {#if selectedTask && selectedProject && !hasGit(selectedProject)}
           <section>
             <h2>{t("panel.changes")}</h2>
             <p class="muted small">{t("panel.noGit")}</p>
@@ -1968,8 +1979,21 @@
               <p class="muted small">{t("panel.nothing")}</p>
             {:else}
               <div class="files mono">
-                {#each changes.slice(0, 40) as c (c.path)}
-                  <div class="file">
+                {#each changes.slice(0, 40) as c, i ((c.repo ?? "") + "/" + c.path)}
+                  {#if c.repo && c.repo !== changes[i - 1]?.repo}
+                    {@const rb = (selectedTask.repos ?? selectedProject?.repos)?.find((r) => r.dir === c.repo)?.base_branch}
+                    <div class="repo-head">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
+                      <span>{c.repo}</span>
+                      {#if rb}
+                        <span class="repo-base" use:tip={t("panel.repoBase", { b: rb })}>
+                          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="12" r="2" /><path d="M6 7v10M6 9c0 3 3 3 10 3" /></svg>
+                          {rb}
+                        </span>
+                      {/if}
+                    </div>
+                  {/if}
+                  <div class="file" class:in-repo={!!c.repo}>
                     <span class="fpath" title={c.path}>{c.path}</span>
                     {#if c.kind === "new"}<span class="add">{t("panel.new")}</span>
                     {:else if c.kind === "binary"}<span class="muted">{t("panel.binary")}</span>
@@ -1990,15 +2014,19 @@
                 {t("panel.vscode")}
               </button>
               {#if !selectedTask.in_project}
-              <button class="btn ico primary" disabled={busyAction !== ""} onclick={() => action("merge", () => api.taskMerge(selectedTask!.id), t("panel.merged", { b: selectedProject?.base_branch ?? "main" })).then(() => checkBase(selectedProject, true))}>
+              <button class="btn ico primary" disabled={busyAction !== ""} onclick={() => action("merge", () => api.taskMerge(selectedTask!.id).then((out) => (selectedTask!.repos?.length ? t("panel.mergedRepos", { list: listOf(out.split("\n")) }) : out)), selectedTask!.repos?.length ? undefined : t("panel.merged", { b: selectedProject?.base_branch ?? "main" })).then(() => checkBase(selectedProject, true))}>
                 {#if busyAction === "merge"}<span class="spin" aria-hidden="true"></span>{:else}
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="12" r="2" /><path d="M6 7v10M6 9c0 3 3 3 10 3" /></svg>
                 {/if}
-                {busyAction === "merge" ? t("panel.merging") : t("panel.merge", { b: selectedProject?.base_branch ?? "main" })}
+                {busyAction === "merge" ? t("panel.merging") : t("panel.merge", { b: baseName(selectedProject, t("base.word")) })}
               </button>
               {/if}
-              {#if !selectedTask.in_project || (selectedTask.branch && selectedTask.branch !== selectedProject?.base_branch)}
-              <button class="btn ico" disabled={busyAction !== ""} onclick={() => action("pr", () => api.taskPr(selectedTask!.id))}>
+              {#if (!selectedTask.in_project && (!isMulti(selectedProject) || selectedTask.branch)) || (selectedTask.branch && selectedTask.branch !== selectedProject?.base_branch)}
+              <button class="btn ico" disabled={busyAction !== ""} onclick={() => action("pr", () => api.taskPr(selectedTask!.id).then((out) => {
+                if (!isMulti(selectedProject) && !selectedTask!.repos?.length) return out;
+                const repos = out.split("\n").map((l) => l.split("\t")[0]);
+                return t(repos.length === 1 ? "panel.prOpened1" : "panel.prsOpened", { list: listOf(repos) });
+              }))}>
                 {#if busyAction === "pr"}<span class="spin" aria-hidden="true"></span>{:else}
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="19" r="2" /><path d="M6 7v10M18 17V9a3 3 0 0 0-3-3h-4M13 4l-2 2 2 2" /></svg>
                 {/if}
@@ -2022,7 +2050,7 @@
               <dt>{t("panel.state")}</dt><dd><span class="dot {statusOf(selectedTask.id)}"></span> {t(`status.${statusOf(selectedTask.id)}`)}</dd>
               <dt>{t("panel.port")}</dt><dd class="mono">{selectedTask.port}</dd>
               {#if selectedTask.branch}<dt>{t("panel.branch")}</dt><dd class="mono"><span class="clip" use:tip={selectedTask.branch}>{selectedTask.branch}</span></dd>{/if}
-              {#if selectedTask.in_project && selectedProject?.git}<dt>{t("panel.folder")}</dt><dd>{t("panel.folderProject")}</dd>{/if}
+              {#if selectedTask.in_project && hasGit(selectedProject)}<dt>{t("panel.folder")}</dt><dd>{t("panel.folderProject")}</dd>{/if}
               {#if selectedProject && selectedProject.location.kind !== "local"}<dt>{t("panel.disk")}</dt><dd>{selectedProject.location.kind === "wsl" ? t("panel.diskLinux") : t("panel.diskWindows")}</dd>{/if}
             </dl>
             <p class="muted small">{t("panel.portHint")}</p>
@@ -2109,7 +2137,7 @@
     project={newTaskFor}
     variant={newTaskVariant}
     draftTask={draftToStart}
-    hereTask={tasks.find((tk) => tk.project_id === newTaskFor!.id && tk.in_project && !tk.draft && newTaskFor!.git)?.title ?? null}
+    hereTask={tasks.find((tk) => tk.project_id === newTaskFor!.id && tk.in_project && !tk.draft && hasGit(newTaskFor))?.title ?? null}
     waitable={tasks.filter((tk) => tk.project_id === newTaskFor!.id && !tk.draft && !tk.in_project && tk.branch && tk.branch !== newTaskFor!.base_branch && tk.pr?.state !== "merged")}
     onClose={() => (newTaskFor = null)}
     onCreated={(task) => {
@@ -2578,12 +2606,12 @@
   .project-toggle:hover {
     background: var(--raised);
   }
-  .project-toggle svg {
+  .project-toggle > svg {
     color: var(--muted);
     transition: transform 200ms var(--ease);
     flex-shrink: 0;
   }
-  .project-toggle svg.closed {
+  .project-toggle > svg.closed {
     transform: rotate(-90deg);
   }
   .pname {
@@ -2608,6 +2636,11 @@
   .loc.plain {
     background: #26221a;
     color: var(--amber);
+  }
+  .repos-ico {
+    display: inline-flex;
+    flex-shrink: 0;
+    color: var(--muted);
   }
   .icon-btn.small {
     width: 24px;
@@ -3694,6 +3727,33 @@
     display: flex;
     justify-content: space-between;
     gap: 10px;
+  }
+  /* A folder of repositories: each repository's files under its own name. */
+  .repo-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+    color: var(--text);
+    font-weight: 600;
+  }
+  .repo-head:first-child {
+    margin-top: 0;
+  }
+  .repo-head svg {
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+  .repo-base {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--muted);
+    font-weight: 400;
+  }
+  .file.in-repo {
+    padding-left: 18px;
   }
   .fpath {
     min-width: 0;

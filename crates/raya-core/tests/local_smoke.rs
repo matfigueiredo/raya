@@ -30,7 +30,7 @@ fn local_task_roundtrip() {
     assert_eq!(loc, Location::Local { path: repo.clone() });
     let info = git::repo_info(&loc).unwrap();
     assert_eq!(info.toplevel, repo);
-    let project = Project { id: "p".into(), name: "shop".into(), location: loc.clone(), base_branch: info.branch, git: true, board: Default::default() };
+    let project = Project { id: "p".into(), name: "shop".into(), location: loc.clone(), base_branch: info.branch, git: true, board: Default::default(), repos: vec![] };
 
     let input = NewTask {
         project_id: "p".into(),

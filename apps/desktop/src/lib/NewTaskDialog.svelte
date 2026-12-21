@@ -11,9 +11,9 @@
   import Modal from "./Modal.svelte";
   import Terminal from "./Terminal.svelte";
   import AgentMark from "./AgentMark.svelte";
-  import { api, agentLabel, errorText, locationLabel, type Agent, type Project, type Task } from "./api";
+  import { api, agentLabel, errorText, hasGit, isMulti, locationLabel, type Agent, type Project, type Task } from "./api";
   import { settings } from "./settings.svelte";
-  import { t } from "./i18n.svelte";
+  import { t, listOf } from "./i18n.svelte";
 
   interface Props {
     project: Project;
@@ -108,7 +108,10 @@
     }
   });
 
-  let branchMissing = $derived(project.git && where === "own" && (branchMode === "new" ? !branch.trim() : !existing));
+  /** A folder that groups repositories: each task gets one worktree per repository, on one branch. */
+  const multi = isMulti(project);
+  const repoList = listOf((project.repos ?? []).map((r) => r.dir));
+  let branchMissing = $derived(hasGit(project) && where === "own" && (branchMode === "new" ? !branch.trim() : !existing));
 
   // The agents installed on the project's side. Unknown (null) only the very first time; nothing waits on it.
   let installed = $state<Agent[] | null>(known.get(project.id) ?? null);
@@ -212,7 +215,7 @@
     busy = true;
     error = "";
     try {
-      const chosen = !project.git || where === "here" ? null : branchMode === "existing" ? existing : autoBranch ? null : branch.trim();
+      const chosen = !hasGit(project) || where === "here" ? null : branchMode === "existing" ? existing : autoBranch ? null : branch.trim();
       let task: Task;
       if (asDraft) {
         task = await api.createDraft({ project_id: project.id, prompt, agent, after: waiting ? after : null });
@@ -225,7 +228,7 @@
           branch: chosen,
           existing_branch: project.git && branchMode === "existing",
           install_deps: where === "own" && installDeps,
-          in_project: project.git && where === "here",
+          in_project: hasGit(project) && where === "here",
         });
       } else {
         task = await api.createTask({
@@ -235,7 +238,7 @@
           branch: chosen,
           existing_branch: project.git && branchMode === "existing",
           install_deps: where === "own" && installDeps,
-          in_project: project.git && where === "here",
+          in_project: hasGit(project) && where === "here",
         });
       }
       onCreated(task);
@@ -267,6 +270,11 @@
         <span class="from" use:tip={t("new.fromTip", { branch: project.base_branch })}>
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="12" r="2" /><path d="M6 7v10M6 9c0 3 3 3 10 3" /></svg>
           {t("new.from")} <span class="mono">{project.base_branch}</span>
+        </span>
+      {:else if multi && where === "own" && variant !== "draft"}
+        <span class="from" use:tip={t("new.fromMultiTip", { list: listOf((project.repos ?? []).map((r) => `${r.dir}\u00a0←\u00a0${r.base_branch}`)) })}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="12" r="2" /><path d="M6 7v10M6 9c0 3 3 3 10 3" /></svg>
+          {(project.repos?.length ?? 0) === 1 ? t("new.fromMulti1") : t("new.fromMulti", { n: project.repos?.length ?? 0 })}
         </span>
       {/if}
     </div>
@@ -355,7 +363,7 @@
       </div>
     {/if}
 
-    {#if project.git && !asDraft}
+    {#if hasGit(project) && !asDraft}
       <div class="field-group">
         <span class="label">{t("new.where")}</span>
         <div class="where-pick" role="radiogroup" aria-label={t("new.where")}>
@@ -370,7 +378,7 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
             <span class="agent-text">
               <span class="agent-name">{t("new.where.here")}</span>
-              <small>{t("new.where.hereSub")}</small>
+              <small>{multi ? t("new.where.hereSubMulti") : t("new.where.hereSub")}</small>
             </span>
           </button>
         </div>
@@ -387,6 +395,33 @@
         </div>
         <p class="hint">{t("new.where.hereInfo", { branch: current ?? project.base_branch })}</p>
         {#if hereTask}<p class="hint warn">{t("new.where.hereBusy", { task: hereTask })}</p>{/if}
+      </div>
+    {:else if multi && where === "here"}
+      <div class="here-box">
+        <div class="here-path multi">
+          <span class="mono path" title={project.location.path}>{project.location.path}</span>
+          <span class="chips">
+            {#each project.repos ?? [] as r (r.dir)}
+              <span class="repo-chip mono"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>{r.dir}</span>
+            {/each}
+          </span>
+        </div>
+        <p class="hint">{t("new.where.hereInfoMulti", { list: repoList })}</p>
+        {#if hereTask}<p class="hint warn">{t("new.where.hereBusy", { task: hereTask })}</p>{/if}
+      </div>
+    {:else if multi}
+      <div class="field-group">
+        <label class="label" for="branch">{t("new.branch")}</label>
+        <input
+          id="branch"
+          class="field mono"
+          bind:value={branch}
+          oninput={() => (branchTouched = true)}
+          placeholder={t("new.branchPh")}
+          spellcheck="false"
+        />
+        {#if !branch.trim()}<p class="hint warn">{t("new.branchNeedName")}</p>{/if}
+        <p class="hint">{t("new.branchHintMulti", { list: repoList })}</p>
       </div>
     {:else if project.git}
       <div class="field-group">
@@ -485,6 +520,7 @@
     color: var(--text-2);
   }
   .optional {
+    margin-left: 4px;
     font-weight: 400;
     color: var(--muted);
   }
@@ -691,6 +727,35 @@
     gap: 10px;
     font-size: 12.5px;
     color: var(--text-2);
+  }
+  .here-path.multi {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .here-path .path {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .repo-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: var(--line);
+    color: var(--text-2);
+    font-size: 11.5px;
+  }
+  .repo-chip svg {
+    color: var(--muted);
   }
   .branch-chip {
     padding: 2px 8px;

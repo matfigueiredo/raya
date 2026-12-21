@@ -1,8 +1,8 @@
 <script lang="ts">
   // The Raias (lanes) board: one project's tasks in columns. Loaded only when the view opens.
   import { onMount, tick } from "svelte";
-  import { agentLabel, locationLabel, type Column, type Project, type Status, type Task } from "../api";
-  import { t } from "../i18n.svelte";
+  import { agentLabel, baseName, hasGit, isMulti, locationLabel, type Column, type Project, type Status, type Task } from "../api";
+  import { t, listOf } from "../i18n.svelte";
   import { tip } from "../tip";
   import { clock, since, useClock } from "./clock.svelte";
 
@@ -66,7 +66,7 @@
     return s.unit === "now" ? t("raias.now") : t("raias.here", { t: `${s.n} ${s.unit}` });
   }
   function prText(tk: Task): string | null {
-    if (!project.git || tk.draft) return null;
+    if (!hasGit(project) || tk.draft) return null;
     if (!tk.pr) return null;
     return t(`raias.pr.${tk.pr.state}` as never, { n: tk.pr.number });
   }
@@ -223,7 +223,13 @@
         {#each projects as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
       </select>
     </label>
-    <span class="chip" class:wsl={project.location.kind === "wsl"}>{project.git ? locationLabel(project.location) : t("side.noGit")}</span>
+    <span class="chip" class:wsl={project.location.kind === "wsl"}>{hasGit(project) ? locationLabel(project.location) : t("side.noGit")}</span>
+    {#if isMulti(project)}
+      <span class="repos-ico" use:tip={t("side.reposTip", { list: listOf(project.repos!.map((r) => r.dir)) })} aria-label={t("side.reposTip", { list: listOf(project.repos!.map((r) => r.dir)) })}>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5z" /><path d="m2 13 10 5 10-5" /><path d="m2 18 10 5 10-5" /></svg>
+        {project.repos!.length}
+      </span>
+    {/if}
     <span class="count">{mine.length === 1 ? t("raias.count1", { k: running }) : t("raias.count", { n: mine.length, k: running })}</span>
     <div class="head-actions">
       <button class="btn" onclick={onEditColumns}>{t("raias.editColumns")}</button>
@@ -244,10 +250,10 @@
             <li data-card={tk.id} class:ghosted={drag?.id === tk.id}>
               <button class="card" class:draft={!!tk.draft} class:sel={tk.id === selectedId} aria-current={tk.id === selectedId} onpointerdown={(e) => pointerDown(e, tk)} onclick={() => click(tk)} onkeydown={(e) => cardKey(e, tk)}>
                 <span class="title">{tk.title}</span>
-                {#if tk.in_project && project.git && !tk.draft}
+                {#if tk.in_project && hasGit(project) && !tk.draft && tk.branch}
                   <span class="branch mono" title={t("raias.inFolder")}><svg class="here" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-label={t("raias.inFolder")}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>{tk.branch}</span>
                 {:else}
-                  <span class="branch mono">{tk.draft ? t("raias.noBranch") : !project.git ? t("raias.inFolder") : tk.branch}</span>
+                  <span class="branch mono">{tk.draft ? t("raias.noBranch") : !hasGit(project) || (tk.in_project && !tk.branch) ? t("raias.inFolder") : tk.branch}</span>
                 {/if}
                 {#if tk.after}
                   <span class="tchip wait" use:tip={t("raias.waitsFor", { task: titleOf(tk.after.task) })}>
@@ -255,9 +261,9 @@
                     <span>{t("raias.waitsFor", { task: titleOf(tk.after.task) })}</span>
                   </span>
                 {:else if !tk.draft && behind[tk.id]}
-                  <span class="tchip behind" use:tip={behind[tk.id] === 1 ? t("base.behind1", { base: project.base_branch }) : t("base.behindN", { n: behind[tk.id], base: project.base_branch })}>
+                  <span class="tchip behind" use:tip={behind[tk.id] === 1 ? t("base.behind1", { base: baseName(project, t("base.word")) }) : t("base.behindN", { n: behind[tk.id], base: baseName(project, t("base.word")) })}>
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>
-                    <span>{project.base_branch} +{behind[tk.id]}</span>
+                    <span>{baseName(project, t("base.word"))} +{behind[tk.id]}</span>
                   </span>
                 {/if}
                 <span class="st"><span class="dot {tk.draft ? 'idle' : st}"></span>{agentLabel[tk.agent]} · {tk.draft ? (tk.after ? t("raias.autoStart") : t("raias.notStarted")) : t(`status.${st}`)}</span>
@@ -627,5 +633,12 @@
     height: 1px;
     overflow: hidden;
     clip: rect(0 0 0 0);
+  }
+  .repos-ico {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--muted);
+    font-size: 12px;
   }
 </style>

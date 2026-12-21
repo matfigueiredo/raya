@@ -32,6 +32,27 @@ export interface Project {
   base_branch: string;
   git: boolean;
   board: Board;
+  /** A folder without git of its own that groups repositories one level down (front, back…). */
+  repos?: SubRepo[];
+}
+
+/** A repository directly inside a project folder that groups several. */
+export interface SubRepo {
+  dir: string;
+  /** The branch its tasks start from, and merge back into. */
+  base_branch: string;
+}
+
+/** A folder that groups repositories (no git of its own). */
+export const isMulti = (p: Project | null | undefined): boolean => !!p && !p.git && (p.repos?.length ?? 0) > 0;
+/** Git features apply: a repository, or a folder of repositories. */
+export const hasGit = (p: Project | null | undefined): boolean => !!p && (p.git || isMulti(p));
+/** The base branch's name to show: the project's, or its repositories' when they all share one. */
+export function baseName(p: Project | null | undefined, fallback: string): string {
+  if (!p) return fallback;
+  if (p.git) return p.base_branch || fallback;
+  const names = new Set((p.repos ?? []).map((r) => r.base_branch));
+  return names.size === 1 ? [...names][0] : fallback;
 }
 
 export type PrState = "draft" | "open" | "merged" | "closed";
@@ -74,6 +95,8 @@ export interface Task {
   pr: PrInfo | null;
   /** Works right in the project folder, on the branch checked out there (no worktree of its own). */
   in_project: boolean;
+  /** In a folder of repositories: those this task has a copy of (folders inside `worktree`), with their bases. */
+  repos?: SubRepo[];
   /** Waits for another task to reach the base branch (a backlog card then starts by itself). */
   after?: { task: string; base: string } | null;
 }
@@ -134,6 +157,8 @@ export interface FileChange {
   added: number | null;
   removed: number | null;
   kind: "changed" | "new" | "binary";
+  /** In a folder of repositories: the repository the file is in (`path` is inside it). */
+  repo?: string;
 }
 
 export interface NewTaskInput {

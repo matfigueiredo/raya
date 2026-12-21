@@ -11,7 +11,7 @@ use raya_core::{Agent, AppState, Column, Link, Location, PrInfo, PrState, Projec
 use raya_pty::{PtyManager, SpawnSpec};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -236,8 +236,17 @@ async fn add_project(app: State<'_, App>, path: String, distro: Option<String>, 
 
     // A repository without any commit cannot have worktrees yet: treat it like a plain folder
     // and offer the same choice (make the first commit, or use it without git).
+    let mut repos = Vec::new();
     let (location, branch, git) = match git::repo_info(&picked).ok().filter(|_| git::has_commits(&picked)) {
         Some(info) => (picked.with_path(info.toplevel.clone()), info.branch, true),
+        // A folder that groups repositories (front/, back/…): taken as it is, no question.
+        None if mode.is_none() && {
+            repos = git::sub_repos(&picked).unwrap_or_default();
+            !repos.is_empty()
+        } =>
+        {
+            (picked.clone(), String::new(), false)
+        }
         None => match mode.as_deref() {
             Some("init") => {
                 git::init_repo(&picked).map_err(err)?;
@@ -253,7 +262,7 @@ async fn add_project(app: State<'_, App>, path: String, distro: Option<String>, 
     if st.projects.iter().any(|p| p.location == location) {
         return Err("esse projeto já está na lista".into());
     }
-    let project = Project { id: uuid::Uuid::new_v4().to_string(), name, location, base_branch: branch, git, board: Default::default() };
+    let project = Project { id: uuid::Uuid::new_v4().to_string(), name, location, base_branch: branch, git, board: Default::default(), repos };
     st.projects.push(project.clone());
     app.save(&st)?;
     Ok(project)
@@ -454,10 +463,7 @@ async fn task_pr_status(handle: AppHandle, app: State<'_, App>, project_id: Stri
     let now = now_secs();
     let ids: Vec<String> = {
         let st = app.state.lock().unwrap();
-        let project = st.projects.iter().find(|p| p.id == project_id).ok_or("projeto não encontrado")?;
-        if !project.git {
-            return Ok(());
-        }
+        st.projects.iter().find(|p| p.id == project_id).ok_or("projeto não encontrado")?;
         let q = app.pr.lock().unwrap();
         st.tasks
             .iter()
@@ -517,13 +523,26 @@ fn pr_worker(handle: AppHandle) {
         };
         let Ok((project, task)) = app.started_task(&id) else { continue };
         // A task right in the project folder shares the folder's branch, which may change under it.
-        if !project.git || task.branch.is_empty() || task.in_project {
+        let multi = tasks::multi_task(&project, &task);
+        if (!project.git && !multi) || task.branch.is_empty() || task.in_project {
             continue;
         }
-        let on_origin = pushed
-            .entry(project.id.clone())
-            .or_insert_with(|| git::pushed_branches(&project.location).into_iter().collect());
-        if !on_origin.contains(&task.branch) {
+        // The checkouts to ask: the project's, or each repository's of a folder that groups several.
+        let sides: Vec<(Location, Location)> = if multi {
+            tasks::task_repos(&project, &task).into_iter().map(|r| (r.main, r.wt)).collect()
+        } else {
+            vec![(project.location.clone(), task_location(&project, &task))]
+        };
+        let sides: Vec<(Location, Location)> = sides
+            .into_iter()
+            .filter(|(main, _)| {
+                pushed
+                    .entry(format!("{main:?}"))
+                    .or_insert_with(|| git::pushed_branches(main).into_iter().collect())
+                    .contains(&task.branch)
+            })
+            .collect();
+        if sides.is_empty() {
             continue;
         }
         // Signed in to GitHub on this side? Asked once per half hour; no means no PR info.
@@ -538,8 +557,34 @@ fn pr_worker(handle: AppHandle) {
             continue;
         }
         let now = now_secs();
-        // A failed lookup is not asked again for a while either.
-        let found = git::pr_json(&task_location(&project, &task), &task.branch).ok().and_then(|json| board::parse_pr_json(&json, now).ok());
+        // A failed lookup is not asked again for a while either. Several repositories: the
+        // card shows an open one first, then a draft, then merged (all of them merged), then closed.
+        let found: Option<Option<PrInfo>> = {
+            let mut prs: Vec<PrInfo> = Vec::new();
+            let mut failed = false;
+            for (_, wt) in &sides {
+                match git::pr_json(wt, &task.branch).ok().and_then(|json| board::parse_pr_json(&json, now).ok()) {
+                    Some(Some(pr)) => prs.push(pr),
+                    Some(None) => {}
+                    None => failed = true,
+                }
+            }
+            if failed && prs.is_empty() {
+                None
+            } else {
+                let rank = |s: PrState| match s {
+                    PrState::Open => 0,
+                    PrState::Draft => 1,
+                    PrState::Closed => 3,
+                    PrState::Merged => 2,
+                };
+                // Merged only once every repository with the branch on GitHub has its PR merged.
+                let all_merged = prs.len() == sides.len() && prs.iter().all(|p| p.state == PrState::Merged);
+                prs.sort_by_key(|p| rank(p.state));
+                let first = prs.into_iter().find(|p| all_merged || p.state != PrState::Merged);
+                Some(first)
+            }
+        };
         let Some(pr) = found else {
             app.pr.lock().unwrap().none_found.insert(id.clone(), now);
             continue;
@@ -975,11 +1020,11 @@ async fn project_refresh_git(app: State<'_, App>, project_id: String) -> CmdResu
     if project.git {
         return Ok(None);
     }
-    let Ok(info) = git::repo_info(&project.location) else { return Ok(None) };
+    let Ok(info) = git::repo_info(&project.location) else { return Ok(refresh_repos(&app, &project)?.map(|project| GitRefresh { project, tasks: vec![] })) };
     // The repository must be the folder itself, not a parent of it.
     let norm = |p: &str| p.trim_end_matches(['/', '\\']).replace('\\', "/").to_lowercase();
     if norm(&info.toplevel) != norm(project.location.path()) || !git::has_commits(&project.location) {
-        return Ok(None);
+        return Ok(refresh_repos(&app, &project)?.map(|project| GitRefresh { project, tasks: vec![] }));
     }
     let mut st = app.state.lock().unwrap();
     let Some(p) = st.projects.iter_mut().find(|p| p.id == project_id) else { return Ok(None) };
@@ -995,6 +1040,44 @@ async fn project_refresh_git(app: State<'_, App>, project_id: String) -> CmdResu
     }
     app.save(&st)?;
     Ok(Some(GitRefresh { project, tasks: changed }))
+}
+
+/// A folder without git of its own: which repositories it holds one level down, looked at
+/// again at most every 20 s per project. A repository found before keeps the branch its tasks
+/// start from. Some: the list changed.
+fn refresh_repos(app: &App, project: &Project) -> Result<Option<Project>, String> {
+    static LAST: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    {
+        let mut last = LAST.get_or_init(Default::default).lock().unwrap();
+        if last.get(&project.id).is_some_and(|at| at.elapsed() < Duration::from_secs(20)) {
+            return Ok(None);
+        }
+        last.insert(project.id.clone(), Instant::now());
+    }
+    // Could not look (WSL starting up…): keep what is known.
+    let Some(found) = git::sub_repos(&project.location) else { return Ok(None) };
+    let mut next: Vec<raya_core::SubRepo> = found.iter().map(|r| project.repo(&r.dir).cloned().unwrap_or_else(|| r.clone())).collect();
+    // A repository known before and not found now only for a moment (in the middle of a
+    // rebase, on a tag) stays, with its base, while its folder still holds a repository.
+    let missing: Vec<String> = project.repos.iter().filter(|r| !found.iter().any(|f| f.dir == r.dir)).map(|r| r.dir.clone()).collect();
+    for dir in git::still_repos(&project.location, &missing) {
+        if let Some(r) = project.repo(&dir) {
+            next.push(r.clone());
+        }
+    }
+    next.sort_by_key(|r| r.dir.to_lowercase());
+    if next.len() > git::MAX_SUB_REPOS {
+        return Ok(None);
+    }
+    if next == project.repos {
+        return Ok(None);
+    }
+    let mut st = app.state.lock().unwrap();
+    let Some(p) = st.projects.iter_mut().find(|p| p.id == project.id) else { return Ok(None) };
+    p.repos = next;
+    let project = p.clone();
+    app.save(&st)?;
+    Ok(Some(project))
 }
 
 /// Opens an http(s) address in the default browser (links clicked in a terminal).
@@ -1034,6 +1117,13 @@ fn task_location(project: &Project, task: &Task) -> Location {
 #[tauri::command]
 async fn task_changes(app: State<'_, App>, task_id: String) -> CmdResult<Vec<FileChange>> {
     let (project, task) = app.started_task(&task_id)?;
+    if tasks::multi_task(&project, &task) {
+        // Each repository's changes against its own base, marked with its folder (one shell
+        // for all of them on WSL and Linux).
+        let repos: Vec<(String, String, String)> =
+            tasks::task_repos(&project, &task).into_iter().map(|r| (r.dir, r.wt.path().to_string(), r.base)).collect();
+        return Ok(git::changes_many(&project.location, &repos));
+    }
     if !project.git {
         return Ok(vec![]);
     }
@@ -1043,6 +1133,17 @@ async fn task_changes(app: State<'_, App>, task_id: String) -> CmdResult<Vec<Fil
 #[tauri::command]
 async fn task_diff(app: State<'_, App>, task_id: String) -> CmdResult<String> {
     let (project, task) = app.started_task(&task_id)?;
+    if tasks::multi_task(&project, &task) {
+        // One diff for all, each path under its repository's folder.
+        let mut text = String::new();
+        for r in tasks::task_repos(&project, &task) {
+            if let Ok(d) = git::diff_in(&r.wt, &r.base, &format!("{}/", r.dir)) {
+                text.push_str(&d);
+            }
+        }
+        git::cut_diff(&mut text);
+        return Ok(text);
+    }
     if !project.git {
         return Ok(String::new());
     }
@@ -1070,6 +1171,9 @@ async fn base_status(app: State<'_, App>, project_id: String) -> CmdResult<BaseS
         let list: Vec<Task> = st.tasks.iter().filter(|t| t.project_id == p.id).cloned().collect();
         (p, list)
     };
+    if !project.git {
+        return Ok(BaseStatus { behind: multi_behind(&project, &list), ..Default::default() });
+    }
     if !project.git || project.base_branch.is_empty() {
         return Ok(BaseStatus::default());
     }
@@ -1126,6 +1230,32 @@ async fn base_status(app: State<'_, App>, project_id: String) -> CmdResult<BaseS
     Ok(BaseStatus { behind, ready, told })
 }
 
+/// A project that groups repositories: for each task with a copy of its own, the commits its
+/// repositories' bases have that it lacks, added up over the repositories where it has work of
+/// its own. One `git` (or one shell) per repository and base.
+fn multi_behind(project: &Project, list: &[Task]) -> HashMap<String, u32> {
+    let own: Vec<&Task> = list.iter().filter(|t| t.draft.is_none() && !t.in_project && !t.repos.is_empty()).collect();
+    let mut groups: Vec<(&str, &str)> = own.iter().flat_map(|t| t.repos.iter().map(|r| (r.dir.as_str(), r.base_branch.as_str()))).collect();
+    groups.sort();
+    groups.dedup();
+    let mut behind: HashMap<String, u32> = HashMap::new();
+    for (dir, base) in groups {
+        let mine: Vec<&&Task> = own.iter().filter(|t| t.repos.iter().any(|r| r.dir == dir && r.base_branch == base)).collect();
+        let branches: Vec<String> = mine.iter().map(|t| t.branch.clone()).collect();
+        let main = tasks::repo_location(project, dir);
+        if !exec::folder_exists(&main) {
+            continue;
+        }
+        let counts = git::behind(&main, base, &branches);
+        for t in mine {
+            if let Some((_, n)) = counts.get(&t.branch).filter(|(ahead, n)| *ahead > 0 && *n > 0) {
+                *behind.entry(t.id.clone()).or_default() += n;
+            }
+        }
+    }
+    behind
+}
+
 /// Stops a card from waiting for another task.
 #[tauri::command]
 async fn task_stop_waiting(app: State<'_, App>, task_id: String) -> CmdResult<Task> {
@@ -1144,6 +1274,25 @@ async fn task_sync_base(app: State<'_, App>, task_id: String) -> CmdResult<git::
     if task.in_project {
         return Err("esta tarefa trabalha direto na pasta do projeto".into());
     }
+    if tasks::multi_task(&project, &task) {
+        // Each repository brings its own base in; the worst outcome is the answer (a
+        // repository that merged stays merged). An error names what already went in.
+        let mut outcome = git::SyncOutcome::Merged;
+        let mut merged: Vec<String> = Vec::new();
+        for r in tasks::task_repos(&project, &task) {
+            match git::merge_base_in(&r.wt, &r.base) {
+                Ok(git::SyncOutcome::Merged) => merged.push(r.dir.clone()),
+                Ok(git::SyncOutcome::Conflict) => outcome = git::SyncOutcome::Conflict,
+                Ok(git::SyncOutcome::Dirty) if outcome == git::SyncOutcome::Merged => outcome = git::SyncOutcome::Dirty,
+                Ok(_) => {}
+                Err(e) => {
+                    let before = if merged.is_empty() { String::new() } else { format!("A base já entrou em {}. ", merged.join(", ")) };
+                    return Err(format!("{before}{}: {e}", r.dir));
+                }
+            }
+        }
+        return Ok(outcome);
+    }
     git::merge_base_in(&task_location(&project, &task), &project.base_branch).map_err(err)
 }
 
@@ -1152,7 +1301,12 @@ async fn task_sync_base(app: State<'_, App>, task_id: String) -> CmdResult<git::
 async fn task_ask_sync(app: State<'_, App>, task_id: String) -> CmdResult<()> {
     let (project, task) = app.started_task(&task_id)?;
     let base = &project.base_branch;
-    let text = format!("Raya: {base} has new commits. Run git merge {base}, fix any conflicts, then continue.");
+    let text = if tasks::multi_task(&project, &task) {
+        let each: Vec<String> = tasks::task_repos(&project, &task).iter().map(|r| format!("in {}/ run git merge {}", r.dir, r.base)).collect();
+        format!("Raya: the base branches have new commits. {}; fix any conflicts, then continue.", each.join(", "))
+    } else {
+        format!("Raya: {base} has new commits. Run git merge {base}, fix any conflicts, then continue.")
+    };
     bus::tell(&app, &task, &project.location, &text, true);
     Ok(())
 }
@@ -1163,13 +1317,79 @@ async fn task_merge(app: State<'_, App>, task_id: String) -> CmdResult<String> {
     if task.in_project {
         return Err("esta tarefa trabalha direto na pasta do projeto: as mudanças já estão lá".into());
     }
+    if tasks::multi_task(&project, &task) {
+        return merge_multi(&project, &task);
+    }
     git::merge_into_base(&project.location, &task_location(&project, &task), &project.base_branch, &task.branch)
         .map_err(err)
+}
+
+/// Merges the task's branch into each repository's base, in the project's own checkouts. Only
+/// repositories where the task has commits; everything is checked first, so a problem in one
+/// stops the merge before any repository moves. Answers with the folders merged (one per line).
+fn merge_multi(project: &Project, task: &Task) -> CmdResult<String> {
+    let repos: Vec<tasks::TaskRepo> = tasks::task_repos(project, task).into_iter().filter(|r| git::ahead(&r.wt, &r.base) > 0 || git::is_dirty(&r.wt).unwrap_or(false)).collect();
+    if repos.is_empty() {
+        return Err("nenhum repositório tem commits desta tarefa ainda. Peça ao agente para fazer o commit e tente de novo".into());
+    }
+    for r in &repos {
+        if git::is_dirty(&r.wt).unwrap_or(false) {
+            return Err(format!("{}: a tarefa tem mudanças sem commit. Peça ao agente para fazer o commit (ou faça você) e tente de novo", r.dir));
+        }
+        let current = git::current_branch(&r.main).unwrap_or_default();
+        if current != r.base {
+            return Err(format!("{}: a pasta principal está na branch {current}; troque para {} antes de juntar", r.dir, r.base));
+        }
+        if git::is_dirty(&r.main).unwrap_or(false) {
+            return Err(format!("{}: a pasta principal tem mudanças sem commit; resolva antes de juntar", r.dir));
+        }
+    }
+    let mut done: Vec<String> = Vec::new();
+    for r in &repos {
+        if let Err(e) = git::merge_into_base(&r.main, &r.wt, &r.base, &task.branch) {
+            let before = if done.is_empty() { String::new() } else { format!("{} já foi juntado. ", done.join(", ")) };
+            return Err(format!("{before}{}: {e}", r.dir));
+        }
+        done.push(r.dir.clone());
+    }
+    Ok(done.join("\n"))
+}
+
+/// Pushes the task's branch and opens a pull request in each repository where it has commits.
+/// Answers one line per repository: its folder, a tab, then what `gh` printed (the address).
+fn pr_multi(project: &Project, task: &Task) -> CmdResult<String> {
+    let mut lines = Vec::new();
+    for r in tasks::task_repos(project, task) {
+        let branch = if task.in_project { git::current_branch(&r.wt).unwrap_or_default() } else { task.branch.clone() };
+        if branch.is_empty() || branch == r.base || git::ahead(&r.wt, &r.base) == 0 {
+            continue;
+        }
+        let out = match git::open_pr(&r.wt, &branch, &r.base) {
+            Ok(out) => out,
+            // Opened before (the repository had commits then, and has new ones now): the push
+            // went through, and that pull request carries them.
+            Err(e) if e.to_string().contains("already exists") => continue,
+            Err(e) => {
+                let before = if lines.is_empty() { String::new() } else { format!("PR aberto em {}. ", lines.iter().map(|l: &String| l.split('\t').next().unwrap_or("")).collect::<Vec<_>>().join(", ")) };
+                return Err(format!("{before}{}: {e}", r.dir));
+            }
+        };
+        lines.push(format!("{}\t{}", r.dir, out.lines().last().unwrap_or("").trim()));
+    }
+    if lines.is_empty() {
+        return Err("nenhum repositório tem commits novos desta tarefa para um pull request (os que têm já têm PR aberto)".into());
+    }
+    Ok(lines.join("\n"))
 }
 
 #[tauri::command]
 async fn task_pr(app: State<'_, App>, task_id: String) -> CmdResult<String> {
     let (project, task) = app.started_task(&task_id)?;
+    if tasks::multi_task(&project, &task) {
+        let out = pr_multi(&project, &task)?;
+        app.pr.lock().unwrap().none_found.remove(&task_id);
+        return Ok(out);
+    }
     // Right in the project folder: the branch checked out there now.
     let branch = if task.in_project { git::current_branch(&project.location).map_err(err)? } else { task.branch.clone() };
     if branch == project.base_branch {

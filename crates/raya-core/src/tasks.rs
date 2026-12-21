@@ -217,6 +217,7 @@ pub fn create_draft(project: &Project, input: &NewTask) -> Task {
         pr: None,
         in_project: false,
         after: None,
+        repos: vec![],
     }
 }
 
@@ -268,7 +269,13 @@ fn create_task_named(state: &AppState, project: &Project, input: &NewTask, keep_
         slugify(&project.name)
     };
 
-    // A plain folder: the task works in the folder itself.
+    // A folder that groups repositories, each task in a copy of its own: one worktree per repository.
+    if project.is_multi() && !input.in_project {
+        return create_multi_task(state, project, input, title, slug, &project_slug, column, at, no_prompt && keep_title.is_none());
+    }
+
+    // A plain folder (or a folder that groups repositories, worked in right there): the task
+    // works in the folder itself.
     if !project.git {
         return Ok(Task {
             id: uuid::Uuid::new_v4().to_string(),
@@ -290,6 +297,7 @@ fn create_task_named(state: &AppState, project: &Project, input: &NewTask, keep_
             pr: None,
             in_project: true,
             after: None,
+            repos: vec![],
         });
     }
 
@@ -319,21 +327,15 @@ fn create_task_named(state: &AppState, project: &Project, input: &NewTask, keep_
             pr: None,
             in_project: true,
             after: None,
+            repos: vec![],
         });
     }
 
-    let base = match &project.location {
-        Location::Windows { .. } => format!(r"{}\raya\{}", user_home_windows(), project_slug),
-        Location::Wsl { distro, .. } => format!("{}/raya/{}", wsl_home(distro)?, project_slug),
-        Location::Local { .. } => format!("{}/raya/{}", local_home(), project_slug),
-    };
     // The worktree is `<raya>/<project>/<task>/<project folder name>`: the terminal prompt,
     // the agents and the editor show the project's own name, and the branch tells the tasks
     // apart.
-    let inner = match folder_name(project.location.path()) {
-        n if n.is_empty() || n.contains(':') => project_slug.clone(),
-        n => n.to_string(),
-    };
+    let base = tasks_root(&project.location, &project_slug)?;
+    let inner = inner_name(project, &project_slug);
     // The same title again (or a branch left behind by a deleted task) gets -2, -3...
     // instead of an error. A branch the user typed is used as it is.
     let mut found = None;
@@ -398,7 +400,226 @@ fn create_task_named(state: &AppState, project: &Project, input: &NewTask, keep_
         pr: None,
         in_project: false,
         after: None,
+        repos: vec![],
     })
+}
+
+/// Where Raya keeps a project's task folders: `<home>/raya/<project>`.
+fn tasks_root(loc: &Location, project_slug: &str) -> Result<String> {
+    Ok(match loc {
+        Location::Windows { .. } => format!(r"{}\raya\{}", user_home_windows(), project_slug),
+        Location::Wsl { distro, .. } => format!("{}/raya/{}", wsl_home(distro)?, project_slug),
+        Location::Local { .. } => format!("{}/raya/{}", local_home(), project_slug),
+    })
+}
+
+/// The name of a project folder, as a task's own copy of it is named.
+fn inner_name(project: &Project, project_slug: &str) -> String {
+    match folder_name(project.location.path()) {
+        n if n.is_empty() || n.contains(':') => project_slug.to_string(),
+        n => n.to_string(),
+    }
+}
+
+/// One repository of a task in a project that groups several.
+pub struct TaskRepo {
+    /// Its folder inside the project folder (and inside the task's copy).
+    pub dir: String,
+    /// The checkout the task works in.
+    pub wt: Location,
+    /// The project's own checkout of it.
+    pub main: Location,
+    /// The branch the task started from, and merges back into.
+    pub base: String,
+}
+
+/// The project's own checkout of one of the repositories its folder groups.
+pub fn repo_location(project: &Project, dir: &str) -> Location {
+    project.location.with_path(join(&project.location, project.location.path(), dir))
+}
+
+/// A task with a copy of its own of several repositories (whatever the project looks like now).
+fn has_own_repos(task: &Task) -> bool {
+    task.draft.is_none() && !task.in_project && !task.repos.is_empty()
+}
+
+/// A task that works on the repositories of a folder that groups several: in a copy of its
+/// own, or right in the project folder.
+pub fn multi_task(project: &Project, task: &Task) -> bool {
+    has_own_repos(task) || (task.draft.is_none() && task.in_project && project.is_multi())
+}
+
+/// The repositories a task works on. A task in a copy of its own: the ones it has a worktree
+/// of, with the bases they started from. A task right in a folder that groups repositories:
+/// the project's, as they are now. Empty for every other task.
+pub fn task_repos(project: &Project, task: &Task) -> Vec<TaskRepo> {
+    let loc = &project.location;
+    if has_own_repos(task) {
+        task.repos
+            .iter()
+            .map(|r| TaskRepo {
+                dir: r.dir.clone(),
+                wt: loc.with_path(join(loc, &task.worktree, &r.dir)),
+                main: repo_location(project, &r.dir),
+                base: r.base_branch.clone(),
+            })
+            .collect()
+    } else if multi_task(project, task) {
+        project
+            .repos
+            .iter()
+            .map(|r| TaskRepo { dir: r.dir.clone(), wt: repo_location(project, &r.dir), main: repo_location(project, &r.dir), base: r.base_branch.clone() })
+            .collect()
+    } else {
+        vec![]
+    }
+}
+
+/// A task with a copy of its own of every repository in the project folder: the folder
+/// `<raya>/<project>/<task>/<project folder name>` gets a worktree of each one, all on the same
+/// branch, plus the loose files at the project's top (CLAUDE.md, docker-compose.yml, .env…).
+/// Nothing is left behind when one of the worktrees cannot be made.
+#[allow(clippy::too_many_arguments)]
+fn create_multi_task(
+    state: &AppState,
+    project: &Project,
+    input: &NewTask,
+    mut title: String,
+    slug: String,
+    project_slug: &str,
+    column: String,
+    at: u64,
+    name_after_branch: bool,
+) -> Result<Task> {
+    let loc = &project.location;
+    let custom_branch = input.branch.clone().filter(|b| !b.trim().is_empty()).map(|b| b.trim().to_string());
+    let root = tasks_root(loc, project_slug)?;
+    let inner = inner_name(project, project_slug);
+    let mains: Vec<(String, Location)> = project.repos.iter().map(|r| (r.dir.clone(), loc.with_path(join(loc, loc.path(), &r.dir)))).collect();
+    if let Some(b) = &custom_branch {
+        if let Some((dir, _)) = mains.iter().find(|(_, m)| git::branch_exists(m, b)) {
+            return Err(anyhow!("já existe uma branch chamada {b} em {dir}. Escolha outro nome"));
+        }
+    }
+    std::fs::create_dir_all(host_view(loc, &root))?;
+    // The task's folder is claimed by creating it: two tasks started at the same moment with
+    // the same name never share one, and undoing a failed start only touches what it made.
+    let mut found = None;
+    for n in 1..=50 {
+        let name = if n == 1 { slug.clone() } else { format!("{slug}-{n}") };
+        let task_dir = join(loc, &root, &name);
+        let worktree = join(loc, &task_dir, &inner);
+        let branch = custom_branch.clone().unwrap_or_else(|| format!("raya/{name}"));
+        let listed = state.tasks.iter().any(|t| t.worktree == worktree || t.worktree == task_dir);
+        let branch_taken = custom_branch.is_none() && mains.iter().any(|(_, m)| git::branch_exists(m, &branch));
+        if listed || branch_taken {
+            continue;
+        }
+        match std::fs::create_dir(host_view(loc, &task_dir)) {
+            Ok(()) => {
+                found = Some((task_dir, worktree, branch));
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let (task_dir, worktree, branch) = found.ok_or_else(|| anyhow!("já existem tarefas demais com esse nome neste projeto"))?;
+    if name_after_branch {
+        title = branch_name(&branch);
+    }
+    let undo = |made: &[Location]| {
+        for m in made {
+            git::worktree_prune(m);
+            let _ = exec::run(m, "git", &["branch", "-D", &branch]);
+        }
+        remove_task_folder(loc, &task_dir);
+    };
+    if let Err(e) = std::fs::create_dir(host_view(loc, &worktree)) {
+        undo(&[]);
+        return Err(e.into());
+    }
+    let mut touched: Vec<Location> = Vec::new();
+    for r in &project.repos {
+        let main = repo_location(project, &r.dir);
+        let wt = join(loc, &worktree, &r.dir);
+        // Even a failed `worktree add -b` may leave the branch behind: undo it there too.
+        touched.push(main.clone());
+        if let Err(e) = git::worktree_add(&main, &branch, &wt, &r.base_branch) {
+            for (m, w) in touched.iter().zip(project.repos.iter()) {
+                let _ = git::worktree_remove(m, &join(loc, &worktree, &w.dir));
+            }
+            undo(&touched);
+            return Err(anyhow!("não deu para criar a cópia de {}: {e}", r.dir));
+        }
+        copy_env_files(&main, &wt);
+    }
+    copy_root_files(loc, &worktree);
+
+    Ok(Task {
+        id: uuid::Uuid::new_v4().to_string(),
+        project_id: project.id.clone(),
+        title,
+        prompt: input.prompt.trim().to_string(),
+        branch,
+        worktree,
+        agent: input.agent,
+        port: allocate_port(state),
+        install_deps: input.install_deps,
+        created_at: at,
+        started: false,
+        own_session: true,
+        draft: None,
+        column,
+        column_since: at,
+        pinned: false,
+        pr: None,
+        in_project: false,
+        after: None,
+        repos: project.repos.clone(),
+    })
+}
+
+/// Deletes a task's own folder (`<raya>/<project>/<task>`, the copied loose files and what is
+/// left of the worktrees). Only a folder whose grandparent is Raya's own `raya` folder: never
+/// anything of the user's.
+fn remove_task_folder(loc: &Location, task_dir: &str) {
+    let ours = parent_path(task_dir).and_then(parent_path).is_some_and(|raya| folder_name(raya) == "raya");
+    if !ours {
+        return;
+    }
+    match loc {
+        Location::Wsl { distro, .. } => {
+            let _ = exec::wsl_sh(distro, r#"rm -rf "$1""#, &[task_dir]);
+        }
+        Location::Windows { .. } | Location::Local { .. } => {
+            let _ = std::fs::remove_dir_all(task_dir);
+        }
+    }
+}
+
+/// Copies the loose files at the top of a project folder that groups repositories (not its
+/// folders) into a task's copy of it: CLAUDE.md, AGENTS.md, docker-compose.yml, .env… Only
+/// files under 1 MB; never overwrites.
+fn copy_root_files(project: &Location, dest: &str) {
+    const MAX: u64 = 1 << 20;
+    match project {
+        Location::Windows { path } | Location::Local { path } => {
+            if let Ok(entries) = std::fs::read_dir(path) {
+                for e in entries.flatten() {
+                    let Ok(meta) = e.metadata() else { continue };
+                    let to = Path::new(dest).join(e.file_name());
+                    if meta.is_file() && meta.len() < MAX && !to.exists() {
+                        let _ = std::fs::copy(e.path(), to);
+                    }
+                }
+            }
+        }
+        Location::Wsl { distro, path } => {
+            let script = r#"cd "$1" || exit 0; for f in * .[!.]* ..?*; do [ -f "$f" ] && [ ! -e "$2/$f" ] && [ "$(wc -c < "$f")" -lt 1048576 ] && cp -p "$f" "$2/$f"; done; true"#;
+            let _ = exec::wsl_sh(distro, script, &[path, dest]);
+        }
+    }
 }
 
 /// Copies `.env*` files from the main checkout into the new worktree (never overwrites).
@@ -425,6 +646,29 @@ fn copy_env_files(repo: &Location, worktree: &str) {
 }
 
 pub fn remove_task(project: &Project, task: &Task) -> Result<()> {
+    // A copy of several repositories: each worktree goes, then the task's folder (the loose
+    // files copied from the project's top).
+    // Decided by the task itself, whatever the project folder looks like now.
+    if has_own_repos(task) {
+        let mut first_err = None;
+        for r in task_repos(project, task) {
+            // A repository renamed or deleted since: nothing for git to do there; its copy
+            // goes with the task's folder below.
+            if !exec::folder_exists(&r.main) {
+                continue;
+            }
+            if let Err(e) = remove_worktree_at(&r.main, r.wt.path()) {
+                first_err.get_or_insert(anyhow!("{}: {e}", r.dir));
+            }
+        }
+        if let Some(e) = first_err {
+            return Err(e);
+        }
+        if let Some(task_dir) = parent_path(&task.worktree) {
+            remove_task_folder(&project.location, task_dir);
+        }
+        return Ok(());
+    }
     // An idea that never started has nothing on disk.
     if !project.git || task.draft.is_some() || task.in_project || task.worktree == project.location.path() {
         return Ok(());
@@ -440,20 +684,24 @@ pub fn remove_task(project: &Project, task: &Task) -> Result<()> {
 }
 
 fn remove_worktree(project: &Project, task: &Task) -> Result<()> {
-    let mut result = git::worktree_remove(&project.location, &task.worktree);
+    remove_worktree_at(&project.location, &task.worktree)
+}
+
+fn remove_worktree_at(repo: &Location, worktree: &str) -> Result<()> {
+    let mut result = git::worktree_remove(repo, worktree);
     if result.is_err() {
         // On Windows the agent's process may still be letting go of the folder: try once more.
         std::thread::sleep(std::time::Duration::from_millis(700));
-        result = git::worktree_remove(&project.location, &task.worktree);
+        result = git::worktree_remove(repo, worktree);
     }
     match result {
         Ok(()) => Ok(()),
         Err(e) => {
             // Already gone (removed by hand, pruned, or half-removed by an earlier try):
             // nothing is left for git to delete, so the task can leave the list.
-            let gone = !crate::exec::folder_exists(&project.location.with_path(task.worktree.clone()));
+            let gone = !crate::exec::folder_exists(&repo.with_path(worktree.to_string()));
             if gone || e.to_string().contains("is not a working tree") {
-                git::worktree_prune(&project.location);
+                git::worktree_prune(repo);
                 Ok(())
             } else {
                 Err(e)
@@ -729,9 +977,24 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
         }),
         Agent::Shell => None,
     };
-    let install = if task.install_deps && !resume { install_command(loc, &task.worktree) } else { None };
+    // Dependencies: in the task's folder, or in each repository of a copy of several.
+    let installs: Vec<String> = if !task.install_deps || resume {
+        vec![]
+    } else if task.repos.is_empty() || task.in_project {
+        install_command(loc, &task.worktree).map(String::from).into_iter().collect()
+    } else {
+        task.repos
+            .iter()
+            .filter_map(|r| {
+                install_command(loc, &join(loc, &task.worktree, &r.dir)).map(|cmd| match loc {
+                    Location::Windows { .. } => format!("Push-Location {}; {cmd}; Pop-Location", quote(loc, &r.dir)),
+                    Location::Wsl { .. } | Location::Local { .. } => format!("(cd {} && {cmd})", quote(loc, &r.dir)),
+                })
+            })
+            .collect()
+    };
     let grab = if has_prompt { Some(grab.to_string()) } else { None };
-    let steps: Vec<String> = grab.into_iter().chain(install.map(String::from)).chain(agent_cmd).collect();
+    let steps: Vec<String> = grab.into_iter().chain(installs).chain(agent_cmd).collect();
 
     let mut env = task_env(loc, task);
     if let Location::Windows { .. } = loc {
@@ -981,7 +1244,7 @@ mod tests {
     use super::*;
 
     fn sample(agent: Agent, location: Location, prompt: &str) -> (Project, Task) {
-        let project = Project { id: "p".into(), name: "shop".into(), location, base_branch: "main".into(), git: true, board: Default::default() };
+        let project = Project { id: "p".into(), name: "shop".into(), location, base_branch: "main".into(), git: true, board: Default::default(), repos: vec![] };
         let task = Task {
             id: "t1".into(),
             project_id: "p".into(),
@@ -1002,6 +1265,7 @@ mod tests {
             pr: None,
             in_project: false,
             after: None,
+            repos: vec![],
         };
         (project, task)
     }

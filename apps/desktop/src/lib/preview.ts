@@ -14,10 +14,27 @@ const board = {
     { id: "done", name: "", color: "#6b7380", rule: null },
   ],
 };
-const projects = [
+// `?view=multi…`: also a folder that groups repositories (front, back, functions).
+const multiView = typeof location !== "undefined" && (new URLSearchParams(location.search).get("view") ?? "").startsWith("multi");
+const projects: Record<string, unknown>[] = [
   { id: "p1", name: "shop-web", location: { kind: "wsl", distro: "Ubuntu-22.04", path: "/home/dev/shop-web" }, base_branch: "main", git: true, board },
   { id: "p2", name: "docs-site", location: { kind: "windows", path: "C:\\code\\docs-site" }, base_branch: "main", git: true, board },
 ];
+if (multiView) {
+  projects.unshift({
+    id: "p3",
+    name: "daily-report",
+    location: { kind: "wsl", distro: "Ubuntu-22.04", path: "/home/dev/daily-report" },
+    base_branch: "",
+    git: false,
+    board,
+    repos: [
+      { dir: "back", base_branch: "main" },
+      { dir: "front", base_branch: "main" },
+      { dir: "functions", base_branch: "dev" },
+    ],
+  });
+}
 const minsAgo = (m: number) => Math.floor(Date.now() / 1000) - m * 60;
 const task = (id: string, project_id: string, title: string, agent: string, port: number, slug: string, column = "progress", mins = 5, pr: unknown = null) => ({
   id,
@@ -48,7 +65,7 @@ const draft = (id: string, title: string, agent: string, mins: number) => ({
 // Sample texts follow `?lang=en`, so screenshots can be taken in either language.
 const en = typeof location !== "undefined" && new URLSearchParams(location.search).get("lang") === "en";
 const L = (pt: string, enText: string) => (en ? enText : pt);
-const tasks = [
+const tasks: (ReturnType<typeof task> & { repos?: { dir: string; base_branch: string }[]; after?: unknown })[] = [
   task("t1", "p1", L("Pagamento via Pix no checkout", "Pix payment at checkout"), "claude", 3101, L("pagamento-via-pix-no-checkout", "pix-payment-at-checkout"), "progress", 12),
   task("t2", "p1", L("Corrigir loop no login", "Fix the login redirect loop"), "claude", 3102, L("corrigir-loop-no-login", "fix-login-redirect-loop"), "waiting", 2),
   task("t3", "p1", L("Tipos da API", "API types"), "codex", 3103, L("tipos-da-api", "api-types"), "review", 25, { number: 142, state: "open", url: "", checked_at: 0 }),
@@ -59,6 +76,21 @@ const tasks = [
   draft("t8", L("Exportar pedidos em CSV", "Export orders as CSV"), "codex", 1440),
   { ...draft("t9", L("Tela de cupons no checkout", "Coupons at checkout"), "claude", 180), after: { task: "t3", base: "" } },
 ];
+if (multiView) {
+  const slug = L("relatorio-pdf-semanal", "weekly-pdf-report");
+  tasks.unshift(
+    {
+      ...task("t10", "p3", L("Relatório em PDF semanal", "Weekly PDF report"), "claude", 3110, slug, "progress", 8),
+      worktree: `/home/dev/raya/daily-report/${slug}/daily-report`,
+      repos: [
+        { dir: "back", base_branch: "main" },
+        { dir: "front", base_branch: "main" },
+        { dir: "functions", base_branch: "dev" },
+      ],
+    },
+    { ...task("t11", "p3", L("Revisar textos do e-mail", "Review the email copy"), "codex", 3111, "", "review", 30), branch: "", worktree: "/home/dev/daily-report", in_project: true },
+  );
+}
 
 const pad = (text: string) => text.padEnd(45, " ");
 export const previewOutput = [
@@ -91,6 +123,14 @@ if (isPreview) {
           settings: { language: new URLSearchParams(location.search).get("lang") ?? "auto", ui_font: "Inter", term_font: "JetBrains Mono", term_font_size: 13, default_agent: "claude", install_deps: true, notifications: true, auto_update: true, agent_hooks: true },
         };
       case "task_changes":
+        if ((args as { taskId: string }).taskId === "t10")
+          return [
+            { path: "src/reports/weekly.ts", added: 64, removed: 3, kind: "changed", repo: "back" },
+            { path: "src/routes/reports.ts", added: 12, removed: 0, kind: "changed", repo: "back" },
+            { path: "src/pages/Reports.tsx", added: 41, removed: 9, kind: "changed", repo: "front" },
+            { path: "src/components/PdfButton.tsx", added: null, removed: null, kind: "new", repo: "front" },
+            { path: "sendWeeklyReport.ts", added: 27, removed: 2, kind: "changed", repo: "functions" },
+          ];
         return [
           { path: "src/api/payments.ts", added: 48, removed: 6, kind: "changed" },
           { path: "src/checkout/PaymentStep.tsx", added: 73, removed: 12, kind: "changed" },
@@ -118,7 +158,7 @@ if (isPreview) {
       case "current_branch":
         return "main";
       case "base_status":
-        return { behind: { t1: 2, t7: 1 }, ready: [], told: [] };
+        return { behind: { t1: 2, t7: 1, t10: 3 }, ready: [], told: [] };
       case "agent_install_command":
         // The same commands the app uses on WSL/Linux.
         return {

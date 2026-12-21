@@ -53,6 +53,30 @@ pub struct Project {
     /// The project's lanes (Raias): columns the task cards move through.
     #[serde(default)]
     pub board: Board,
+    /// A folder without git of its own that groups repositories one level down (front, back…):
+    /// each of them, with the branch its tasks start from. Empty for every other project.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<SubRepo>,
+}
+
+/// A repository directly inside a project folder that groups several.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SubRepo {
+    /// Its folder's name inside the project folder.
+    pub dir: String,
+    /// The branch checked out there when it was found: new tasks start from it.
+    pub base_branch: String,
+}
+
+impl Project {
+    /// A folder that groups repositories (no git of its own).
+    pub fn is_multi(&self) -> bool {
+        !self.git && !self.repos.is_empty()
+    }
+
+    pub fn repo(&self, dir: &str) -> Option<&SubRepo> {
+        self.repos.iter().find(|r| r.dir == dir)
+    }
 }
 
 /// What moves cards into a column by itself. None: only the user puts cards there.
@@ -195,6 +219,12 @@ pub struct Task {
     /// itself, and an agent already working is told once to bring the base in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<After>,
+    /// In a project that groups repositories, a task with a copy of its own: the repositories
+    /// it has a worktree of (each in a folder of that name inside `worktree`), with the branch
+    /// each one started from. Kept with the task, so it does not depend on the project's list
+    /// staying the same. Empty for every other task.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<SubRepo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

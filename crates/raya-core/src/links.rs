@@ -302,6 +302,7 @@ mod tests {
             pr: None,
             in_project: false,
             after: None,
+            repos: vec![],
         }
     }
 

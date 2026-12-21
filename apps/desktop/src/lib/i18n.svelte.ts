@@ -133,6 +133,8 @@ const pt = {
   "msg.projectRemoved": "Projeto {name} removido da Raya.",
   "side.deleteTask": "Apagar tarefa",
   "side.noGit": "sem git",
+  "side.reposTip": "Repositórios nesta pasta: {list}",
+  "panel.repoBase": "Base: {b}",
   "side.settings": "Configurações",
   "status.working": "trabalhando",
   "status.waiting": "esperando você",
@@ -175,6 +177,9 @@ const pt = {
   "panel.merge": "Juntar na {b}",
   "panel.merging": "Juntando…",
   "panel.merged": "Branch juntada na {b}.",
+  "panel.mergedRepos": "Juntada na base em {list}.",
+  "panel.prOpened1": "PR aberto em {list}.",
+  "panel.prsOpened": "PRs abertos em {list}.",
   "panel.pr": "Abrir PR",
   "panel.prBusy": "Abrindo…",
   "panel.env": "AMBIENTE DA TAREFA",
@@ -207,6 +212,7 @@ const pt = {
   "msg.done": "Feito.",
   "msg.taskDeleted": "Tarefa apagada. A branch continua no repositório.",
   "msg.taskDeletedPlain": "Tarefa apagada.",
+  "ask.deleteTaskMulti": "Apagar a tarefa \"{title}\"?\n\nA cópia de {list} será apagada, inclusive mudanças sem commit. A branch {branch} continua em cada repositório.",
   "ask.deleteTask": "Apagar a tarefa \"{title}\"?\n\nA pasta do worktree será apagada, inclusive mudanças sem commit. A branch {branch} continua no repositório.",
   "ask.deleteTaskPlain": "Apagar a tarefa \"{title}\"?\n\nOs arquivos da pasta do projeto não são apagados.",
   "ask.delete": "Apagar",
@@ -231,6 +237,11 @@ const pt = {
   "new.where.hereSub": "Na sua pasta, na branch atual. Para mudanças rápidas.",
   "new.where.hereInfo": "O agente trabalha na sua pasta, na branch {branch} como ela está agora. Nada é copiado e nenhuma branch é criada.",
   "new.where.hereBusy": "{task} já está trabalhando direto nesta pasta. Dois agentes nos mesmos arquivos podem se atrapalhar.",
+  "new.where.hereSubMulti": "Na sua pasta, cada repositório na branch atual. Para mudanças rápidas.",
+  "new.where.hereInfoMulti": "O agente trabalha na sua pasta, com {list} cada um na branch atual. Nada é copiado e nenhuma branch é criada.",
+  "new.fromMulti1": "nova branch em 1 repositório",
+  "new.fromMulti": "nova branch em {n} repositórios",
+  "new.fromMultiTip": "Cada repositório parte da sua base: {list}",
   "new.missing.title": "Ainda não está {where}.",
   "new.missing.wsl": "no WSL",
   "new.missing.here": "neste computador",
@@ -263,6 +274,7 @@ const pt = {
   "base.panel": "que esta tarefa ainda não tem.",
   "base.pull": "Trazer a {base}",
   "base.ask": "Pedir ao agente",
+  "base.word": "base",
   "base.merged": "A {base} está nesta tarefa agora.",
   "base.conflict": "Deu conflito, e a pasta ficou como estava. Peça ao agente para trazer a {base} e resolver.",
   "base.dirty": "A tarefa tem mudanças sem commit. Peça ao agente para fazer o commit e tente de novo.",
@@ -294,6 +306,7 @@ const pt = {
   "new.branchHintWin": "A pasta de trabalho fica em %USERPROFILE%\\raya. O .env da pasta principal é copiado e a tarefa ganha uma porta só dela.",
   "new.branchHintLocal": "A pasta de trabalho fica em ~/raya. O .env da pasta principal é copiado e a tarefa ganha uma porta só dela.",
   "new.plainHint": "Projeto sem git: o agente trabalha direto na pasta do projeto, sem branch própria.",
+  "new.branchHintMulti": "A branch é criada em {list}, cada um a partir da sua base. Os .env e os arquivos soltos da pasta principal (CLAUDE.md, docker-compose…) são copiados, e a tarefa ganha uma porta só dela.",
   "new.install": "Instalar dependências antes de começar (se houver package.json)",
   "new.creating": "Criando…",
   "new.create": "Criar e iniciar",
@@ -480,6 +493,8 @@ const en: Record<Key, string> = {
   "msg.projectRemoved": "Project {name} removed from Raya.",
   "side.deleteTask": "Delete task",
   "side.noGit": "no git",
+  "side.reposTip": "Repositories in this folder: {list}",
+  "panel.repoBase": "Base: {b}",
   "side.settings": "Settings",
   "status.working": "working",
   "status.waiting": "waiting for you",
@@ -522,6 +537,9 @@ const en: Record<Key, string> = {
   "panel.merge": "Merge into {b}",
   "panel.merging": "Merging…",
   "panel.merged": "Branch merged into {b}.",
+  "panel.mergedRepos": "Merged into the base in {list}.",
+  "panel.prOpened1": "PR opened in {list}.",
+  "panel.prsOpened": "PRs opened in {list}.",
   "panel.pr": "Open PR",
   "panel.prBusy": "Opening…",
   "panel.env": "TASK ENVIRONMENT",
@@ -554,6 +572,7 @@ const en: Record<Key, string> = {
   "msg.done": "Done.",
   "msg.taskDeleted": "Task deleted. The branch stays in the repository.",
   "msg.taskDeletedPlain": "Task deleted.",
+  "ask.deleteTaskMulti": "Delete the task \"{title}\"?\n\nThe copy of {list} will be deleted, uncommitted changes included. The branch {branch} stays in each repository.",
   "ask.deleteTask": "Delete the task \"{title}\"?\n\nIts worktree folder will be deleted, uncommitted changes included. The branch {branch} stays in the repository.",
   "ask.deleteTaskPlain": "Delete the task \"{title}\"?\n\nThe project folder's files are not deleted.",
   "ask.delete": "Delete",
@@ -578,6 +597,11 @@ const en: Record<Key, string> = {
   "new.where.hereSub": "In your folder, on the current branch. For quick changes.",
   "new.where.hereInfo": "The agent works in your folder, on branch {branch} as it is now. Nothing is copied and no branch is created.",
   "new.where.hereBusy": "{task} is already working right in this folder. Two agents on the same files can get in each other's way.",
+  "new.where.hereSubMulti": "In your folder, each repository on its current branch. For quick changes.",
+  "new.where.hereInfoMulti": "The agent works in your folder, with {list} each on its current branch. Nothing is copied and no branch is created.",
+  "new.fromMulti1": "new branch in 1 repository",
+  "new.fromMulti": "new branch in {n} repositories",
+  "new.fromMultiTip": "Each repository starts from its own base: {list}",
   "new.missing.title": "Not installed {where} yet.",
   "new.missing.wsl": "in WSL",
   "new.missing.here": "on this computer",
@@ -610,7 +634,8 @@ const en: Record<Key, string> = {
   "base.panel": "that this task does not have yet.",
   "base.pull": "Bring in {base}",
   "base.ask": "Ask the agent",
-  "base.merged": "{base} is in this task now.",
+  "base.word": "base",
+  "base.merged": "This task now has {base}.",
   "base.conflict": "There were conflicts, and the folder is as it was. Ask the agent to bring in {base} and resolve them.",
   "base.dirty": "The task has uncommitted changes. Ask the agent to commit them and try again.",
   "base.asked": "Sent to the agent.",
@@ -641,6 +666,7 @@ const en: Record<Key, string> = {
   "new.branchHintWin": "The working folder lives in %USERPROFILE%\\raya. The main folder's .env is copied and the task gets its own port.",
   "new.branchHintLocal": "The working folder lives in ~/raya. The main folder's .env is copied and the task gets its own port.",
   "new.plainHint": "Project without git: the agent works right in the project folder, with no branch of its own.",
+  "new.branchHintMulti": "The branch is created in {list}, each from its own base. The .env files and loose files of the main folder (CLAUDE.md, docker-compose…) are copied, and the task gets its own port.",
   "new.install": "Install dependencies before starting (when there is a package.json)",
   "new.creating": "Creating…",
   "new.create": "Create and start",
@@ -699,6 +725,11 @@ export function t(key: Key, vars: Record<string, string | number> = {}): string 
   let s: string = (i18n.lang === "en" ? en : pt)[key] ?? key;
   for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v));
   return s;
+}
+
+/** "front, back e functions" / "front, back and functions". */
+export function listOf(items: string[]): string {
+  return new Intl.ListFormat(i18n.lang === "en" ? "en" : "pt-BR", { style: "long", type: "conjunction" }).format(items);
 }
 
 export function resolveLang(setting: string): Lang {
