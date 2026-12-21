@@ -34,5 +34,7 @@
   </Applications>
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
+    <!-- "Talk" in the terminals records speech for the agents (transcribed on this computer). -->
+    <DeviceCapability Name="microphone" />
   </Capabilities>
 </Package>
