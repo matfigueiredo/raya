@@ -18,5 +18,7 @@ uuid = { version = "1", features = ["v4"] }
 codegen-units = 1
 lto = true
 opt-level = "s"
-panic = "abort"
+# Unwind: a panic in a command or a background thread fails that piece of work, not the
+# whole app (and the hook in crash.rs writes it down).
+panic = "unwind"
 strip = true

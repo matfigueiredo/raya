@@ -1706,6 +1706,8 @@
   onMount(() => {
     loadCanvas();
     initUpdater();
+    // Raya hit an internal error last time: say so, with where the details are.
+    if (!isPreview) api.crashReport().then((r) => r && say(t("crash.last", { e: r }), true)).catch(() => {});
     load()
       .then(() => {
         projects.filter(hasGit).forEach((p) => checkBase(p, true));

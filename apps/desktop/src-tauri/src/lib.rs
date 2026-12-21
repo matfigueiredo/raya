@@ -1,5 +1,6 @@
 mod bus;
 mod memory;
+mod crash;
 mod md;
 mod voice;
 
@@ -1165,6 +1166,15 @@ async fn paste_image(app: State<'_, App>, request: tauri::ipc::Request<'_>) -> C
     Ok(inside)
 }
 
+/// The app's data folder (where crash.log is kept).
+struct DataDir(std::path::PathBuf);
+
+/// The last internal error, once, if one happened since the window last asked.
+#[tauri::command]
+fn crash_report(dir: State<'_, DataDir>) -> Option<String> {
+    crash::take_new(&dir.0)
+}
+
 /// Opens an http(s) address in the default browser (links clicked in a terminal).
 #[tauri::command]
 fn open_url(url: String) -> CmdResult<()> {
@@ -1752,6 +1762,8 @@ pub fn run() {
                 Some(d) => std::path::PathBuf::from(d),
                 None => app.path().app_data_dir()?,
             };
+            crash::install(&dir);
+            app.manage(DataDir(dir.clone()));
             let store = Store::new(&dir);
             let mut state = store.load();
             raya_core::usage::set_enabled(state.settings.claude_usage);
@@ -1841,7 +1853,8 @@ pub fn run() {
             md::md_read,
             md::md_write,
             md::md_rename,
-            md::md_discard_if_empty
+            md::md_discard_if_empty,
+            crash_report
         ])
         .build(tauri::generate_context!())
         .expect("error while building Raya")

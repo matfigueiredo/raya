@@ -292,6 +292,8 @@ export const api = {
     invoke<string | null>("md_write", { projectId, taskId, name, text, expected }),
   mdRename: (projectId: string, taskId: string | null, from: string, to: string) => invoke<MdFile>("md_rename", { projectId, taskId, from, to }),
   mdDiscardIfEmpty: (projectId: string, taskId: string | null, name: string) => invoke<void>("md_discard_if_empty", { projectId, taskId, name }),
+  /** The last internal error, once, if one happened since the last time (null: none). */
+  crashReport: () => invoke<string | null>("crash_report"),
   /** Saves a pasted image on the project's side; answers its path there. */
   pasteImage: (projectId: string, bytes: Uint8Array, ext: string) => invoke<string>("paste_image", bytes, { headers: { "x-project": projectId, "x-ext": ext } }),
   stopWaiting: (taskId: string) => invoke<Task>("task_stop_waiting", { taskId }),
