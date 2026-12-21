@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { fly, fade } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import { listen } from "@tauri-apps/api/event";
@@ -94,17 +94,32 @@
   /** Shows a tab: in the split Tabs view, it takes the place of the half that has the keyboard.
    *  In Raias and the canvas the split is left as the person set it up. */
   function setActive(id: string | null) {
+    // Another project's tab: this project's view (tab and split) is kept for when it comes back,
+    // and that project's own split returns if the tab is one of its halves.
+    const to = id ? tabs.find((tb) => tb.id === id) : undefined;
+    const from = tabs.find((tb) => tb.id === activeTabId);
+    if (to && from && to.projectId !== from.projectId) {
+      views[from.projectId] = { active: activeTabId, pair };
+      const saved = views[to.projectId]?.pair;
+      pair = saved && saved.includes(to.id) && saved.every((x) => tabs.some((tb) => tb.id === x)) ? saved : null;
+      activeTabId = id;
+      return;
+    }
     if (mode === "tabs" && pair && id && !pair.includes(id)) pair = pair[0] === activeTabId ? [id, pair[1]] : [pair[0], id];
     activeTabId = id;
   }
+  /** Per project, the tab and the split it was left on in the tabs view. */
+  const views: Record<string, { active: string | null; pair: [string, string] | null }> = {};
   // A tab that takes the keyboard is scrolled into view in the strip (many tabs, or a new one off the edge).
   $effect(() => {
     const id = activeTabId;
     if (mode !== "tabs" || !id) return;
     requestAnimationFrame(() => document.querySelector(`.tab[data-tab="${id}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" }));
   });
-  /** Shown in the tabs view: the active tab, and the other half of the split. */
-  const shown = (id: string) => id === activeTabId || (mode === "tabs" && !!pair?.includes(id));
+  /** Shown in the tabs view: the active tab, and the other half of the split (of the selected
+   *  project: another project's terminals keep running out of sight). */
+  const shown = (id: string) =>
+    mode === "tabs" ? (id === activeTabId || !!pair?.includes(id)) && tabs.find((tb) => tb.id === id)?.projectId === selectedProject?.id : id === activeTabId;
 
   let newTaskFor = $state<Project | null>(null);
   /** "draft": jot a task down in Backlog; "start": start a jotted-down task. */
@@ -206,6 +221,21 @@
   let selectedProject = $derived(
     selectedTask ? (projects.find((p) => p.id === selectedTask.project_id) ?? null) : (projects[0] ?? null),
   );
+  /** The tabs view's strip: the selected project's terminals only. */
+  let stripTabs = $derived(tabs.filter((tb) => tb.projectId === selectedProject?.id));
+  // Picking a task of another project without a terminal of its own taking the screen (a task
+  // just selected, a tab closed): the strip shows that project's tabs, on the one it was left on.
+  $effect(() => {
+    const pid = selectedProject?.id;
+    if (mode !== "tabs" || !pid) return;
+    untrack(() => {
+      if (tabs.find((tb) => tb.id === activeTabId)?.projectId === pid) return;
+      const mine = tabs.filter((tb) => tb.projectId === pid);
+      const left = views[pid]?.active;
+      const pick = mine.find((tb) => tb.id === left) ?? mine.find((tb) => tb.taskId === selectedTaskId) ?? mine[0];
+      if (pick) setActive(pick.id);
+    });
+  });
   let runningAgents = $derived(tabs.filter((tb) => tb.kind === "agent" && tb.alive).length);
   let laneWorking = $derived(tasks.filter((tk) => statuses[tk.id] === "working").length);
   let laneWaiting = $derived(tasks.filter((tk) => statuses[tk.id] === "waiting").length);
@@ -885,13 +915,14 @@
     }
     const taskId = selectedTask && selectedTask.project_id === project.id ? selectedTask.id : null;
     const id = nextTermId();
-    const where = project.location.kind === "wsl" ? project.location.distro.toLowerCase() : project.location.kind === "local" ? "linux" : "windows";
+    // Named after the task it opens in (its folder), or the project.
+    const owner = taskId ? selectedTask!.title : project.name;
     tabs.push({
       id,
       kind: "shell",
       taskId,
       projectId: project.id,
-      title: `${t("tabs.terminal")} · ${where}`,
+      title: `${owner} · ${t("tabs.terminal")}`,
       alive: true,
       start: (cols, rows, ch) => api.openShell(project.id, taskId, id, cols, rows, ch),
     });
@@ -917,11 +948,11 @@
       pair = null;
       return;
     }
-    const i = tabs.findIndex((tb) => tb.id === activeTabId);
+    const i = stripTabs.findIndex((tb) => tb.id === activeTabId);
     if (i < 0) return;
     // The halves follow the tab strip's order: the earlier tab goes on the left.
-    if (tabs[i + 1]) pair = [tabs[i].id, tabs[i + 1].id];
-    else if (tabs[i - 1]) pair = [tabs[i - 1].id, tabs[i].id];
+    if (stripTabs[i + 1]) pair = [stripTabs[i].id, stripTabs[i + 1].id];
+    else if (stripTabs[i - 1]) pair = [stripTabs[i - 1].id, stripTabs[i].id];
     else openShell(true);
   }
 
@@ -984,6 +1015,7 @@
   function closeTab(id: string) {
     const i = tabs.findIndex((tb) => tb.id === id);
     if (i < 0) return;
+    const pid = tabs[i].projectId;
     tabs.splice(i, 1);
     delete boxes[id];
     // Closing one half of the split gives the whole view to the other half.
@@ -993,7 +1025,9 @@
       pair = null;
     }
     if (activeTabId === id) {
-      const next = (other && tabs.find((tb) => tb.id === other)) || tabs[Math.min(i, tabs.length - 1)];
+      // The next tab of the same project: the strip does not jump to another project.
+      const near = tabs.slice(i).find((tb) => tb.projectId === pid) ?? tabs.slice(0, i).reverse().find((tb) => tb.projectId === pid);
+      const next = (other && tabs.find((tb) => tb.id === other)) || near;
       activeTabId = next?.id ?? null;
       // Raias: closing the terminal closes the panel (it must not jump to another task's).
       if (mode === "lanes") drawerOpen = false;
@@ -1668,7 +1702,7 @@
       {/if}
       {#if mode === "tabs"}
         <div class="tabstrip" role="tablist">
-          {#each tabs as tab (tab.id)}
+          {#each stripTabs as tab (tab.id)}
             {@const st = tab.taskId ? statusOf(tab.taskId) : null}
             {@const side = pair ? pair.indexOf(tab.id) : -1}
             <div class="tab" data-tab={tab.id} class:active={shown(tab.id)} class:half={side >= 0 && tab.id !== activeTabId} role="presentation" in:fly={{ y: 6, duration: d(180), easing: cubicOut }}>
@@ -1681,7 +1715,7 @@
             </div>
           {/each}
           <button class="icon-btn" aria-label={t("tabs.newTerminal")} use:tip={`${t("tabs.newTerminal")} · Ctrl+Shift+T`} onclick={() => openShell()}>{@render plus(14)}</button>
-          {#if tabs.length}
+          {#if stripTabs.length}
             <div class="strip-end">
               <button
                 class="icon-btn split-btn"
@@ -1917,6 +1951,20 @@
           {/if}
         </div>
 
+        {#if mode === "tabs" && tabs.length > 0 && stripTabs.length === 0 && selectedProject}
+          <!-- Other projects have terminals open, this one has none. -->
+          <div class="strip-empty" in:fade={{ duration: d(160) }}>
+            <p>{t("tabs.emptyProject", { p: selectedProject.name })}</p>
+            <div class="strip-empty-row">
+              {#if selectedTask && !selectedTask.draft}
+                <button class="btn primary" onclick={() => openTask(selectedTask!)}>{t("tabs.openTask", { task: selectedTask.title })}</button>
+              {:else}
+                <button class="btn primary" onclick={() => newTask(selectedProject)}>{t("side.newTask")}</button>
+              {/if}
+              <button class="btn" onclick={() => openShell()}>{t("tabs.newTerminal")}</button>
+            </div>
+          </div>
+        {/if}
         {#if tabs.length === 0 && mode !== "lanes"}
           <div class="welcome" in:fade={{ duration: d(200) }}>
             <div class="welcome-logo">{@render logo(44)}</div>
@@ -3577,6 +3625,24 @@
   }
 
   /* ---------- Welcome ---------- */
+  .strip-empty {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .strip-empty p {
+    margin: 0;
+  }
+  .strip-empty-row {
+    display: flex;
+    gap: 8px;
+  }
   .welcome {
     position: absolute;
     inset: 0;
