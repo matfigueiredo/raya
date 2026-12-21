@@ -74,6 +74,56 @@
   let flightKey = 0;
   let collapsed = $state<Record<string, boolean>>({});
 
+  // ---------- Sidebar filter ----------
+  // "active": tasks working or waiting for you, in every project; "waiting": only those waiting.
+  // A filtered list opens every project that has a match, and has its own collapsed state so
+  // the one of "all" comes back as it was.
+  type SideFilter = "all" | "active" | "waiting";
+  const FILTER_KEY = "raya.sideFilter";
+  let sideFilter = $state<SideFilter>((["all", "active", "waiting"] as const).find((f) => f === localStorage.getItem(FILTER_KEY)) ?? "all");
+  let filterCollapsed = $state<Record<string, boolean>>({});
+  function setSideFilter(f: SideFilter) {
+    if (f !== sideFilter) filterCollapsed = {};
+    sideFilter = f;
+    try {
+      localStorage.setItem(FILTER_KEY, f);
+    } catch {}
+  }
+  const isCollapsed = (id: string) => (sideFilter === "all" ? collapsed : filterCollapsed)[id] ?? false;
+  function setCollapsed(id: string, v: boolean) {
+    if (sideFilter === "all") collapsed[id] = v;
+    else filterCollapsed[id] = v;
+  }
+  /** A task that just stopped working stays in a filtered list a few seconds (it does not
+   *  vanish from under the pointer), showing what it is now. */
+  let lingering = $state<Record<string, true>>({});
+  function linger(taskId: string) {
+    lingering[taskId] = true;
+    setTimeout(() => delete lingering[taskId], 4000);
+  }
+  const isActive = (st: Status) => st === "working" || st === "waiting";
+  function inFilter(taskId: string) {
+    if (sideFilter === "all") return true;
+    const st = statuses[taskId] ?? "idle";
+    return (sideFilter === "active" ? isActive(st) : st === "waiting") || !!lingering[taskId];
+  }
+  /** Per project: tasks working, tasks waiting for you. */
+  let projectCounts = $derived.by(() => {
+    const out: Record<string, { w: number; a: number }> = {};
+    for (const tk of tasks) {
+      const st = statuses[tk.id];
+      if (!st || !isActive(st)) continue;
+      const c = (out[tk.project_id] ??= { w: 0, a: 0 });
+      if (st === "working") c.w++;
+      else c.a++;
+    }
+    return out;
+  });
+  /** The projects the sidebar lists: all of them, or the ones with a task in the filter. */
+  let shownProjects = $derived(sideFilter === "all" ? projects : projects.filter((p) => tasks.some((tk) => tk.project_id === p.id && inFilter(tk.id))));
+  let activeTotal = $derived(Object.values(projectCounts).reduce((n, c) => n + c.w + c.a, 0));
+  let waitingTotal = $derived(Object.values(projectCounts).reduce((n, c) => n + c.a, 0));
+
   let tabs = $state<Tab[]>([]);
   let activeTabId = $state<string | null>(null);
   let selectedTaskId = $state<string | null>(null);
@@ -1480,6 +1530,9 @@
       .catch((e) => say(errorText(e), true));
     const un: Array<() => void> = [];
     listen<{ task_id: string; status: Status }>("task-status", (ev) => {
+      const was = statuses[ev.payload.task_id];
+      if (sideFilter !== "all" && was && (sideFilter === "active" ? isActive(was) && !isActive(ev.payload.status) : was === "waiting" && ev.payload.status !== "waiting"))
+        linger(ev.payload.task_id);
       statuses[ev.payload.task_id] = ev.payload.status;
       // An agent in a folder without git may have just made it a repository.
       if (ev.payload.status !== "working") {
@@ -1745,14 +1798,14 @@
         <span>{t("side.projects")}</span>
         <div class="side-head-btns">
           {#if projects.length > 1}
-            {@const anyOpen = projects.some((p) => !collapsed[p.id])}
+            {@const anyOpen = shownProjects.some((p) => !isCollapsed(p.id))}
             <button
               class="icon-btn"
               aria-label={anyOpen ? t("side.collapseAll") : t("side.expandAll")}
               use:tip={anyOpen ? t("side.collapseAll") : t("side.expandAll")}
               onclick={() => {
                 const close = anyOpen;
-                projects.forEach((p) => (collapsed[p.id] = close));
+                shownProjects.forEach((p) => setCollapsed(p.id, close));
               }}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1763,32 +1816,58 @@
           <button class="icon-btn" aria-label={t("side.addProject")} use:tip={t("side.addProject")} onclick={() => (addingProject = true)}>{@render plus(14)}</button>
         </div>
       </div>
+      {#if projects.length}
+        <div class="side-filter-wrap">
+          <div class="side-filter" role="radiogroup" aria-label={t("side.filter")}>
+            <button type="button" role="radio" aria-checked={sideFilter === "all"} class:on={sideFilter === "all"} onclick={() => setSideFilter("all")}>{t("side.filterAll")}</button>
+            <button type="button" role="radio" aria-checked={sideFilter === "active"} class:on={sideFilter === "active"} use:tip={t("side.filterActiveTip")} onclick={() => setSideFilter("active")}>
+              <span class="fdot working"></span>{t("side.filterActive")}<span class="fnum">{activeTotal}</span>
+            </button>
+            <button type="button" role="radio" aria-checked={sideFilter === "waiting"} class:on={sideFilter === "waiting"} use:tip={t("side.filterWaitingTip")} onclick={() => setSideFilter("waiting")}>
+              <span class="fdot waiting"></span>{t("side.filterWaiting")}<span class="fnum">{waitingTotal}</span>
+            </button>
+          </div>
+        </div>
+      {/if}
 
       <div class="projects">
         {#if projects.length === 0}
           <p class="empty-side">{t("side.empty")}</p>
+        {:else if shownProjects.length === 0}
+          <p class="empty-side">{sideFilter === "waiting" ? t("side.filterNoneWaiting") : t("side.filterNoneActive")}</p>
         {/if}
-        {#each projects as project (project.id)}
-          {@const projectTasks = tasks.filter((tk) => tk.project_id === project.id)}
+        {#each shownProjects as project (project.id)}
+          {@const projectTasks = tasks.filter((tk) => tk.project_id === project.id && inFilter(tk.id))}
+          {@const counts = projectCounts[project.id]}
           <div class="project">
             <div class="project-row">
-              <button class="project-toggle" aria-expanded={!collapsed[project.id]} onclick={() => (collapsed[project.id] = !collapsed[project.id])}>
-                <svg class:closed={collapsed[project.id]} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+              <button class="project-toggle" aria-expanded={!isCollapsed(project.id)} onclick={() => setCollapsed(project.id, !isCollapsed(project.id))}>
+                <svg class:closed={isCollapsed(project.id)} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
                 <span class="pname">{project.name}</span>
                 {#if isMulti(project)}
                   <span class="repos-ico" use:tip={t("side.reposTip", { list: listOf(project.repos!.map((r) => r.dir)) })} aria-label={t("side.reposTip", { list: listOf(project.repos!.map((r) => r.dir)) })}>
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5z" /><path d="m2 13 10 5 10-5" /><path d="m2 18 10 5 10-5" /></svg>
                   </span>
                 {/if}
+                <!-- What is going on inside, when the list does not show it (collapsed or filtered). -->
+                {#if counts && (isCollapsed(project.id) || sideFilter !== "all")}
+                  <span class="proj-counts" aria-label={t("side.countsLabel", { w: counts.w, a: counts.a })}>
+                    {#if counts.w}<span class="pc working"><i></i>{counts.w}</span>{/if}
+                    {#if counts.a}<span class="pc waiting"><i></i>{counts.a}</span>{/if}
+                  </span>
+                {/if}
               </button>
-              {#if !project.git && !isMulti(project)}<span class="loc plain">{t("side.noGit")}</span>{/if}
-              {#if project.location.kind !== "local"}<span class="loc" class:wsl={project.location.kind === "wsl"}>{project.location.kind === "wsl" ? "WSL" : "Windows"}</span>{/if}
+              <!-- Where it lives gives way to what is going on in it (the name keeps its room). -->
+              {#if !(counts && (isCollapsed(project.id) || sideFilter !== "all"))}
+                {#if !project.git && !isMulti(project)}<span class="loc plain">{t("side.noGit")}</span>{/if}
+                {#if project.location.kind !== "local"}<span class="loc" class:wsl={project.location.kind === "wsl"}>{project.location.kind === "wsl" ? "WSL" : "Windows"}</span>{/if}
+              {/if}
               <button class="icon-btn small project-del" aria-label="{t('side.removeProject')}: {project.name}" use:tip={t("side.removeProject")} onclick={() => removeProject(project)}>
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg>
               </button>
               <button class="icon-btn small" aria-label={t("side.newTaskIn", { name: project.name })} use:tip={t("side.newTask")} onclick={() => newTask(project)}>{@render plus(13)}</button>
             </div>
-            {#if !collapsed[project.id]}
+            {#if !isCollapsed(project.id)}
               <div class="tasks" transition:fly={{ y: -4, duration: d(160) }}>
                 {#each projectTasks as task (task.id)}
                   {@const st = statusOf(task.id)}
@@ -1808,16 +1887,16 @@
                     </button>
                   </div>
                 {:else}
-                  <div class="no-tasks">
+                  {#if sideFilter === "all"}<div class="no-tasks">
                     {t("side.noTasks")}
                     <button class="link" onclick={() => newTask(project)}>{t("side.firstTask")}</button>
                     ·
                     <button class="link" onclick={() => removeProject(project)}>{t("side.removeProject")}</button>
-                  </div>
+                  </div>{/if}
                 {/each}
                 <!-- Terminals opened in the project folder itself, not in a task: listed here so
                      they can be reached from any other project. -->
-                {#each tabs.filter((tb) => tb.projectId === project.id && !tb.taskId) as tb (tb.id)}
+                {#each sideFilter === "all" ? tabs.filter((tb) => tb.projectId === project.id && !tb.taskId) : [] as tb (tb.id)}
                   <div class="task" class:selected={!selectedTaskId && tb.id === activeTabId}>
                     <button class="task-main" onclick={() => selectTab(tb)}>
                       <span class="mono prompt-ico side-prompt">&gt;_</span>
@@ -2363,8 +2442,8 @@
 
   <footer class="statusbar">
     {#if platform.os !== "windows"}{:else if wslDistro}<span><span class="ok">●</span> WSL {wslDistro}</span>{:else}<span>{t("bar.noWsl")}</span>{/if}
-    <span>{runningAgents === 1 ? t("bar.agent") : t("bar.agents", { n: runningAgents })}</span>
-    {#if waitingCount > 0}<span class="warn">{t("bar.waiting", { n: waitingCount })}</span>{/if}
+    <button type="button" class="bar-link" use:tip={t("side.filterActiveTip")} onclick={() => (setSideFilter(sideFilter === "active" ? "all" : "active"), sideOpen || toggleSide())}>{runningAgents === 1 ? t("bar.agent") : t("bar.agents", { n: runningAgents })}</button>
+    {#if waitingCount > 0}<button type="button" class="bar-link warn" use:tip={t("side.filterWaitingTip")} onclick={() => (setSideFilter(sideFilter === "waiting" ? "all" : "waiting"), sideOpen || toggleSide())}>{t("bar.waiting", { n: waitingCount })}</button>{/if}
     {#if claudeUsage && settings.claude_usage}
       <span class="usage" use:tip={usageTip(claudeUsage)}>
         <span class="u-name">Claude</span>
@@ -2911,6 +2990,113 @@
     font-weight: 600;
     letter-spacing: 0.08em;
     color: var(--muted);
+  }
+  /* The filter under PROJECTS: all, active (working or waiting), waiting for you. */
+  .side-filter-wrap {
+    padding: 0 12px 10px;
+  }
+  .side-filter {
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--line-2);
+    border-radius: 9px;
+    background: var(--raised);
+  }
+  .side-filter button {
+    flex: 1 1 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 7px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition:
+      background-color 120ms var(--ease),
+      color 120ms var(--ease);
+  }
+  .side-filter button:hover:not(.on) {
+    color: var(--text-2);
+  }
+  .side-filter button.on {
+    background: #262b33;
+    color: var(--text);
+    box-shadow: 0 0 0 1px var(--line-2) inset;
+  }
+  .side-filter button:focus-visible {
+    outline-offset: -2px;
+  }
+  .fdot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .fdot.working,
+  .pc.working i {
+    background: var(--mint);
+  }
+  .fdot.waiting,
+  .pc.waiting i {
+    background: var(--amber);
+  }
+  .fnum {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+  }
+  /* Beside a project's name: tasks working, tasks waiting for you. */
+  .proj-counts {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    margin-left: 2px;
+    flex-shrink: 0;
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .pc {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .pc i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+  }
+  .pc.working {
+    color: var(--mint);
+  }
+  .pc.working i {
+    box-shadow: 0 0 0 3px rgba(125, 211, 168, 0.16);
+  }
+  .pc.waiting {
+    color: var(--amber);
+  }
+  .pc.waiting i {
+    box-shadow: 0 0 0 3px rgba(242, 182, 97, 0.18);
+  }
+  .bar-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .bar-link:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
   .side-head-btns {
     display: flex;

@@ -115,7 +115,7 @@ if (isPreview) {
         return {
           projects,
           tasks,
-          statuses: { t1: "working", t2: "waiting", t3: "done", t4: "idle", t5: "done", t6: "idle", t7: "working" },
+          statuses: { t1: "working", t2: "waiting", t3: "done", t4: "idle", t5: "done", t6: "idle", t7: "working", t10: "working", t11: "waiting" },
           distros: ["Ubuntu-22.04"],
           links: new URLSearchParams(location.search).get("links") ? [{ id: "l1", from: "t1", to: "t2", msgs: 2, tokens: 75 }] : [],
           handles: { t1: L("pagamento-via-pix", "pix-payment"), t2: L("corrigir-loop", "fix-login-loop"), t3: L("tipos-api", "api-types"), t4: L("pagina-precos", "pricing-page") },
