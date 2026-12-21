@@ -26,6 +26,18 @@ if (-not (Test-Path $keyFile)) { throw "Signing key not found at $keyFile" }
 $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content $keyFile -Raw
 $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
 $env:Path += ";$env:USERPROFILE\.cargo\bin"
+# whisper.cpp (voice in the terminal) is compiled with the app: it needs CMake (the one that
+# comes with Visual Studio's C++ tools) and LLVM's libclang for its Rust bindings.
+if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+  $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+  $cmake = if (Test-Path $vswhere) { & $vswhere -latest -products * -find "**\CMake\bin\cmake.exe" | Select-Object -First 1 }
+  if (-not $cmake) { throw "CMake not found: install Visual Studio's C++ tools (with CMake) or CMake itself" }
+  $env:Path += ";" + (Split-Path $cmake)
+}
+if (-not $env:LIBCLANG_PATH) {
+  if (-not (Test-Path "$env:ProgramFiles\LLVM\bin\libclang.dll")) { throw "LLVM not found: winget install LLVM.LLVM" }
+  $env:LIBCLANG_PATH = "$env:ProgramFiles\LLVM\bin"
+}
 
 Push-Location $desktop
 try { npx tauri build } finally { Pop-Location }

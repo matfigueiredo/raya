@@ -13,6 +13,19 @@
 
   // Edits apply live so you see them; Cancel puts the old ones back.
   const before: Settings = { ...settings };
+
+  // The voice model on disk (speech to text in the terminal), and taking it away.
+  let voiceModel = $state<{ model: string | null; size_mb: number } | null>(null);
+  api.voiceState().then((v) => (voiceModel = v), () => {});
+  async function removeVoice() {
+    try {
+      await api.voiceRemove();
+      voiceModel = { model: null, size_mb: 0 };
+      onSaved(t("set.voiceRemoved"));
+    } catch (e) {
+      onSaved(errorText(e), true);
+    }
+  }
   let draft = $state<Settings>({ ...settings });
 
   $effect(() => {
@@ -110,6 +123,16 @@
       <button type="button" class="switch" role="switch" aria-checked={draft.auto_update} aria-labelledby="t-auto" onclick={() => (draft.auto_update = !draft.auto_update)}></button>
     </div>
   </div>
+
+  {#if voiceModel?.model}
+    <div class="updates">
+      <div>
+        <strong>{t("set.voice")}</strong>
+        <span>{t(voiceModel.model === "light" ? "set.voiceLight" : "set.voiceBalanced", { mb: voiceModel.size_mb })}</span>
+      </div>
+      <button type="button" class="btn" onclick={removeVoice}>{t("set.voiceRemove")}</button>
+    </div>
+  {/if}
 
   <div class="updates">
     <div>

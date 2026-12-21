@@ -20,6 +20,10 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 45
+    # whisper.cpp (voice in the terminal) is compiled with the app: CMake builds it, and its
+    # Rust bindings are generated with the runner's LLVM.
+    env:
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
     steps:
       - uses: actions/checkout@v4
 

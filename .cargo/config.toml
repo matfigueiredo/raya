@@ -1,0 +1,9 @@
+# whisper.cpp (voice in the terminal) is built for x86-64 with AVX2, FMA and F16C, never for
+# the build machine's own processor: an app built on a newer CPU must still start on an
+# older one (Raya checks these before it transcribes).
+[env]
+GGML_NATIVE = "OFF"
+GGML_AVX = "ON"
+GGML_AVX2 = "ON"
+GGML_FMA = "ON"
+GGML_F16C = "ON"

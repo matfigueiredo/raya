@@ -6,7 +6,8 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { ask } from "@tauri-apps/plugin-dialog";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import type { Channel } from "@tauri-apps/api/core";
+  import { Channel } from "@tauri-apps/api/core";
+  import { Recorder, MAX_SECONDS } from "./lib/voice.svelte";
   import TerminalView from "./lib/Terminal.svelte";
   import NewTaskDialog from "./lib/NewTaskDialog.svelte";
   import AddProjectDialog from "./lib/AddProjectDialog.svelte";
@@ -73,6 +74,87 @@
   let flights = $state<{ key: number; d: string; dir: "to" | "from" }[]>([]);
   let flightKey = 0;
   let collapsed = $state<Record<string, boolean>>({});
+
+  // ---------- Voice: speech to text in the terminal ----------
+  // Click (or Ctrl+Shift+Space) to record, again to stop: Whisper turns it into text on this
+  // computer, pasted into the terminal that had the keyboard when the recording began, without
+  // Enter (the person reads it, then sends it). The model is downloaded once, when asked.
+  type VoicePhase = "idle" | "offer" | "downloading" | "recording" | "transcribing";
+  let voice = $state<{ phase: VoicePhase; pick: "balanced" | "light"; got: number; total: number; target: string | null }>({
+    phase: "idle",
+    pick: "balanced",
+    got: 0,
+    total: 0,
+    target: null,
+  });
+  const recorder = new Recorder();
+  let voicePop = $state({ top: 96, right: 16 });
+  async function toggleVoice() {
+    if (voice.phase === "recording") return stopVoice();
+    if (voice.phase !== "idle") return;
+    if (!activeTabId) return say(t("voice.noTerminal"), true);
+    try {
+      const st = await api.voiceState();
+      if (!st.cpu_ok) return say(t("voice.cpu"), true);
+      if (!st.model) {
+        // Placed against the window: the tab strip scrolls sideways and would cut it off.
+        const r = document.querySelector(".voice-btn")?.getBoundingClientRect();
+        voicePop = r ? { top: r.bottom + 8, right: Math.max(8, innerWidth - r.right) } : { top: 96, right: 16 };
+        voice.phase = "offer";
+        return;
+      }
+    } catch (e) {
+      return say(errorText(e), true);
+    }
+    startVoice();
+  }
+  async function startVoice() {
+    voice.target = activeTabId;
+    try {
+      await recorder.start(() => stopVoice());
+      voice.phase = "recording";
+    } catch (e) {
+      voice.phase = "idle";
+      const denied = e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "SecurityError");
+      say(denied ? t("voice.denied") : e instanceof DOMException && e.name === "NotFoundError" ? t("voice.noMic") : t("voice.micFailed", { e: errorText(e) }), true);
+    }
+  }
+  async function stopVoice() {
+    if (voice.phase !== "recording") return;
+    voice.phase = "transcribing";
+    try {
+      const audio = await recorder.stop();
+      const text = await api.voiceTranscribe(audio, i18n.lang);
+      if (!text.trim()) say(t("voice.nothing"));
+      else if (voice.target && tabs.some((tb) => tb.id === voice.target)) {
+        window.dispatchEvent(new CustomEvent("raya:paste", { detail: { id: voice.target, text } }));
+      } else say(t("voice.noTerminal"), true);
+    } catch (e) {
+      say(errorText(e), true);
+    } finally {
+      voice.phase = "idle";
+      voice.target = null;
+    }
+  }
+  async function downloadVoice() {
+    voice.phase = "downloading";
+    voice.got = 0;
+    voice.total = 0;
+    const ch = new Channel<{ got: number; total: number }>();
+    ch.onmessage = (m) => {
+      voice.got = m.got;
+      voice.total = m.total;
+    };
+    try {
+      await api.voiceDownload(voice.pick, ch);
+      voice.phase = "idle";
+      startVoice();
+    } catch (e) {
+      voice.phase = "offer";
+      say(errorText(e), true);
+    }
+  }
+  const voiceKeys = "Ctrl+Shift+Space";
 
   // ---------- Sidebar filter ----------
   // "active": tasks working or waiting for you, in every project; "waiting": only those waiting.
@@ -1482,6 +1564,7 @@
         if (mode !== "lanes" || drawerTask) openShell();
       } else if (k === "w" && activeTabId && (mode !== "lanes" || drawerTask)) closeTab(activeTabId);
       else if (k === "d" && mode === "tabs") toggleSplit();
+      else if (k === " " && !e.repeat) toggleVoice();
       else if (k === "l") cycleMode();
       else if (k === "k") showPalette = !showPalette;
       else if (k === "b" && mode !== "lanes") toggleSide();
@@ -2024,6 +2107,31 @@
           <button class="icon-btn" aria-label={t("tabs.newTerminal")} use:tip={`${t("tabs.newTerminal")} · Ctrl+Shift+T`} onclick={() => openShell()}>{@render plus(14)}</button>
           {#if stripTabs.length}
             <div class="strip-end">
+              <div class="voice-wrap">
+                <button
+                  class="voice-btn"
+                  class:rec={voice.phase === "recording"}
+                  class:busy={voice.phase === "transcribing" || voice.phase === "downloading"}
+                  disabled={voice.phase === "transcribing" || voice.phase === "downloading" || (!activeTabId && voice.phase === "idle")}
+                  aria-pressed={voice.phase === "recording"}
+                  aria-label={voice.phase === "recording" ? t("voice.stop") : t("voice.talk")}
+                  use:tip={voice.phase === "recording" ? `${t("voice.stop")} · ${voiceKeys}` : `${t("voice.tip")} · ${voiceKeys}`}
+                  onclick={toggleVoice}
+                >
+                  {#if voice.phase === "recording"}
+                    <span class="rec-dot" aria-hidden="true"></span>
+                    <span class="mono">{Math.floor(recorder.seconds / 60)}:{String(recorder.seconds % 60).padStart(2, "0")}</span>
+                    <span class="wave" aria-hidden="true">{#each recorder.levels as l, i (i)}<i style="height:{3 + l * 11}px"></i>{/each}</span>
+                  {:else if voice.phase === "transcribing"}
+                    <span class="spin" aria-hidden="true"></span>{t("voice.transcribing")}
+                  {:else if voice.phase === "downloading"}
+                    <span class="spin" aria-hidden="true"></span>{voice.total ? Math.round((voice.got / voice.total) * 100) : 0}%
+                  {:else}
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>
+                    {t("voice.talk")}
+                  {/if}
+                </button>
+              </div>
               <button
                 class="icon-btn split-btn"
                 class:on={!!pair}
@@ -2539,6 +2647,30 @@
     }}
   />
 {/if}
+<!-- Outside the tab strip, which scrolls sideways and would cut it off. -->
+{#if voice.phase === "offer" || voice.phase === "downloading"}
+  <div class="voice-pop" role="dialog" aria-label={t("voice.offerTitle")} style:top="{voicePop.top}px" style:right="{voicePop.right}px">
+    <strong>{t("voice.offerTitle")}</strong>
+    <p>{t("voice.offerBody")}</p>
+    <div class="voice-opts" role="radiogroup">
+      <button type="button" role="radio" aria-checked={voice.pick === "balanced"} class:on={voice.pick === "balanced"} disabled={voice.phase === "downloading"} onclick={() => (voice.pick = "balanced")}>
+        <span>{t("voice.balanced")}</span><span class="muted">190 MB</span>
+      </button>
+      <button type="button" role="radio" aria-checked={voice.pick === "light"} class:on={voice.pick === "light"} disabled={voice.phase === "downloading"} onclick={() => (voice.pick = "light")}>
+        <span>{t("voice.light")}</span><span class="muted">60 MB</span>
+      </button>
+    </div>
+    {#if voice.phase === "downloading"}
+      <div class="voice-bar"><i style="width:{voice.total ? (voice.got / voice.total) * 100 : 0}%"></i></div>
+      <p class="muted small">{t("voice.downloading", { got: Math.round(voice.got / 1e6), total: Math.round((voice.total || 1) / 1e6) })}</p>
+    {:else}
+      <div class="voice-row">
+        <button type="button" class="btn ghost" onclick={() => (voice.phase = "idle")}>{t("voice.notNow")}</button>
+        <button type="button" class="btn primary" onclick={downloadVoice}>{t("voice.download")}</button>
+      </div>
+    {/if}
+  </div>
+{/if}
 {#if diffView}
   <DiffModal title={diffView.title} diff={diffView.diff} onClose={() => (diffView = null)} />
 {/if}
@@ -2990,6 +3122,144 @@
     font-weight: 600;
     letter-spacing: 0.08em;
     color: var(--muted);
+  }
+  /* Voice: the button in the tab strip, and the offer to download the model. */
+  .voice-wrap {
+    position: relative;
+    margin-right: 6px;
+  }
+  .voice-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 28px;
+    padding: 0 10px 0 9px;
+    border: 1px solid var(--line-2);
+    border-radius: 8px;
+    background: var(--raised);
+    color: var(--text-2);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition:
+      background-color 120ms var(--ease),
+      border-color 120ms var(--ease),
+      color 120ms var(--ease);
+  }
+  .voice-btn:hover:not(:disabled) {
+    color: var(--text);
+    border-color: #3a414c;
+  }
+  .voice-btn.rec {
+    border-color: #5a2a2a;
+    background: #2a1616;
+    color: #ffb4b4;
+  }
+  .voice-btn.busy {
+    border-color: #2c4a3b;
+    background: var(--mint-bg);
+    color: var(--mint);
+  }
+  .voice-btn:disabled:not(.busy) {
+    opacity: 0.45;
+  }
+  .voice-btn .spin {
+    width: 12px;
+    height: 12px;
+  }
+  .rec-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #ff5d5d;
+    box-shadow: 0 0 0 4px rgba(255, 93, 93, 0.18);
+    animation: rec-pulse 1.4s ease-in-out infinite;
+  }
+  @keyframes rec-pulse {
+    50% {
+      box-shadow: 0 0 0 6px rgba(255, 93, 93, 0.08);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .rec-dot {
+      animation: none;
+    }
+  }
+  .wave {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    height: 14px;
+  }
+  .wave i {
+    width: 2px;
+    border-radius: 2px;
+    background: #ff8a8a;
+    transition: height 90ms linear;
+  }
+  .voice-pop {
+    position: fixed;
+    z-index: 40;
+    width: 330px;
+    padding: 14px 16px;
+    border: 1px solid var(--line-2);
+    border-radius: 12px;
+    background: var(--panel-2);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text-2);
+    white-space: normal;
+  }
+  .voice-pop strong {
+    display: block;
+    margin-bottom: 4px;
+    color: var(--text);
+    font-weight: 600;
+  }
+  .voice-pop p {
+    margin: 0;
+  }
+  .voice-opts {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 10px;
+  }
+  .voice-opts button {
+    display: flex;
+    justify-content: space-between;
+    padding: 7px 10px;
+    border: 1px solid var(--line-2);
+    border-radius: 8px;
+    background: none;
+    color: var(--text-2);
+    font-size: 12.5px;
+    text-align: left;
+  }
+  .voice-opts button.on {
+    border-color: var(--mint);
+    background: var(--mint-bg);
+    color: var(--text);
+  }
+  .voice-row {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .voice-bar {
+    height: 4px;
+    margin-top: 12px;
+    border-radius: 2px;
+    background: var(--line-2);
+    overflow: hidden;
+  }
+  .voice-bar i {
+    display: block;
+    height: 100%;
+    background: var(--mint);
+    transition: width 160ms linear;
   }
   /* The filter under PROJECTS: all, active (working or waiting), waiting for you. */
   .side-filter-wrap {

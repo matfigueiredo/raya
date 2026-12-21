@@ -268,6 +268,14 @@ export const api = {
   taskDiff: (taskId: string) => invoke<string>("task_diff", { taskId }),
   taskMerge: (taskId: string) => invoke<string>("task_merge", { taskId }),
   baseStatus: (projectId: string) => invoke<BaseStatus>("base_status", { projectId }),
+  /** Voice: which model is on disk, and whether this processor can run it. */
+  voiceState: () => invoke<{ model: "balanced" | "light" | null; size_mb: number; cpu_ok: boolean }>("voice_state"),
+  /** Downloads a voice model; `onEvent` gets `{ got, total }` as it goes. */
+  voiceDownload: (model: "balanced" | "light", onEvent: Channel<{ got: number; total: number }>) => invoke<void>("voice_download", { model, onEvent }),
+  voiceRemove: () => invoke<void>("voice_remove"),
+  /** Audio (32-bit float, mono, 16 kHz) to text. */
+  voiceTranscribe: (samples: Float32Array, lang: string) =>
+    invoke<string>("voice_transcribe", new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength), { headers: { "x-lang": lang } }),
   /** Saves a pasted image on the project's side; answers its path there. */
   pasteImage: (projectId: string, bytes: Uint8Array, ext: string) => invoke<string>("paste_image", bytes, { headers: { "x-project": projectId, "x-ext": ext } }),
   stopWaiting: (taskId: string) => invoke<Task>("task_stop_waiting", { taskId }),

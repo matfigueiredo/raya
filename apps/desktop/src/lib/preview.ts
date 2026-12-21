@@ -190,6 +190,14 @@ if (isPreview) {
         const b = (args as { buttons?: { OkCancelCustom?: [string, string]; OkCustom?: string } | string }).buttons;
         return typeof b === "object" ? (b.OkCancelCustom?.[0] ?? b.OkCustom ?? "Ok") : "Yes";
       }
+      // Voice: the model counts as downloaded; the audio received is kept for the tests.
+      case "voice_state":
+        return new URLSearchParams(location.search).has("novoice") ? { model: null, size_mb: 0, cpu_ok: true } : { model: "balanced", size_mb: 190, cpu_ok: true };
+      case "voice_transcribe": {
+        const bytes = args as unknown as Uint8Array;
+        (window as unknown as { __voiceBytes?: number }).__voiceBytes = bytes.byteLength;
+        return L("Cria um endpoint de webhook no backend e depois abre um pull request.", "Add a webhook endpoint to the backend, then open a pull request.");
+      }
       case "board_set_columns":
       case "task_pr_status":
       case "task_update_draft":

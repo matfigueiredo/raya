@@ -34,14 +34,15 @@ keeps its footprint small is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#stay
 
 ## Build from source
 
-**Windows**: Rust (stable, MSVC), Node 20+, Visual Studio Build Tools (C++) and WebView2, which ships with
-Windows 11.
+**Windows**: Rust (stable, MSVC), Node 20+, Visual Studio Build Tools (C++, with CMake), LLVM
+(`winget install LLVM.LLVM`, for the speech-to-text bindings) and WebView2, which ships with Windows 11.
 
 **Linux** (Debian or Ubuntu): Rust (stable), Node 20+ and
 
 ```sh
 sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential file libxdo-dev libssl-dev \
-  libayatana-appindicator3-dev librsvg2-dev
+  libayatana-appindicator3-dev librsvg2-dev cmake
+export WHISPER_DONT_GENERATE_BINDINGS=1   # speech to text: use the bindings whisper-rs ships for Linux
 ```
 
 Then:

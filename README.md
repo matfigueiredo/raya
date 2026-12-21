@@ -56,6 +56,10 @@ One real terminal per task, with the changes beside it: files changed since the 
 Split the view (**Ctrl+Shift+D**) to watch two terminals side by side, such as two agents or an agent and its dev
 server. Drag the divider to resize; unsplitting keeps both running.
 
+Talk to an agent instead of typing: **Talk** in the tab bar (**Ctrl+Shift+Space**) records, and Whisper turns it into
+text in the terminal, without pressing Enter. It runs on your computer: the model (60 or 190 MB) is downloaded once,
+when you first use it, and the audio never leaves your machine.
+
 <p align="center">
   <img src="docs/img/tabs.png" alt="Raya's Tabs view: the list of tasks on the left, an agent's terminal in the middle and the changes panel on the right" width="960" />
 </p>
@@ -137,14 +141,15 @@ Raya updates itself. You can turn that off in Settings.
 
 ## Build from source
 
-**Windows**: Rust (stable, MSVC), Node 20+, Visual Studio Build Tools (C++) and WebView2, which ships with
-Windows 11.
+**Windows**: Rust (stable, MSVC), Node 20+, Visual Studio Build Tools (C++, with CMake), LLVM
+(`winget install LLVM.LLVM`, for the speech-to-text bindings) and WebView2, which ships with Windows 11.
 
 **Linux** (Debian or Ubuntu): Rust (stable), Node 20+ and
 
 ```sh
 sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential file libxdo-dev libssl-dev \
-  libayatana-appindicator3-dev librsvg2-dev
+  libayatana-appindicator3-dev librsvg2-dev cmake
+export WHISPER_DONT_GENERATE_BINDINGS=1   # speech to text: use the bindings whisper-rs ships for Linux
 ```
 
 Then:

@@ -197,7 +197,7 @@
           .catch(() => pasteClipboardImage().catch(() => {}));
         return false;
       }
-      if (e.shiftKey && ["n", "t", "w", "d", ","].includes(k)) return false;
+      if (e.shiftKey && ["n", "t", "w", "d", ",", " "].includes(k)) return false;
       return true;
     });
 
