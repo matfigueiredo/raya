@@ -130,7 +130,7 @@
         window.dispatchEvent(new CustomEvent("raya:paste", { detail: { id: voice.target, text } }));
       } else say(t("voice.noTerminal"), true);
     } catch (e) {
-      say(errorText(e), true);
+      voiceError(e);
     } finally {
       voice.phase = "idle";
       voice.target = null;
@@ -151,10 +151,25 @@
       startVoice();
     } catch (e) {
       voice.phase = "offer";
-      say(errorText(e), true);
+      voiceError(e);
     }
   }
   const voiceKeys = "Ctrl+Shift+Space";
+  /** The backend answers voice failures with a code: the message is the window's, in its language. */
+  function voiceError(e: unknown) {
+    const code = errorText(e).trim();
+    const known: Record<string, Parameters<typeof t>[0]> = {
+      VOICE_NETWORK: "voice.errNetwork",
+      VOICE_CORRUPT: "voice.errCorrupt",
+      VOICE_DISK: "voice.errDisk",
+      VOICE_BUSY: "voice.errBusy",
+      VOICE_CPU: "voice.cpu",
+      VOICE_NO_MODEL: "voice.errNoModel",
+      VOICE_FAILED: "voice.errFailed",
+      VOICE_UNKNOWN_MODEL: "voice.errFailed",
+    };
+    say(t(known[code] ?? "voice.errFailed"), true);
+  }
 
   // ---------- Sidebar filter ----------
   // "active": tasks working or waiting for you, in every project; "waiting": only those waiting.
@@ -4928,6 +4943,8 @@
     line-height: 1.5;
     z-index: 1001;
     user-select: text;
+    /* A long address or path in a message wraps instead of running out of the box. */
+    overflow-wrap: anywhere;
   }
   /* On the canvas the toolbar sits at the bottom: the message goes above it, never behind. */
   .toast.over-toolbar {

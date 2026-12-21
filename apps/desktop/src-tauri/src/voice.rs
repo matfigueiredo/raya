@@ -11,9 +11,9 @@ use tauri::ipc::{Channel, InvokeBody, Request};
 use tauri::{AppHandle, Manager};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
-/// The models offered, best first: what is kept on disk, from where, and its SHA-256. The
-/// address names a fixed commit of the whisper.cpp model repository, so the file can never
-/// change under the same address; the hash is checked before the file is used.
+/// The models offered, best first: what is kept on disk and its SHA-256. The file is the one
+/// of the whisper.cpp model repository at a fixed commit; it is fetched from the first source
+/// that answers (`SOURCES`), and its hash is checked before it is used, whichever it came from.
 struct Model {
     id: &'static str,
     file: &'static str,
@@ -34,7 +34,9 @@ const MODELS: [Model; 2] = [
         bytes: 59_707_625,
     },
 ];
-const REPO: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
+/// Where a model is fetched from, in order: Raya's own site (a copy of the same files, for
+/// networks that block Hugging Face, as some company networks do), then the original.
+const SOURCES: [&str; 2] = ["https://useraya.io/models", "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1"];
 /// Longest recording transcribed (the window stops recording there too).
 const MAX_SECONDS: usize = 300;
 static DOWNLOADING: AtomicBool = AtomicBool::new(false);
@@ -81,9 +83,9 @@ pub fn voice_state(app: AppHandle) -> VoiceState {
 /// final name and moved there only once its hash matches.
 #[tauri::command]
 pub async fn voice_download(app: AppHandle, model: String, on_event: Channel<serde_json::Value>) -> Result<(), String> {
-    let m = MODELS.iter().find(|m| m.id == model).ok_or("modelo desconhecido")?;
+    let m = MODELS.iter().find(|m| m.id == model).ok_or("VOICE_UNKNOWN_MODEL")?;
     if DOWNLOADING.swap(true, Ordering::SeqCst) {
-        return Err("o modelo de voz já está sendo baixado".into());
+        return Err("VOICE_BUSY".into());
     }
     let result = download(&app, m, &on_event).await;
     DOWNLOADING.store(false, Ordering::SeqCst);
@@ -91,27 +93,52 @@ pub async fn voice_download(app: AppHandle, model: String, on_event: Channel<ser
 }
 
 async fn download(app: &AppHandle, m: &Model, on_event: &Channel<serde_json::Value>) -> Result<(), String> {
-    use sha2::{Digest, Sha256};
     let dir = models_dir(app)?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let part = dir.join(format!("{}.part", m.file));
     // The TLS crypto the app's updater also uses (it installs it the same way).
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
     let client = reqwest::Client::builder().build().map_err(|e| e.to_string())?;
-    let mut resp = client
-        .get(format!("{REPO}/{}", m.file))
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("não deu para baixar o modelo de voz: {e}"))?;
-    let mut file = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+    // Each source in turn; the window gets a short code for the last failure (its words,
+    // in its language): VOICE_NETWORK, none answered; VOICE_CORRUPT, a file did not match.
+    let mut last = "VOICE_NETWORK";
+    for source in SOURCES {
+        match fetch(&client, &format!("{source}/{}", m.file), &dir, m, on_event).await {
+            Ok(()) => {
+                // Only one model is kept.
+                for other in MODELS.iter().filter(|o| o.id != m.id) {
+                    let _ = std::fs::remove_file(dir.join(other.file));
+                }
+                return Ok(());
+            }
+            Err(code) => last = code,
+        }
+    }
+    Err(last.into())
+}
+
+/// One source: written beside the final name, moved there only once its hash matches.
+async fn fetch(client: &reqwest::Client, url: &str, dir: &std::path::Path, m: &Model, on_event: &Channel<serde_json::Value>) -> Result<(), &'static str> {
+    use sha2::{Digest, Sha256};
+    let part = dir.join(format!("{}.part", m.file));
+    let mut resp = client.get(url).send().await.and_then(|r| r.error_for_status()).map_err(|_| "VOICE_NETWORK")?;
+    let mut file = std::fs::File::create(&part).map_err(|_| "VOICE_DISK")?;
     let mut hash = Sha256::new();
     let (mut got, mut told) = (0u64, 0u64);
-    while let Some(chunk) = resp.chunk().await.map_err(|e| format!("o download do modelo parou: {e}"))? {
-        file.write_all(&chunk).map_err(|e| e.to_string())?;
+    let _ = on_event.send(serde_json::json!({ "got": 0, "total": m.bytes }));
+    loop {
+        let chunk = match resp.chunk().await {
+            Ok(Some(c)) => c,
+            Ok(None) => break,
+            Err(_) => {
+                drop(file);
+                let _ = std::fs::remove_file(&part);
+                return Err("VOICE_NETWORK");
+            }
+        };
+        file.write_all(&chunk).map_err(|_| "VOICE_DISK")?;
         hash.update(&chunk);
         got += chunk.len() as u64;
         if got - told >= 1 << 20 || got == m.bytes {
@@ -119,19 +146,14 @@ async fn download(app: &AppHandle, m: &Model, on_event: &Channel<serde_json::Val
             let _ = on_event.send(serde_json::json!({ "got": got, "total": m.bytes }));
         }
     }
-    file.flush().map_err(|e| e.to_string())?;
+    file.flush().map_err(|_| "VOICE_DISK")?;
     drop(file);
     let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     if got != m.bytes || digest != m.sha256 {
         let _ = std::fs::remove_file(&part);
-        return Err("o modelo baixado não confere com o original (download corrompido ou alterado); nada foi instalado".into());
+        return Err("VOICE_CORRUPT");
     }
-    std::fs::rename(&part, dir.join(m.file)).map_err(|e| e.to_string())?;
-    // Only one model is kept.
-    for other in MODELS.iter().filter(|o| o.id != m.id) {
-        let _ = std::fs::remove_file(dir.join(other.file));
-    }
-    Ok(())
+    std::fs::rename(&part, dir.join(m.file)).map_err(|_| "VOICE_DISK")
 }
 
 /// Takes the downloaded model off the disk.
@@ -149,19 +171,19 @@ pub fn voice_remove(app: AppHandle) -> Result<(), String> {
 /// header `x-lang` says the language ("pt", "en"; anything else: detected).
 #[tauri::command]
 pub async fn voice_transcribe(app: AppHandle, request: Request<'_>) -> Result<String, String> {
-    let InvokeBody::Raw(bytes) = request.body() else { return Err("áudio inválido".into()) };
+    let InvokeBody::Raw(bytes) = request.body() else { return Err("VOICE_FAILED".into()) };
     let lang = request.headers().get("x-lang").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     if !cpu_ok() {
-        return Err("este processador não tem as instruções que a transcrição de voz usa (AVX2)".into());
+        return Err("VOICE_CPU".into());
     }
-    let (_, path) = installed(&app).ok_or("o modelo de voz ainda não foi baixado")?;
+    let (_, path) = installed(&app).ok_or("VOICE_NO_MODEL")?;
     let mut samples: Vec<f32> = bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
     samples.truncate(16_000 * MAX_SECONDS);
     // Under half a second, or silence: nothing was said (Whisper would make something up).
     if samples.len() < 8_000 || silent(&samples) {
         return Ok(String::new());
     }
-    tauri::async_runtime::spawn_blocking(move || transcribe(&path, &samples, &lang)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || transcribe(&path, &samples, &lang)).await.map_err(|_| "VOICE_FAILED".to_string())?.map_err(|_| "VOICE_FAILED".into())
 }
 
 /// Whether the loudest stretch of the recording is still below what a voice makes, even a
@@ -282,6 +304,8 @@ mod tests {
             assert_eq!(m.sha256.len(), 64);
             assert!(m.sha256.chars().all(|c| c.is_ascii_hexdigit()));
         }
-        assert!(REPO.contains("/resolve/") && !REPO.ends_with("/main"));
+        // Raya's own copy first; the original pinned to a commit, never "main".
+        assert!(SOURCES[0].starts_with("https://useraya.io/"));
+        assert!(SOURCES[1].contains("/resolve/") && !SOURCES[1].ends_with("/main"));
     }
 }
