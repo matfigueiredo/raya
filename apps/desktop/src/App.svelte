@@ -98,10 +98,13 @@
     // and that project's own split returns if the tab is one of its halves.
     const to = id ? tabs.find((tb) => tb.id === id) : undefined;
     const from = tabs.find((tb) => tb.id === activeTabId);
-    if (to && from && to.projectId !== from.projectId) {
-      views[from.projectId] = { active: activeTabId, pair };
-      const saved = views[to.projectId]?.pair;
-      pair = saved && saved.includes(to.id) && saved.every((x) => tabs.some((tb) => tb.id === x)) ? saved : null;
+    if (to && to.projectId !== from?.projectId) {
+      if (from) views[from.projectId] = { active: activeTabId, pair };
+      // The split it was left on, when both halves are still open; a tab outside it takes the
+      // place of the half that had the keyboard.
+      const left = views[to.projectId];
+      const saved = left?.pair?.every((x) => tabs.some((tb) => tb.id === x)) ? left.pair : null;
+      pair = !saved || saved.includes(to.id) ? saved : saved[0] === left?.active ? [to.id, saved[1]] : [saved[0], to.id];
       activeTabId = id;
       return;
     }
@@ -218,22 +221,43 @@
 
   let en = $derived(i18n.lang === "en");
   let selectedTask = $derived(tasks.find((tk) => tk.id === selectedTaskId) ?? null);
+  /** The project in view when no task is selected: the last one a task or a terminal was picked
+   *  in (deleting the selected task must not jump to another project's terminals). */
+  let viewProjectId = $state<string | null>(null);
   let selectedProject = $derived(
-    selectedTask ? (projects.find((p) => p.id === selectedTask.project_id) ?? null) : (projects[0] ?? null),
+    selectedTask
+      ? (projects.find((p) => p.id === selectedTask.project_id) ?? null)
+      : (projects.find((p) => p.id === viewProjectId) ?? projects[0] ?? null),
   );
+  $effect(() => {
+    if (selectedTask) viewProjectId = selectedTask.project_id;
+  });
   /** The tabs view's strip: the selected project's terminals only. */
   let stripTabs = $derived(tabs.filter((tb) => tb.projectId === selectedProject?.id));
   // Picking a task of another project without a terminal of its own taking the screen (a task
   // just selected, a tab closed): the strip shows that project's tabs, on the one it was left on.
+  // Also when one of its tabs appears while none is showing (a task started in the background).
   $effect(() => {
     const pid = selectedProject?.id;
+    void stripTabs.length;
     if (mode !== "tabs" || !pid) return;
     untrack(() => {
-      if (tabs.find((tb) => tb.id === activeTabId)?.projectId === pid) return;
+      const active = tabs.find((tb) => tb.id === activeTabId);
+      if (active?.projectId === pid) return;
       const mine = tabs.filter((tb) => tb.projectId === pid);
       const left = views[pid]?.active;
-      const pick = mine.find((tb) => tb.id === left) ?? mine.find((tb) => tb.taskId === selectedTaskId) ?? mine[0];
-      if (pick) setActive(pick.id);
+      const pick = mine.find((tb) => tb.taskId === selectedTaskId && tb.kind === "agent") ?? mine.find((tb) => tb.id === left) ?? mine.find((tb) => tb.taskId === selectedTaskId) ?? mine[0];
+      if (pick) {
+        setActive(pick.id);
+        // The sidebar, the panel and the terminal on screen name the same task.
+        if (pick.taskId && pick.taskId !== selectedTaskId) selectedTaskId = pick.taskId;
+      } else if (active) {
+        // Nothing of this project to show: the other project's tab keeps running, but it no
+        // longer has the keyboard (a shortcut must not close a terminal nobody sees).
+        views[active.projectId] = { active: activeTabId, pair };
+        pair = null;
+        activeTabId = null;
+      }
     });
   });
   let runningAgents = $derived(tabs.filter((tb) => tb.kind === "agent" && tb.alive).length);
@@ -491,7 +515,8 @@
   function openFromBoard(task: Task) {
     boardProjectId = task.project_id;
     openTask(task);
-    drawerOpen = true;
+    // A card that has not started opens its start dialog, not the panel of the task before it.
+    if (!task.draft) drawerOpen = true;
   }
   async function moveCard(task: Task, columnId: string) {
     const before = { column: task.column, column_since: task.column_since, pinned: task.pinned };
@@ -940,7 +965,15 @@
   function selectTab(tab: Tab) {
     setActive(tab.id);
     if (tab.taskId) selectedTaskId = tab.taskId;
+    else if (selectedProject?.id !== tab.projectId) {
+      // A project's own terminal (no task): that project comes into view.
+      selectedTaskId = null;
+      viewProjectId = tab.projectId;
+    }
     if (mode === "canvas") bringToFront(tab.id);
+    // Something run in another terminal of the same task may have changed its files.
+    if (changesShown) refreshChanges();
+    focusTick++;
   }
 
   /** Splits the tabs view with the next tab (a new terminal when there is none), or unsplits it.
@@ -1032,10 +1065,15 @@
       // The next tab of the same project: the strip does not jump to another project.
       const near = tabs.slice(i).find((tb) => tb.projectId === pid) ?? tabs.slice(0, i).reverse().find((tb) => tb.projectId === pid);
       const next = (other && tabs.find((tb) => tb.id === other)) || near;
-      activeTabId = next?.id ?? null;
-      // Raias: closing the terminal closes the panel (it must not jump to another task's).
-      if (mode === "lanes") drawerOpen = false;
-      else if (next?.taskId) selectedTaskId = next.taskId;
+      // Raias: closing the terminal closes the panel (it must not jump to another task's), and
+      // no other terminal takes the keyboard behind the board.
+      if (mode === "lanes") {
+        activeTabId = null;
+        drawerOpen = false;
+      } else {
+        activeTabId = next?.id ?? null;
+        if (next?.taskId) selectedTaskId = next.taskId;
+      }
     }
   }
 
@@ -1085,21 +1123,58 @@
     }
   }
 
+  /** The task the list on screen belongs to, and the latest request (an older answer that
+   *  arrives late is dropped). */
+  let changesFor: string | null = null;
+  let changesSeq = 0;
   async function refreshChanges() {
     const id = selectedTaskId;
+    const seq = ++changesSeq;
     if (!id) {
       changes = [];
+      changesFor = null;
       return;
     }
     try {
       const list = await api.taskChanges(id);
-      if (id === selectedTaskId) {
+      if (id === selectedTaskId && seq === changesSeq) {
         changes = list;
+        changesFor = id;
         changesError = "";
       }
     } catch (e) {
-      if (id === selectedTaskId) changesError = errorText(e);
+      if (id === selectedTaskId && seq === changesSeq) changesError = errorText(e);
     }
+  }
+  /** A command was run in a terminal of the selected task: its files may have changed. Looked
+   *  at once it has had a moment to finish (one look per burst of commands). */
+  let submitTimer: ReturnType<typeof setTimeout> | undefined;
+  function ranCommand(tab: Tab) {
+    if (tab.kind !== "shell" || !tab.taskId || tab.taskId !== selectedTaskId) return;
+    clearTimeout(submitTimer);
+    submitTimer = setTimeout(() => {
+      if (changesShown && !document.hidden) refreshChanges();
+    }, 2500);
+  }
+
+  /** Merge and PR act on the task they were asked for, whatever is selected when they end. */
+  function mergeTask(task: Task, project: Project | null) {
+    const multi = !!task.repos?.length;
+    return action(
+      "merge",
+      () => api.taskMerge(task.id).then((out) => (multi ? t("panel.mergedRepos", { list: listOf(out.split("\n")) }) : out)),
+      multi ? undefined : t("panel.merged", { b: project?.base_branch ?? "main" }),
+    ).then(() => checkBase(project, true));
+  }
+  function prTask(task: Task, project: Project | null) {
+    const multi = isMulti(project) || !!task.repos?.length;
+    return action("pr", () =>
+      api.taskPr(task.id).then((out) => {
+        if (!multi) return out;
+        const repos = out.split("\n").map((l) => l.split("\t")[0]);
+        return t(repos.length === 1 ? "panel.prOpened1" : "panel.prsOpened", { list: listOf(repos) });
+      }),
+    );
   }
 
   async function action(name: string, fn: () => Promise<string | void>, okText?: string) {
@@ -1238,7 +1313,8 @@
     const act = (id: string, label: string, run: () => void, kbd?: string) =>
       items.push({ id: `act-${id}`, group: t("pal.actions"), label, kbd, run });
     act("new-task", t("side.newTask"), () => newTask(mode === "lanes" ? boardProject : selectedProject), "Ctrl+Shift+N");
-    act("terminal", t("pal.newTerminal"), () => openShell(), "Ctrl+Shift+T");
+    // In Raias a terminal opens beside the task whose panel is open (as the shortcut does).
+    if (mode !== "lanes" || drawerTask) act("terminal", t("pal.newTerminal"), () => openShell(), "Ctrl+Shift+T");
     act("add-project", t("side.addProject"), () => (addingProject = true));
     const toMode: Record<Mode, string> = { lanes: t("pal.toLanes"), tabs: t("pal.toTabs"), canvas: t("pal.toCanvas") };
     for (const m of MODES) if (m !== mode) act(`mode-${m}`, toMode[m], () => setMode(m));
@@ -1279,6 +1355,23 @@
 
   function onKey(e: KeyboardEvent) {
     ctrlHeld = e.ctrlKey;
+    const inTerminal = !!(e.target as HTMLElement | null)?.closest?.(".xterm");
+    // The page loading again would end every terminal: F5 and Ctrl+R do nothing here (inside
+    // a terminal they go to the shell as usual).
+    if (!isPreview && !inTerminal && (e.key === "F5" || (e.ctrlKey && !e.altKey && e.key.toLowerCase() === "r"))) {
+      e.preventDefault();
+      return;
+    }
+    // A dialog or the palette is open: the shortcuts do not act on what is behind it (closing a
+    // terminal there would end its agent). Only the palette's own shortcut closes it.
+    if (document.querySelector('.backdrop [role="dialog"]')) {
+      if (showPalette && e.ctrlKey && e.key.toLowerCase() === "k") {
+        showPalette = false;
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      return;
+    }
     if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
       // Inside a terminal Ctrl+K belongs to the shell (kill-line); Ctrl+Shift+K works everywhere.
       if ((e.target as HTMLElement | null)?.closest?.(".xterm")) return;
@@ -1422,6 +1515,15 @@
     };
     window.addEventListener("focus", onFocus);
     un.push(() => window.removeEventListener("focus", onFocus));
+    // The webview's own right-click menu offers "Refresh", which would end every terminal. It
+    // stays where it is useful: text fields, terminals (copy and paste) and selected text.
+    const onMenu = (e: MouseEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (isPreview || el?.closest?.("input, textarea, [contenteditable], .xterm") || getSelection()?.toString()) return;
+      e.preventDefault();
+    };
+    window.addEventListener("contextmenu", onMenu);
+    un.push(() => window.removeEventListener("contextmenu", onMenu));
     // The changes list follows events: the task picked, the panel opened, the window focused,
     // the agent stopping, an action done. Only while the agent works does it also look every
     // 15 s (each look is a git run, a wsl.exe on WSL).
@@ -1436,10 +1538,23 @@
   });
 
   $effect(() => {
-    void selectedTaskId;
-    changes = [];
+    // Another task: its list starts empty. The same task (the panel opening again) keeps what
+    // it had until the new answer comes.
+    if (changesFor !== selectedTaskId) {
+      changes = [];
+      changesFor = null;
+    }
     changesError = "";
     if (changesShown) refreshChanges();
+  });
+
+  // The keyboard goes back to the terminal when a dialog or the palette closes.
+  let focusTick = $state(0);
+  let overlayWas = false;
+  $effect(() => {
+    const open = showPalette || showSettings || addingProject || !!newTaskFor || !!diffView;
+    if (overlayWas && !open) untrack(() => focusTick++);
+    overlayWas = open;
   });
 </script>
 
@@ -1639,6 +1754,20 @@
                     <button class="link" onclick={() => removeProject(project)}>{t("side.removeProject")}</button>
                   </div>
                 {/each}
+                <!-- Terminals opened in the project folder itself, not in a task: listed here so
+                     they can be reached from any other project. -->
+                {#each tabs.filter((tb) => tb.projectId === project.id && !tb.taskId) as tb (tb.id)}
+                  <div class="task" class:selected={!selectedTaskId && tb.id === activeTabId}>
+                    <button class="task-main" onclick={() => selectTab(tb)}>
+                      <span class="mono prompt-ico side-prompt">&gt;_</span>
+                      <span class="task-text">
+                        <span class="task-title">{t("side.projectTerminal")}</span>
+                        <span class="task-sub">{t("side.projectTerminalSub")}</span>
+                      </span>
+                    </button>
+                    <button class="icon-btn small task-del" aria-label={t("tabs.close")} use:tip={t("tabs.close")} onclick={() => closeTab(tb.id)}>{@render xIcon()}</button>
+                  </div>
+                {/each}
               </div>
             {/if}
           </div>
@@ -1809,6 +1938,8 @@
                   focus={tab.id === activeTabId && (mode !== "lanes" || !!drawerTask)}
                   start={tab.start}
                   scale={mode === "canvas" ? zoom : 1}
+                  onSubmit={() => ranCommand(tab)}
+                  refocus={focusTick}
                 />
               </div>
               <div class="resize" role="presentation" onpointerdown={(e) => startDrag(e, tab.id, () => boxes[tab.id], (b) => (boxes[tab.id] = b), "se")}></div>
@@ -2096,7 +2227,7 @@
                 {t("panel.vscode")}
               </button>
               {#if !selectedTask.in_project}
-              <button class="btn ico primary" disabled={busyAction !== ""} onclick={() => action("merge", () => api.taskMerge(selectedTask!.id).then((out) => (selectedTask!.repos?.length ? t("panel.mergedRepos", { list: listOf(out.split("\n")) }) : out)), selectedTask!.repos?.length ? undefined : t("panel.merged", { b: selectedProject?.base_branch ?? "main" })).then(() => checkBase(selectedProject, true))}>
+              <button class="btn ico primary" disabled={busyAction !== ""} onclick={() => mergeTask(selectedTask!, selectedProject)}>
                 {#if busyAction === "merge"}<span class="spin" aria-hidden="true"></span>{:else}
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="12" r="2" /><path d="M6 7v10M6 9c0 3 3 3 10 3" /></svg>
                 {/if}
@@ -2104,11 +2235,7 @@
               </button>
               {/if}
               {#if (!selectedTask.in_project && (!isMulti(selectedProject) || selectedTask.branch)) || (selectedTask.branch && selectedTask.branch !== selectedProject?.base_branch)}
-              <button class="btn ico" disabled={busyAction !== ""} onclick={() => action("pr", () => api.taskPr(selectedTask!.id).then((out) => {
-                if (!isMulti(selectedProject) && !selectedTask!.repos?.length) return out;
-                const repos = out.split("\n").map((l) => l.split("\t")[0]);
-                return t(repos.length === 1 ? "panel.prOpened1" : "panel.prsOpened", { list: listOf(repos) });
-              }))}>
+              <button class="btn ico" disabled={busyAction !== ""} onclick={() => prTask(selectedTask!, selectedProject)}>
                 {#if busyAction === "pr"}<span class="spin" aria-hidden="true"></span>{:else}
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="19" r="2" /><path d="M6 7v10M18 17V9a3 3 0 0 0-3-3h-4M13 4l-2 2 2 2" /></svg>
                 {/if}
@@ -2243,8 +2370,9 @@
   <AddProjectDialog
     {distros}
     onClose={() => (addingProject = false)}
-    onAdded={(p) => {
+    onAdded={(p, closed) => {
       projects.push(p);
+      if (closed) return;
       addingProject = false;
       newTask(p);
     }}
@@ -2760,6 +2888,11 @@
   .task.selected {
     background: #1e2228;
     border-color: var(--line-2);
+  }
+  .side-prompt {
+    width: 8px;
+    margin: 3px 0 0 -3px;
+    flex-shrink: 0;
   }
   .task-main {
     flex: 1;

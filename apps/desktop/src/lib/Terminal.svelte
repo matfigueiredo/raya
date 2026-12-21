@@ -21,8 +21,14 @@
     start: (cols: number, rows: number, channel: Channel<unknown>) => Promise<void>;
     /** Canvas zoom: the font grows and shrinks with the pane, so text stays sharp and selectable. */
     scale?: number;
+    /** Enter was typed here (a command was run). */
+    onSubmit?: () => void;
+    /** The process could not start. */
+    onFailed?: () => void;
+    /** Changes when the keyboard should come back here (a dialog or the palette closed). */
+    refocus?: number;
   }
-  let { termId, visible, focus = false, start, scale = 1 }: Props = $props();
+  let { termId, visible, focus = false, start, scale = 1, onSubmit, onFailed, refocus = 0 }: Props = $props();
   const fontSize = (base: number, z: number) => Math.max(4, Math.round(base * z * 4) / 4);
 
   let host: HTMLDivElement;
@@ -69,6 +75,7 @@
   // The keyboard can move between terminals that stay on screen (a split view, the canvas):
   // only focus then, without fitting the grid again.
   $effect(() => {
+    void refocus;
     if (focus && visible && term) {
       requestAnimationFrame(() => {
         if (focus && !host.contains(document.activeElement)) term?.focus();
@@ -175,6 +182,7 @@
 
     term.onData((d) => {
       api.ptyWrite(termId, d).catch(() => {});
+      if (d.includes("\r")) onSubmit?.();
     });
 
     if (import.meta.env.DEV && isPreview) {
@@ -183,6 +191,7 @@
     }
     start(Math.max(term.cols, 20), Math.max(term.rows, 5), channel).catch((e) => {
       term?.write(`\r\n\x1b[31m${t("term.failed", { e: errorText(e) })}\x1b[0m\r\n`);
+      onFailed?.();
     });
     // A terminal that opens in front takes the keyboard right away.
     if (visible && focus) requestAnimationFrame(() => term?.focus());

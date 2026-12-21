@@ -41,13 +41,8 @@
     onClose();
   }
 
-  // Checking uses the saved address, so save first.
-  async function checkNow() {
-    try {
-      await saveSettings({ ...draft });
-    } catch {
-      /* keep going */
-    }
+  // The address is fixed, so checking saves nothing: Cancel still takes every change back.
+  function checkNow() {
     checkForUpdate(false);
   }
 

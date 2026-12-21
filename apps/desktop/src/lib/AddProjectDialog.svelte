@@ -8,7 +8,8 @@
   interface Props {
     distros: string[];
     onClose: () => void;
-    onAdded: (p: Project) => void;
+    /** `closed`: the dialog was closed before the answer came. */
+    onAdded: (p: Project, closed: boolean) => void;
   }
   let { distros, onClose, onAdded }: Props = $props();
 
@@ -37,7 +38,9 @@
     busy = true;
     error = "";
     try {
-      onAdded(await api.addProject(path, isLinuxPath && isWindows() ? distro : null, mode));
+      // Closed while the folder was being checked: the project is in the list all the same
+      // (it was added), but nothing opens on top of what the person moved on to.
+      onAdded(await api.addProject(path, isLinuxPath && isWindows() ? distro : null, mode), closed);
     } catch (err) {
       const msg = errorText(err);
       if (msg === "NOT_GIT") notGit = true;
@@ -51,9 +54,15 @@
     e.preventDefault();
     add(null);
   }
+
+  let closed = false;
+  function close() {
+    closed = true;
+    onClose();
+  }
 </script>
 
-<Modal title={t("add.title")} width={580} {onClose}>
+<Modal title={t("add.title")} width={580} onClose={close}>
   <form onsubmit={submit}>
     <div>
       <label class="label" for="path">{t("add.folder")}</label>
@@ -99,7 +108,7 @@
     {#if error}<p class="error" role="alert">{error}</p>{/if}
 
     <div class="actions">
-      <button type="button" class="btn ghost" onclick={onClose}>{t("common.cancel")}</button>
+      <button type="button" class="btn ghost" onclick={close}>{t("common.cancel")}</button>
       {#if !notGit}
         <button type="submit" class="btn primary" disabled={!path.trim() || busy}>{busy ? t("add.checking") : t("add.add")}</button>
       {/if}

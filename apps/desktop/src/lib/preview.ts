@@ -178,6 +178,18 @@ if (isPreview) {
         const tk = tasks.find((x) => x.id === (args as { taskId: string }).taskId)!;
         return { ...tk, draft: null, started: true, branch: "raya/" + tk.title.toLowerCase().replace(/[^a-z0-9]+/g, "-"), column: "progress", column_since: minsAgo(0) };
       }
+      // Enough of create and delete for the flows to be tried in the browser.
+      case "create_task": {
+        const i = (args as { input: { project_id: string; prompt: string; agent: string; in_project?: boolean } }).input;
+        const title = i.prompt.trim() || L("tarefa", "task");
+        const made = task(`n${Date.now().toString(36)}`, i.project_id, title, i.agent, 3190, title.toLowerCase().replace(/[^a-z0-9]+/g, "-"), "progress", 0);
+        return { ...made, in_project: !!i.in_project };
+      }
+      // A question (delete this task?) is answered yes: the plugin compares with the button's label.
+      case "plugin:dialog|message": {
+        const b = (args as { buttons?: { OkCancelCustom?: [string, string]; OkCustom?: string } | string }).buttons;
+        return typeof b === "object" ? (b.OkCancelCustom?.[0] ?? b.OkCustom ?? "Ok") : "Yes";
+      }
       case "board_set_columns":
       case "task_pr_status":
       case "task_update_draft":

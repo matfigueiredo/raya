@@ -194,9 +194,10 @@
   onDestroy(() => {
     stopListening.then((u) => u()).catch(() => {});
   });
-  /** Closing while an installer runs would stop it halfway: the dialog stays until it ends. */
+  /** Closing while an installer runs would stop it halfway: the dialog stays until it ends.
+   *  The same while the task is being created: its answer would land on whatever is open then. */
   function close() {
-    if (install.state !== "running") onClose();
+    if (install.state !== "running" && !busy) onClose();
   }
 
   async function submit(e: SubmitEvent) {
@@ -254,15 +255,18 @@
     node.focus();
   }
 
+  /** Ctrl+Enter creates the task from anywhere in the dialog, as the button says. */
   function onKey(e: KeyboardEvent) {
     if (e.key === "Enter" && e.ctrlKey) {
-      (e.currentTarget as HTMLElement).closest("form")?.requestSubmit();
+      e.preventDefault();
+      (e.currentTarget as HTMLFormElement).requestSubmit();
     }
   }
 </script>
 
 <Modal title={variant === "draft" ? t("new.draftTitle") : variant === "start" ? t("new.startTitle") : t("new.title")} width={640} onClose={close}>
-  <form onsubmit={submit}>
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <form onsubmit={submit} onkeydown={onKey}>
     <div class="where">
       <span class="proj">{project.name}</span>
       <span class="chip" class:wsl={project.location.kind === "wsl"}>{locationLabel(project.location)}</span>
@@ -282,7 +286,7 @@
     <div class="field-group">
       <label class="label" for="prompt">{t("new.prompt")}{#if variant !== "draft"} <span class="optional">{t("new.optional")}</span>{/if}</label>
       <!-- svelte-ignore a11y_autofocus -->
-      <textarea id="prompt" aria-describedby="prompt-hint" class="field" rows="4" autofocus use:focusNow bind:value={prompt} onkeydown={onKey} placeholder={t("new.promptPh")}></textarea>
+      <textarea id="prompt" aria-describedby="prompt-hint" class="field" rows="4" autofocus use:focusNow bind:value={prompt} placeholder={t("new.promptPh")}></textarea>
       <p class="hint" id="prompt-hint">{variant === "draft" ? t("new.draftHint") : t("new.promptHint")}</p>
     </div>
 
@@ -341,7 +345,7 @@
                 {#if install.termId}
                   <div class="install-term" class:ended={install.state !== "running"}>
                     {#key install.termId}
-                      <Terminal termId={install.termId} visible={true} focus={install.state === "running"} start={(cols, rows, ch) => api.agentInstall(project.id, install.agent, install.termId!, cols, rows, ch)} />
+                      <Terminal termId={install.termId} visible={true} focus={install.state === "running"} start={(cols, rows, ch) => api.agentInstall(project.id, install.agent, install.termId!, cols, rows, ch)} onFailed={() => (install = { ...install, state: "failed" })} />
                     {/key}
                   </div>
                 {/if}
