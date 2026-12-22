@@ -130,19 +130,6 @@ Logic lives in the crates, outside the Tauri shell, so it can be tested without 
 - If real use lands far above that, the next step is drawing terminals in Rust (wgpu) and keeping the WebView
   for panels only. Measure first.
 
-## When Raya stops on its own
-
-Every process Raya starts is written to `processes.log` in the data folder (two files of 256 KB at most): a line
-before it is created, one with its process id, one with its exit code and duration. Arguments, paths, prompts and
-environment variables are never written, only the program's file name and a fixed name for what it was for. Raya's own
-kills are written too.
-
-A `running` file is there while Raya runs and goes away on a normal close, an update or a Windows shutdown. Found at
-the next start, it means Raya was ended: the last lines go to `last-close.txt` and the window says so once. On Windows
-a watcher (`raya-desktop.exe --watch <pid> <data folder>`) waits for Raya to end, writes the exact time and exit code
-and ends too. If it is ended together with Raya, the log alone still says what came last. Nothing is sent anywhere.
-The code is in `crates/raya-core/src/journal.rs`.
-
 ## Known risks
 
 1. Real memory use under load (see above).

@@ -43,21 +43,6 @@ pub enum Ask {
 }
 
 impl Ask {
-    /// Its name in Raya's log of processes.
-    pub fn name(&self) -> &'static str {
-        match self {
-            Ask::Changes { .. } => "git changes",
-            Ask::Diff { .. } => "git diff",
-            Ask::Branches { .. } => "git branches",
-            Ask::Behind { .. } => "git behind",
-            Ask::IsAncestor { .. } => "git is-ancestor",
-            Ask::CommitOf { .. } => "git commit-of",
-            Ask::TopLevel { .. } => "git top-level",
-            Ask::CurrentBranch { .. } => "git current-branch",
-            Ask::SubRepos { .. } => "find repositories",
-        }
-    }
-
     pub fn path(&self) -> &str {
         match self {
             Ask::Changes { path, .. }

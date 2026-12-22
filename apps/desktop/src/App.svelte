@@ -1812,13 +1812,7 @@
     loadCanvas();
     initUpdater();
     // Raya hit an internal error last time: say so, with where the details are.
-    if (!isPreview)
-      Promise.all([api.crashReport(), api.closeReport()])
-        .then(([error, closed]) => {
-          if (error) say(t("crash.last", { e: error }), true);
-          else if (closed) say(t(closed.at ? "crash.closedAt" : "crash.closed", { at: closed.at ? new Date(closed.at).toLocaleString() : "", file: closed.report }), true);
-        })
-        .catch(() => {});
+    if (!isPreview) api.crashReport().then((r) => r && say(t("crash.last", { e: r }), true)).catch(() => {});
     load()
       .then(() => {
         projects.filter(hasGit).forEach((p) => checkBase(p, true));

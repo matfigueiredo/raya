@@ -378,34 +378,31 @@ fn nothing_is_left_when_raya_is_killed() {
     let mut raya = Command::new(std::env::current_exe().unwrap())
         .args(["--ignored", "--exact", "plays_raya"])
         .env("RAYA_TEST_REPO", &slow)
-        .env("RAYA_TEST_DATA", place.at("data"))
+        .env("RAYA_TEST_PID", place.at("helper.pid"))
         .env("PATH", with_path(&bin))
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
     wait_for("it runs", || !place.slow_runs().is_empty());
-    let log = std::fs::read_to_string(place.at("data/processes.log")).unwrap();
-    let helper: i32 = log.split("pid=").last().unwrap().split_whitespace().next().unwrap().parse().unwrap();
-    assert!(alive(helper), "{log}");
+    let told = || std::fs::read_to_string(place.at("helper.pid")).ok()?.strip_suffix('\n')?.parse::<i32>().ok();
+    wait_for("the helper's id", || told().is_some());
+    let helper = told().unwrap();
+    assert!(alive(helper));
     raya.kill().unwrap();
     raya.wait().unwrap();
     wait_for("the helper ended", || !alive(helper));
     wait_for("its git ended", || place.slow_runs().iter().all(|p| !alive(*p)));
-
-    // The next start tells what was last.
-    let told = raya_core::journal::open(&place.at("data"), "test").expect("an end without closing");
-    assert!(told.last.as_ref().unwrap().starts_with("raya-git-helper, git helper (20"), "{told:?}");
-    let report = std::fs::read_to_string(told.report).unwrap();
-    assert!(report.trim_end().ends_with("ask    git changes"), "{report}");
-    assert!(!report.contains("slow"), "no paths: {report}");
 }
 
 #[test]
 #[ignore]
 fn plays_raya() {
-    let _ = raya_core::journal::open(Path::new(&std::env::var("RAYA_TEST_DATA").unwrap()), "test");
     let h = plain();
-    let _ = h.ask(changes(&std::env::var("RAYA_TEST_REPO").unwrap()));
+    std::thread::scope(|s| {
+        s.spawn(|| h.ask(changes(&std::env::var("RAYA_TEST_REPO").unwrap())));
+        wait_for("the helper", || h.pid().is_some());
+        std::fs::write(std::env::var("RAYA_TEST_PID").unwrap(), format!("{}\n", h.pid().unwrap())).unwrap();
+    });
 }
 
 /// `exec::folder_exists` and friends are not the helper's: they stay as they were.
