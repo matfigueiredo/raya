@@ -58,9 +58,9 @@ section { padding-block: clamp(64px, 8.5vw, 124px); }
 .tags { position: absolute; inset: 0; pointer-events: none; }
 .tags div { position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 15px; line-height: 1.3; }
 .tags b { display: block; font-weight: 700; color: #fff; }
-.intro { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 28px 56px; align-items: end; margin-top: auto; padding-top: 330px; padding-bottom: clamp(32px, 5vw, 64px); }
+.intro { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 28px 24px; align-items: end; margin-top: auto; padding-top: 330px; padding-bottom: clamp(32px, 5vw, 64px); }
 .sub { max-width: 35em; margin-top: 22px; font-size: clamp(18px, 1.6vw, 20px); }
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 56px; padding: 0 28px; border-radius: 99px; background: var(--glow); color: var(--ink); font-weight: 700; font-size: 18px; text-decoration: none; transition: background-color .2s, transform .25s var(--out); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 56px; padding: 0 24px; white-space: nowrap; border-radius: 99px; background: var(--glow); color: var(--ink); font-weight: 700; font-size: 18px; text-decoration: none; transition: background-color .2s, transform .25s var(--out); }
 .btn:hover { background: var(--glow-hi); }
 .btn:active { transform: scale(.97); }
 .get { text-align: center; }
@@ -135,7 +135,7 @@ section { padding-block: clamp(64px, 8.5vw, 124px); }
   .hero { min-height: 100svh; }
   .intro { padding-top: 270px; }
   .intro .get { max-width: none; }
-  .btn { width: 100%; }
+  .btn { width: 100%; padding: 0 12px; }
   .tags div { font-size: 13px; }
   .tabs button { padding: 0 15px; }
   .states ul { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; row-gap: 36px; }
