@@ -40,6 +40,10 @@ runs:
         mkdir -p ~/linux-libraries
         cp /var/cache/apt/archives/*.deb ~/linux-libraries/
 
+    # apt looks for the packages it already knows from its lists in its own folder, even when
+    # the same file is given by path, so they are put there too.
     - name: Install
       shell: bash
-      run: sudo apt-get install -y --no-download ~/linux-libraries/*.deb
+      run: |
+        sudo cp ~/linux-libraries/*.deb /var/cache/apt/archives/
+        sudo apt-get install -y --no-download ~/linux-libraries/*.deb
