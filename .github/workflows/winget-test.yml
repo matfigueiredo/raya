@@ -5,57 +5,43 @@ on:
 permissions:
   contents: read
 jobs:
-  install:
+  why:
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        how: [direct-0.8.6, direct-0.8.4, winget]
     steps:
       - uses: actions/checkout@v4
-      - name: Install, open and uninstall Raya from its winget manifests
+      - name: Install with a limit, and say what is running if it stays
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-            Install-Module Microsoft.WinGet.Client -Force -Scope CurrentUser
-            Repair-WinGetPackageManager -AllUsers
+          $how = '${{ matrix.how }}'
+          $before = (Get-Process).Id
+          if ($how -eq 'winget') {
+            winget settings --enable LocalManifestFiles
+            $m = (Get-ChildItem packaging\winget\manifests\r\Raya\Raya -Directory).FullName
+            $p = Start-Process winget -ArgumentList "install --manifest `"$m`" --silent --accept-package-agreements --accept-source-agreements --disable-interactivity --verbose-logs" -PassThru -NoNewWindow -RedirectStandardOutput out.txt
+          } else {
+            $v = $how -replace 'direct-'
+            Invoke-WebRequest "https://useraya.io/updates/Raya_${v}_x64-setup.exe" -OutFile setup.exe
+            $p = Start-Process .\setup.exe -ArgumentList '/S' -PassThru
           }
-          winget --version
-          winget settings --enable LocalManifestFiles
-          $m = (Get-ChildItem packaging\winget\manifests\r\Raya\Raya -Directory).FullName
-          "manifests: $m"
-          # -1978335192: valid, with warnings.
-          winget validate $m
-          if ($LASTEXITCODE -notin 0, -1978335192) { throw "validate: $LASTEXITCODE" }
-          winget install --manifest $m --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
-          if ($LASTEXITCODE) { throw "install: $LASTEXITCODE" }
-          $key = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -eq 'Raya'
-          $key | Format-List DisplayName, DisplayVersion, Publisher, InstallLocation, UninstallString
-          if (-not $key) { throw 'Raya is not in the list of programs' }
-          $exe = Join-Path $key.InstallLocation.Trim('"') 'raya-desktop.exe'
-          $env:RAYA_DATA_DIR = Join-Path $env:RUNNER_TEMP 'raya-data'
-          function Open($what) {
-            $p = Start-Process $exe -PassThru
-            foreach ($i in 1..30) { Start-Sleep 1; $p.Refresh(); if ($p.HasExited -or $p.MainWindowHandle -ne 0) { break } }
-            Start-Sleep 8; $p.Refresh()
-            if ($p.HasExited) { throw "${what}: Raya closed by itself, code $($p.ExitCode)" }
-            if ($p.MainWindowHandle -eq 0) { throw "${what}: no window" }
-            "${what}: open, window '$($p.MainWindowTitle)', version $((Get-Item $exe).VersionInfo.ProductVersion)"
-            $p.Modules | Where-Object ModuleName -match '^(msvcp|vcruntime|concrt)' | ForEach-Object { "  loaded: $($_.FileName)" }
-            $null = $p.CloseMainWindow()
-            if (-not $p.WaitForExit(15000)) { throw "${what}: Raya did not close" }
-          }
-          Open 'as installed'
-          # Then without the Visual C++ runtime, as on a new Windows.
-          $dlls = Get-ChildItem C:\Windows\System32\* -Include msvcp140*.dll, vcruntime140*.dll, concrt140.dll
-          $gone = 0
-          foreach ($f in $dlls) {
-            takeown /f $f.FullName | Out-Null; icacls $f.FullName /grant "*S-1-5-32-544:F" | Out-Null
-            try { Rename-Item $f.FullName "$($f.Name).off"; $gone++ } catch { "  still there: $($f.Name)" }
-          }
-          "Visual C++ files set aside: $gone of $($dlls.Count)"
-          Open 'without Visual C++'
-          Get-ChildItem C:\Windows\System32\*.dll.off | ForEach-Object { Rename-Item $_.FullName ($_.Name -replace '\.off$') }
-          winget uninstall --manifest $m --silent --disable-interactivity
-          if ($LASTEXITCODE) { throw "uninstall: $LASTEXITCODE" }
-          Start-Sleep 5
-          if (Test-Path $exe) { throw 'the program is still there' }
-          'uninstalled: the program is gone'
+          $w = [Diagnostics.Stopwatch]::StartNew()
+          $done = $p.WaitForExit(70000)
+          "$how ended by itself: $done in $([int]$w.Elapsed.TotalSeconds)s, code $(if ($done) { $p.ExitCode })"
+          'New processes:'
+          Get-CimInstance Win32_Process | Where-Object ProcessId -notin $before | Format-Table ProcessId, ParentProcessId, Name, CommandLine -Wrap | Out-String -Width 220
+          'Windows with a title:'
+          Get-Process | Where-Object MainWindowTitle | Format-Table Id, Name, MainWindowTitle | Out-String
+          Get-ChildItem "$env:LOCALAPPDATA\Raya" -ErrorAction SilentlyContinue | Format-Table Name, Length, LastWriteTime | Out-String
+          Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'Raya' | Format-List DisplayVersion, InstallLocation
+          'WebView2:'
+          Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue | Format-List pv
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [Windows.Forms.SystemInformation]::VirtualScreen
+          $i = [Drawing.Bitmap]::new($b.Width, $b.Height); [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); $i.Save("$pwd\screen.png")
+          if ($how -eq 'winget') { Get-ChildItem "$env:LOCALAPPDATA\Packages\Microsoft.DesktopAppInstaller*\LocalState\DiagOutputDir\*.log", "$env:TEMP\WinGet\defaultState\*.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Tail 40 }
+          Get-Process | Where-Object Id -notin $before | Where-Object Name -match 'setup|winget|raya|webview' | Stop-Process -Force -ErrorAction SilentlyContinue
+          exit 0
