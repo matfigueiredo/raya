@@ -18,7 +18,7 @@
   import { api, agentLabel, baseName, errorText, hasGit, isMulti, locationLabel, shellPath, type ClaudeUsage, type Column, type FileChange, type LinkLogEntry, type LinkView, type MdFile, type Project, type Status, type Task } from "./lib/api";
   import { settings } from "./lib/settings.svelte";
   import { isPreview } from "./lib/env";
-  import { i18n, t, listOf } from "./lib/i18n.svelte";
+  import { i18n, t, listOf, taskName } from "./lib/i18n.svelte";
   import { loadSettings } from "./lib/settings.svelte";
   import { tip } from "./lib/tip";
   import { platform } from "./lib/platform.svelte";
@@ -161,6 +161,7 @@
   /** The backend answers voice failures with a code: the message is the window's, in its language. */
   // Markdown notes beside the terminals (the "+" menu, Ctrl+Shift+M).
   let newMenu = $state<{ top: number; left: number; files: MdFile[] | null } | null>(null);
+  /** The tab (a note, an agent) or sidebar card (its task's id) whose name is being edited. */
   let renaming = $state<{ id: string; value: string } | null>(null);
 
   function noteError(e: unknown) {
@@ -215,6 +216,7 @@
       newMenu = null;
       return;
     }
+    taskMenu = panelMenu = null;
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     newMenu = { top: r.bottom + 6, left: Math.max(8, Math.min(r.left, innerWidth - 308)), files: null };
   }
@@ -231,13 +233,64 @@
     }
   }
 
-  // The menu closes on a click elsewhere or Escape.
+  // A right click on a task (its card, its tab): what can be done with it. `at`: where its
+  // name is edited from.
+  let taskMenu = $state<{ top: number; left: number; task: Task; at: string } | null>(null);
+  function openTaskMenu(e: MouseEvent, task: Task | undefined, at: string) {
+    if (!task) return;
+    e.preventDefault();
+    newMenu = panelMenu = null;
+    // From the keyboard (the menu key) there is no pointer: it opens at the card.
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const [x, y] = e.clientX || e.clientY ? [e.clientX, e.clientY] : [r.left + 24, r.bottom];
+    taskMenu = { top: Math.max(8, Math.min(y, innerHeight - 180)), left: Math.max(8, Math.min(x, innerWidth - 238)), task, at };
+  }
+  /** Runs a choice of the task menu, with the menu already closed. */
+  function pick(fn: (task: Task, at: string) => void) {
+    const m = taskMenu;
+    taskMenu = null;
+    if (m) fn(m.task, m.at);
+    if (!renaming) focusActiveSoon();
+  }
+
+  // The small menus of the task panel: other ways to bring the base in, or to deliver the task.
+  let panelMenu = $state<{ kind: "base" | "deliver"; task: Task; right: number; top?: number; bottom?: number } | null>(null);
+  function togglePanelMenu(e: MouseEvent, kind: "base" | "deliver", task: Task) {
+    if (panelMenu?.kind === kind) {
+      panelMenu = null;
+      return;
+    }
+    const b = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const right = innerWidth - b.right;
+    newMenu = taskMenu = null;
+    panelMenu = b.bottom > innerHeight - 120 ? { kind, task, right, bottom: innerHeight - b.top + 6 } : { kind, task, right, top: b.bottom + 6 };
+  }
+  function pickPanel(fn: (task: Task) => void) {
+    const task = panelMenu?.task;
+    panelMenu = null;
+    if (task) fn(task);
+    focusActiveSoon();
+  }
+  // It belongs to what is on screen: another task, view or a hidden panel closes it.
   $effect(() => {
-    if (!newMenu) return;
+    void [selectedTaskId, mode, panelOpen, drawerOpen];
+    untrack(() => (panelMenu = null));
+  });
+
+  // The menus close on a click elsewhere or Escape.
+  $effect(() => {
+    if (!newMenu && !taskMenu && !panelMenu) return;
     const away = (e: PointerEvent) => {
-      if (!(e.target as HTMLElement).closest?.(".new-menu, .new-btn")) newMenu = null;
+      if (!(e.target as HTMLElement).closest?.(".new-menu, .new-btn, .more-btn")) newMenu = taskMenu = panelMenu = null;
     };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && (newMenu = null);
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      // Only this menu: the key is not also typed into the terminal behind it.
+      e.preventDefault();
+      e.stopPropagation();
+      newMenu = taskMenu = panelMenu = null;
+      focusActiveSoon();
+    };
     window.addEventListener("pointerdown", away, true);
     window.addEventListener("keydown", esc, true);
     return () => {
@@ -245,6 +298,36 @@
       window.removeEventListener("keydown", esc, true);
     };
   });
+
+  /** What a tab is called now: its task may have been renamed, or the language changed. */
+  function tabTitle(tab: Tab): string {
+    if (tab.kind === "md") return tab.title;
+    const task = tab.taskId ? tasks.find((tk) => tk.id === tab.taskId) : null;
+    if (!task) return tab.title;
+    return tab.kind === "agent" ? taskName(task) : `${taskName(task)} · ${t("tabs.terminal")}`;
+  }
+
+  function startRename(tab: Tab) {
+    if (tab.md) renaming = { id: tab.id, value: tab.md.name.replace(/\.md$/i, "") };
+    else if (tab.kind === "agent") renaming = { id: tab.id, value: taskName(tasks.find((tk) => tk.id === tab.taskId)) };
+  }
+
+  function commitRename(tab: Tab, value: string) {
+    if (tab.md) return renameNote(tab, value);
+    return renameTask(tasks.find((tk) => tk.id === tab.taskId), value);
+  }
+
+  /** A task's new name. Left empty or as it was, nothing changes. */
+  async function renameTask(task: Task | undefined, value: string) {
+    renaming = null;
+    const to = value.trim();
+    if (!task || !to || to === taskName(task)) return;
+    try {
+      task.title = (await api.renameTask(task.id, to)).title;
+    } catch (e) {
+      say(errorText(e), true);
+    }
+  }
 
   /** A note's new name: the file is renamed on disk, its words saved first. */
   async function renameNote(tab: Tab, value: string) {
@@ -413,7 +496,7 @@
       localStorage.setItem(SIDE_KEY, sideOpen ? "open" : "closed");
     } catch {}
   }
-  let diffView = $state<{ title: string; diff: string } | null>(null);
+  let diffView = $state<{ title: string; diff: string; file?: FileChange } | null>(null);
 
   let changes = $state<FileChange[]>([]);
   let changesError = $state("");
@@ -698,7 +781,7 @@
           const tk = tasks.find((x) => x.id === id);
           if (tk) {
             tk.after = null;
-            say(t("base.told", { task: tk.title, base: p.base_branch }));
+            say(t("base.told", { task: taskName(tk), base: p.base_branch }));
           }
         }
         for (const id of r.stopped ?? []) {
@@ -723,7 +806,7 @@
     try {
       const started = replaceTask(await api.startTask(task.id, { branch: null, existing_branch: false, install_deps: settings.install_deps, in_project: false }));
       openTask(started, true);
-      say(t("base.started", { task: started.title, base: p.base_branch }));
+      say(t("base.started", { task: taskName(started), base: p.base_branch }));
     } catch (e) {
       // Not again on every focus: the card stops waiting and stays in Backlog to start by hand.
       say(errorText(e), true);
@@ -1181,7 +1264,7 @@
       kind: "agent",
       taskId: task.id,
       projectId: task.project_id,
-      title: task.title,
+      title: taskName(task),
       alive: true,
       start: async (cols, rows, ch) => {
         await api.openTaskTerminal(task.id, id, cols, rows, ch);
@@ -1203,7 +1286,7 @@
     const taskId = selectedTask && selectedTask.project_id === project.id ? selectedTask.id : null;
     const id = nextTermId();
     // Named after the task it opens in (its folder), or the project.
-    const owner = taskId ? selectedTask!.title : project.name;
+    const owner = taskId ? taskName(selectedTask) : project.name;
     tabs.push({
       id,
       kind: "shell",
@@ -1385,10 +1468,10 @@
     const plain = !copies && ((!!project && !hasGit(project)) || !!task.draft || task.in_project);
     const ok = await ask(
       plain
-        ? t("ask.deleteTaskPlain", { title: task.title })
+        ? t("ask.deleteTaskPlain", { title: taskName(task) })
         : copies
-          ? t("ask.deleteTaskMulti", { title: task.title, list: copies, branch: task.branch })
-          : t("ask.deleteTask", { title: task.title, branch: task.branch }),
+          ? t("ask.deleteTaskMulti", { title: taskName(task), list: copies, branch: task.branch })
+          : t("ask.deleteTask", { title: taskName(task), branch: task.branch }),
       { title: t("side.deleteTask"), kind: "warning", okLabel: t("ask.delete"), cancelLabel: t("ask.cancel") },
     );
     if (!ok) return;
@@ -1490,11 +1573,28 @@
     }
   }
 
-  async function showDiff() {
+  /** The task's folder in VS Code or in the system's file manager. */
+  function openIn(where: "code" | "folder", task: Task) {
+    return action(
+      where,
+      async () => {
+        try {
+          await (where === "code" ? api.openVscode(task.id) : api.openFolder(task.id));
+        } catch (e) {
+          const code = errorText(e).trim();
+          throw code === "VSCODE_MISSING" ? t("panel.vscodeMissing") : code === "FOLDER_GONE" ? t("panel.folderGone") : e;
+        }
+      },
+      where === "code" ? t("panel.vscodeOk") : t("panel.folderOk"),
+    );
+  }
+
+  /** The task's diff, opened at `file` when one was clicked. */
+  async function showDiff(file?: FileChange) {
     if (!selectedTask) return;
     const task = selectedTask;
     try {
-      diffView = { title: t("diff.title", { title: task.title }), diff: await api.taskDiff(task.id) };
+      diffView = { title: t("diff.title", { title: taskName(task) }), diff: await (file?.kind === "new" ? api.newFileDiff(task.id, file) : api.taskDiff(task.id)), file };
     } catch (e) {
       say(errorText(e), true);
     }
@@ -1604,7 +1704,7 @@
       items.push({
         id: `task-${task.id}`,
         group: t("pal.tasks"),
-        label: task.title,
+        label: taskName(task),
         hint: `${project?.name ?? ""} · ${agentLabel[task.agent]} · ${task.draft ? t("raias.notStarted") : t(`status.${st}`)}`,
         dot: st,
         run: () => (mode === "lanes" ? openFromBoard(task) : openTask(task)),
@@ -1905,23 +2005,27 @@
   {@const base = baseName(projects.find((p) => p.id === task.project_id), t("base.word"))}
   {#if n && !task.in_project && !task.draft}
     <div class="base-note" role="status">
-      <p><strong>{n === 1 ? t("base.behind1", { base }) : t("base.behindN", { n, base })}</strong> {t("base.panel")}</p>
-      <div class="base-actions">
-        <button class="btn ico primary" disabled={syncing === task.id} onclick={() => syncBase(task, false)}>
-          {#if syncing === task.id}<span class="spin" aria-hidden="true"></span>{:else}
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="12" r="2" /><path d="M6 7v10M6 9c0 3 3 3 10 3" /></svg>
-          {/if}
-          {t("base.pull", { base })}
-        </button>
-        {#if task.agent !== "shell"}
-          <button class="btn ico" disabled={syncing === task.id} onclick={() => syncBase(task, true)}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z" /></svg>
-            {t("base.ask")}
-          </button>
-        {/if}
-      </div>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v13M6.5 12l5.5 5.5 5.5-5.5" /></svg>
+      <span class="clip" use:tip={`${n === 1 ? t("base.behind1", { base }) : t("base.behindN", { n, base })} ${t("base.panel")}`}>{n === 1 ? t("base.behind1", { base }) : t("base.behindN", { n, base })}</span>
+      <button class="base-pull" disabled={syncing === task.id} aria-label={t("base.pull", { base })} onclick={() => syncBase(task, false)}>
+        {#if syncing === task.id}<span class="spin" aria-hidden="true"></span>{/if}{t("base.pullShort")}
+      </button>
+      {#if task.agent !== "shell"}
+        <button class="icon-btn small more-btn" disabled={syncing === task.id} aria-label={t("base.more")} aria-haspopup="menu" aria-expanded={panelMenu?.kind === "base"} onclick={(e) => togglePanelMenu(e, "base", task)}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10l5 5 5-5" /></svg></button>
+      {/if}
     </div>
   {/if}
+{/snippet}
+
+<!-- Another task that waits for the user, one click away. -->
+{#snippet waitingNote()}
+  {#each tasks.filter((tk) => tk.id !== selectedTaskId && statusOf(tk.id) === "waiting").slice(0, 1) as w (w.id)}
+    <button class="wait-note" in:fly={{ y: 12, duration: d(220), easing: cubicOut }} use:tip={t("panel.waitingOther", { title: taskName(w) })} onclick={() => openTask(w)}>
+      <span class="dot waiting"></span>
+      <span class="clip">{t("panel.waitingOther", { title: taskName(w) })}</span>
+      <span class="wait-open">{t("panel.open")}</span>
+    </button>
+  {/each}
 {/snippet}
 
 {#snippet xIcon()}
@@ -1972,7 +2076,7 @@
     </button>
     <div class="drag" data-tauri-drag-region>
       {#if selectedTask}
-        <span class="crumb" data-tauri-drag-region>{selectedProject?.name} / <strong>{selectedTask.title}</strong></span>
+        <span class="crumb" data-tauri-drag-region>{selectedProject?.name} / <strong>{taskName(selectedTask)}</strong></span>
       {/if}
     </div>
     {#if mode === "tabs"}
@@ -2085,17 +2189,48 @@
                 {#each projectTasks as task (task.id)}
                   {@const st = statusOf(task.id)}
                   <div class="task" class:selected={task.id === selectedTaskId} in:fly={{ x: -8, duration: d(200), easing: cubicOut }}>
-                    <button class="task-main" onclick={() => openTask(task)}>
+                    {#if renaming?.id === task.id}
+                    <div class="task-main">
+                      <span class="dot {st}"></span>
+                      <span class="task-text">
+                      <input
+                        class="task-rename"
+                        maxlength="120"
+                        aria-label={t("side.renameTask")}
+                        bind:value={renaming.value}
+                        {@attach (el: HTMLInputElement) => {
+                          const id = setTimeout(() => (el.focus(), el.select()), 60);
+                          return () => clearTimeout(id);
+                        }}
+                        onkeydown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === "Enter" && !e.isComposing) renameTask(task, renaming?.value ?? "");
+                          else if (e.key === "Escape") renaming = null;
+                        }}
+                        onblur={() => renaming?.id === task.id && renameTask(task, renaming.value)}
+                      />
+                      <span class="task-sub">{agentLabel[task.agent]} · {task.draft ? t("raias.notStarted") : t(`status.${st}`)}</span>
+                      </span>
+                    </div>
+                    {:else}
+                    <button
+                      class="task-main"
+                      onclick={() => openTask(task)}
+                      oncontextmenu={(e) => openTaskMenu(e, task, task.id)}
+                      ondblclick={() => !task.draft && (renaming = { id: task.id, value: taskName(task) })}
+                      onkeydown={(e) => e.key === "F2" && !task.draft && (renaming = { id: task.id, value: taskName(task) })}
+                    >
                       <span class="dot {st}"></span>
                       <span class="task-text">
                         <span class="task-title">
-                          {task.title}
+                          {taskName(task)}
                           {#if st === "waiting"}<span class="badge">{t("status.waiting")}</span>{/if}
                         </span>
                         <span class="task-sub">{agentLabel[task.agent]} · {task.draft ? t("raias.notStarted") : t(`status.${st}`)}</span>
                       </span>
                     </button>
-                    <button class="icon-btn small task-del" aria-label="{t('side.deleteTask')}: {task.title}" use:tip={t("side.deleteTask")} onclick={() => removeTask(task)}>
+                    {/if}
+                    <button class="icon-btn small task-del" aria-label="{t('side.deleteTask')}: {taskName(task)}" use:tip={t("side.deleteTask")} onclick={() => removeTask(task)}>
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg>
                     </button>
                   </div>
@@ -2187,11 +2322,11 @@
         </div>
         {#if drawerTask}
           {@const col = boardProject?.board?.columns.find((c) => c.id === drawerTask.column)}
-          <aside class="drawer" aria-label={drawerTask.title} transition:fly={{ x: 24, duration: d(200), easing: cubicOut }}>
+          <aside class="drawer" aria-label={taskName(drawerTask)} transition:fly={{ x: 24, duration: d(200), easing: cubicOut }}>
             <div class="dr-grip" role="separator" aria-orientation="vertical" onpointerdown={resizeDrawer}></div>
             <div class="dr-head">
               <div class="dr-title">
-                <h2>{drawerTask.title}</h2>
+                <h2>{taskName(drawerTask)}</h2>
                 <button class="icon-btn" aria-label={t("lanes.close")} use:tip={`${t("lanes.close")} · Ctrl+Shift+J`} onclick={() => (drawerOpen = false)}>{@render xIcon()}</button>
               </div>
               <div class="dr-meta mono">
@@ -2212,7 +2347,7 @@
             <div class="dr-term"></div>
             {#if behind[drawerTask.id]}<div class="dr-base" bind:offsetHeight={drBaseH}>{@render baseBanner(drawerTask)}</div>{/if}
             <div class="dr-foot">
-              <button class="btn ghost" onclick={showDiff} disabled={!hasGit(boardProject)}>
+              <button class="btn ghost" onclick={() => showDiff()} disabled={!hasGit(boardProject)}>
                 {t("lanes.viewDiff")}{#if changes.length}&nbsp;<span class="add mono">+{totals.added}</span>&nbsp;<span class="del mono">−{totals.removed}</span>{/if}
               </button>
               <button class="btn" onclick={() => setMode("tabs")}>{t("lanes.openInTabs")}</button>
@@ -2229,10 +2364,11 @@
               {#if renaming?.id === tab.id}
                 <!-- A field can't sit inside the tab's button: renaming takes the button's place. -->
                 <div class="tab-btn renaming">
-                  <span class="mono md-ico">MD</span>
+                  {#if tab.md}<span class="mono md-ico">MD</span>{:else}<span class="dot {st}"></span>{/if}
                   <input
-                    class="tab-rename mono"
-                    aria-label={t("md.rename")}
+                    class="tab-rename"
+                    class:mono={!!tab.md}
+                    aria-label={tab.md ? t("md.rename") : t("side.renameTask")}
                     bind:value={renaming.value}
                     {@attach (el: HTMLInputElement) => {
                       // After the note's own focus, which the double-click also asked for.
@@ -2241,16 +2377,16 @@
                     }}
                     onkeydown={(e) => {
                       e.stopPropagation();
-                      if (e.key === "Enter") renameNote(tab, renaming?.value ?? "");
+                      if (e.key === "Enter" && !e.isComposing) commitRename(tab, renaming?.value ?? "");
                       else if (e.key === "Escape") renaming = null;
                     }}
-                    onblur={() => renaming?.id === tab.id && renameNote(tab, renaming.value)}
+                    onblur={() => renaming?.id === tab.id && commitRename(tab, renaming.value)}
                   />
                 </div>
               {:else}
-                <button role="tab" aria-selected={tab.id === activeTabId} class="tab-btn" onclick={() => selectTab(tab)} ondblclick={() => tab.md && (renaming = { id: tab.id, value: tab.md.name.replace(/\.md$/i, "") })}>
+                <button role="tab" aria-selected={tab.id === activeTabId} class="tab-btn" onclick={() => selectTab(tab)} ondblclick={() => startRename(tab)} oncontextmenu={(e) => tab.kind === "agent" && openTaskMenu(e, tasks.find((tk) => tk.id === tab.taskId), tab.id)}>
                   {#if tab.kind === "agent"}<span class="dot {st}"></span>{:else if tab.kind === "md"}<span class="mono md-ico">MD</span>{:else}<span class="mono prompt-ico">&gt;_</span>{/if}
-                  <span class="tab-title" class:dead={!tab.alive}>{tab.title}</span>
+                  <span class="tab-title" class:dead={!tab.alive}>{tabTitle(tab)}</span>
                   {#if side >= 0}<span class="tab-side">{@render splitIcon(14, side as 0 | 1)}<span class="sr-only">{side === 0 ? t("tabs.leftHalf") : t("tabs.rightHalf")}</span></span>{/if}
                 </button>
               {/if}
@@ -2342,7 +2478,7 @@
             >
               <div class="card-head" role="presentation" onpointerdown={(e) => startDrag(e, tab.id, () => boxes[tab.id], (b) => (boxes[tab.id] = b))} ondblclick={() => toggleMax(tab.id, () => boxes[tab.id], (b) => (boxes[tab.id] = b))}>
                 {#if tab.kind === "agent"}<span class="dot {st}"></span>{:else if tab.kind === "md"}<span class="mono md-ico">MD</span>{:else}<span class="mono prompt-ico">&gt;_</span>{/if}
-                <span class="card-title">{tab.title}</span>
+                <span class="card-title">{tabTitle(tab)}</span>
                 {#if tab.kind === "agent" && isLinked(tab.taskId)}<span class="who mono">{at(tab.taskId ?? "")}</span>{/if}
                 {#if tab.kind === "agent" && isLead(tab.taskId)}<span class="lead-badge">{t("link.lead")}</span>{/if}
                 {#if st && tab.kind === "agent"}<span class="card-sub">{t(`status.${st}`)}</span>{/if}
@@ -2366,7 +2502,7 @@
                 <TerminalView
                   termId={tab.id}
                   visible={mode === "canvas" || (mode === "tabs" ? shown(tab.id) : tab.id === activeTabId && !!drawerTask)}
-                  focus={tab.id === activeTabId && (mode !== "lanes" || !!drawerTask)}
+                  focus={tab.id === activeTabId && !renaming && (mode !== "lanes" || !!drawerTask)}
                   start={tab.start}
                   scale={mode === "canvas" ? zoom : 1}
                   onSubmit={() => ranCommand(tab)}
@@ -2547,7 +2683,7 @@
             <p>{t("tabs.emptyProject", { p: selectedProject.name })}</p>
             <div class="strip-empty-row">
               {#if selectedTask && !selectedTask.draft}
-                <button class="btn primary" onclick={() => openTask(selectedTask!)}>{t("tabs.openTask", { task: selectedTask.title })}</button>
+                <button class="btn primary" onclick={() => openTask(selectedTask!)}>{t("tabs.openTask", { task: taskName(selectedTask) })}</button>
               {:else}
                 <button class="btn primary" onclick={() => newTask(selectedProject)}>{t("side.newTask")}</button>
               {/if}
@@ -2619,99 +2755,79 @@
 
     {#if mode === "tabs" && panelOpen}
       <aside class="panel" aria-label={t("panel.changes")} transition:fly={{ x: 24, duration: d(220), easing: cubicOut }}>
-        {#if selectedTask && selectedProject && !hasGit(selectedProject)}
-          <section>
-            <h2>{t("panel.changes")}</h2>
-            <p class="muted small">{t("panel.noGit")}</p>
-          </section>
-        {:else if selectedTask}
-          <section>
-            <h2>{t("panel.changes")} · {changes.length === 1 ? t("panel.file") : t("panel.files", { n: changes.length })}</h2>
-            {@render baseBanner(selectedTask)}
-            {#if changesError}
+        {#if selectedTask && selectedProject}
+          {@const task = selectedTask}
+          {@const git = hasGit(selectedProject)}
+          {@const canMerge = git && !task.in_project}
+          {@const canPr = git && ((!task.in_project && (!isMulti(selectedProject) || !!task.branch)) || (!!task.branch && task.branch !== selectedProject.base_branch))}
+          <div class="p-head">
+            <h2>{!changes.length || !git ? t("panel.changes") : changes.length === 1 ? t("panel.file") : t("panel.files", { n: changes.length })}</h2>
+            {#if git && (totals.added || totals.removed)}<span class="mono p-sum"><span class="add">+{totals.added}</span> <span class="del">−{totals.removed}</span></span>{/if}
+            <span class="p-tools">
+              {#if git}<button class="icon-btn" aria-label={t("panel.diff")} use:tip={t("panel.diff")} onclick={() => showDiff()}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v9M7.5 8.5h9M7.5 19h9" /></svg></button>{/if}
+              <button class="icon-btn" disabled={busyAction !== ""} aria-label={t("panel.vscode")} use:tip={t("panel.vscode")} onclick={() => openIn("code", task)}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5" /></svg></button>
+              <button class="icon-btn" disabled={busyAction !== ""} aria-label={t("panel.openFolder")} use:tip={t("panel.openFolder")} onclick={() => openIn("folder", task)}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg></button>
+            </span>
+          </div>
+          {#if git}{@render baseBanner(task)}{/if}
+          <div class="p-body">
+            {#if !git}
+              <p class="muted small">{t("panel.noGit")}</p>
+            {:else if changesError}
               <p class="muted small err-text">{changesError}</p>
             {:else if changes.length === 0}
               <p class="muted small">{t("panel.nothing")}</p>
             {:else}
               <div class="files mono">
-                {#each changes.slice(0, 40) as c, i ((c.repo ?? "") + "/" + c.path)}
-                  {#if c.repo && c.repo !== changes[i - 1]?.repo}
-                    {@const rb = (selectedTask.repos ?? selectedProject?.repos)?.find((r) => r.dir === c.repo)?.base_branch}
-                    <div class="repo-head" use:tip={rb ? `${c.repo} · ${t("panel.repoBase", { b: rb })}` : c.repo}>
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
-                      <span class="repo-name">{repoLabel(c.repo)}</span>
-                    </div>
-                  {/if}
-                  {@const cut = c.path.lastIndexOf("/") + 1}
-                  <div class="file" class:in-repo={!!c.repo} title={c.path}>
-                    <span class="fpath">{#if cut}<span class="fdir">{c.path.slice(0, cut)}</span>{/if}<span class="fname">{c.path.slice(cut)}</span></span>
-                    {#if c.kind === "new"}<span class="add">{t("panel.new")}</span>
-                    {:else if c.kind === "binary"}<span class="muted">{t("panel.binary")}</span>
-                    {:else}<span><span class="add">+{c.added}</span> <span class="del">−{c.removed}</span></span>{/if}
+              {#each changes.slice(0, 40) as c, i ((c.repo ?? "") + "/" + c.path)}
+                {#if c.repo && c.repo !== changes[i - 1]?.repo}
+                  {@const rb = (selectedTask.repos ?? selectedProject?.repos)?.find((r) => r.dir === c.repo)?.base_branch}
+                  <div class="repo-head" use:tip={rb ? `${c.repo} · ${t("panel.repoBase", { b: rb })}` : c.repo}>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
+                    <span class="repo-name">{repoLabel(c.repo)}</span>
                   </div>
-                {/each}
-                {#if changes.length > 40}<div class="muted">{t("panel.more", { n: changes.length - 40 })}</div>{/if}
+                {/if}
+                {@const cut = c.path.lastIndexOf("/") + 1}
+                <button type="button" class="file" class:in-repo={!!c.repo} title={c.path} onclick={() => showDiff(c)}>
+                  <span class="fpath"><span class="fname">{c.path.slice(cut)}</span>{#if cut}<span class="fdir">{c.path.slice(0, cut - 1)}</span>{/if}</span>
+                  {#if c.kind === "new"}<span class="add">{t("panel.new")}</span>
+                  {:else if c.kind === "binary"}<span class="muted">{t("panel.binary")}</span>
+                  {:else}<span>{#if c.added}<span class="add">+{c.added}</span>{/if} {#if c.removed}<span class="del">−{c.removed}</span>{/if}</span>{/if}
+                </button>
+              {/each}
+                {#if changes.length > 40}<div class="muted more-files">{t("panel.more", { n: changes.length - 40 })}</div>{/if}
               </div>
-              {#if totals.added || totals.removed}<div class="total mono"><span class="add">+{totals.added}</span> <span class="del">−{totals.removed}</span></div>{/if}
             {/if}
-            <div class="actions">
-              <button class="btn ico" onclick={showDiff}>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3v18M5 8h4M7 6v4M15 16h4" /></svg>
-                {t("panel.diff")}
-              </button>
-              <button class="btn ico" disabled={busyAction !== ""} onclick={() => action("code", () => api.openVscode(selectedTask!.id), t("panel.vscodeOk"))}>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>
-                {t("panel.vscode")}
-              </button>
-              {#if !selectedTask.in_project}
-              <button class="btn ico primary" disabled={busyAction !== ""} onclick={() => mergeTask(selectedTask!, selectedProject)}>
-                {#if busyAction === "merge"}<span class="spin" aria-hidden="true"></span>{:else}
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="12" r="2" /><path d="M6 7v10M6 9c0 3 3 3 10 3" /></svg>
-                {/if}
-                {busyAction === "merge" ? t("panel.merging") : t("panel.merge", { b: baseName(selectedProject, t("base.word")) })}
-              </button>
-              {/if}
-              {#if (!selectedTask.in_project && (!isMulti(selectedProject) || selectedTask.branch)) || (selectedTask.branch && selectedTask.branch !== selectedProject?.base_branch)}
-              <button class="btn ico" disabled={busyAction !== ""} onclick={() => prTask(selectedTask!, selectedProject)}>
-                {#if busyAction === "pr"}<span class="spin" aria-hidden="true"></span>{:else}
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="19" r="2" /><path d="M6 7v10M18 17V9a3 3 0 0 0-3-3h-4M13 4l-2 2 2 2" /></svg>
-                {/if}
-                {busyAction === "pr" ? t("panel.prBusy") : t("panel.pr")}
-              </button>
-              {/if}
+          </div>
+          {@render waitingNote()}
+          <div class="p-foot">
+            <div class="p-meta mono">
+              {#if task.branch}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="7" r="2" /><path d="M6 7v10M18 9c0 4-4 5-12 6" /></svg><span class="clip" use:tip={task.in_project ? `${task.branch} · ${t("panel.inProject")}` : task.branch}>{task.branch}</span>{/if}
+              <span class="p-port" use:tip={t("panel.portHint")}>:{task.port}</span>
             </div>
-          </section>
+            {#if canMerge || canPr}
+              <!-- One way to deliver in front; with nothing to deliver yet it stays quiet. -->
+              <div class="deliver" class:quiet={changes.length === 0}>
+                {#if canMerge}
+                  <button class="go" disabled={busyAction !== ""} onclick={() => mergeTask(task, selectedProject)}>
+                    {#if busyAction === "merge" || busyAction === "pr"}<span class="spin" aria-hidden="true"></span>{:else}<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="12" r="2" /><path d="M6 7v10M6 9c0 3 3 3 10 3" /></svg>{/if}
+                    <span class="clip">{busyAction === "merge" ? t("panel.merging") : busyAction === "pr" ? t("panel.prBusy") : t("panel.merge", { b: baseName(selectedProject, t("base.word")) })}</span>
+                  </button>
+                  {#if canPr}<button class="go more-btn" disabled={busyAction !== ""} aria-label={t("panel.moreDeliver")} aria-haspopup="menu" aria-expanded={panelMenu?.kind === "deliver"} onclick={(e) => togglePanelMenu(e, "deliver", task)}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10l5 5 5-5" /></svg></button>{/if}
+                {:else}
+                  <button class="go" disabled={busyAction !== ""} onclick={() => prTask(task, selectedProject)}>
+                    {#if busyAction === "pr"}<span class="spin" aria-hidden="true"></span>{:else}<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="19" r="2" /><path d="M6 7v10M18 17V9a3 3 0 0 0-3-3h-4M13 4l-2 2 2 2" /></svg>{/if}
+                    {busyAction === "pr" ? t("panel.prBusy") : t("panel.pr")}
+                  </button>
+                {/if}
+              </div>
+            {/if}
+          </div>
         {:else}
-          <section>
-            <h2>{t("panel.changes")}</h2>
-            <p class="muted small">{t("panel.pick")}</p>
-          </section>
+          <div class="p-head"><h2>{t("panel.changes")}</h2></div>
+          <div class="p-body"><p class="muted small">{t("panel.pick")}</p></div>
+          {@render waitingNote()}
         {/if}
-
-        {#if selectedTask}
-          <section>
-            <h2>{t("panel.env")}</h2>
-            <dl>
-              <dt>{t("panel.agent")}</dt><dd>{agentLabel[selectedTask.agent]}</dd>
-              <dt>{t("panel.state")}</dt><dd><span class="dot {statusOf(selectedTask.id)}"></span> {t(`status.${statusOf(selectedTask.id)}`)}</dd>
-              <dt>{t("panel.port")}</dt><dd class="mono">{selectedTask.port}</dd>
-              {#if selectedTask.branch}<dt>{t("panel.branch")}</dt><dd class="mono"><span class="clip" use:tip={selectedTask.branch}>{selectedTask.branch}</span></dd>{/if}
-              {#if selectedTask.in_project && hasGit(selectedProject)}<dt>{t("panel.folder")}</dt><dd>{t("panel.folderProject")}</dd>{/if}
-              {#if selectedProject && selectedProject.location.kind !== "local"}<dt>{t("panel.disk")}</dt><dd>{selectedProject.location.kind === "wsl" ? t("panel.diskLinux") : t("panel.diskWindows")}</dd>{/if}
-            </dl>
-            <p class="muted small">{t("panel.portHint")}</p>
-          </section>
-        {/if}
-
-        {#each tasks.filter((tk) => tk.id !== selectedTaskId && statusOf(tk.id) === "waiting").slice(0, 1) as w (w.id)}
-          <section class="waiting-card" in:fly={{ y: 12, duration: d(220), easing: cubicOut }}>
-            <div class="w-title"><span class="dot waiting"></span>{t("panel.waitingOther", { title: w.title })}</div>
-            <button class="btn amber ico" onclick={() => openTask(w)}>
-              {t("panel.openTask")}
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
-            </button>
-          </section>
-        {/each}
       </aside>
     {/if}
   </div>
@@ -2783,7 +2899,7 @@
     project={newTaskFor}
     variant={newTaskVariant}
     draftTask={draftToStart}
-    hereTask={tasks.find((tk) => tk.project_id === newTaskFor!.id && tk.in_project && !tk.draft && hasGit(newTaskFor))?.title ?? null}
+    hereTask={taskName(tasks.find((tk) => tk.project_id === newTaskFor!.id && tk.in_project && !tk.draft && hasGit(newTaskFor))) || null}
     waitable={tasks.filter((tk) => tk.project_id === newTaskFor!.id && !tk.draft && !tk.in_project && tk.branch && tk.branch !== newTaskFor!.base_branch && tk.pr?.state !== "merged")}
     onClose={() => (newTaskFor = null)}
     onCreated={(task) => {
@@ -2791,7 +2907,7 @@
       newTaskFor = null;
       const tk = replaceTask(task);
       if (variant === "draft") return say(t("msg.draftSaved"));
-      if (task.draft) return say(t("base.waitSaved", { task: tasks.find((x) => x.id === task.after?.task)?.title ?? "", base: projects.find((p) => p.id === task.project_id)?.base_branch ?? "main" }));
+      if (task.draft) return say(t("base.waitSaved", { task: taskName(tasks.find((x) => x.id === task.after?.task)), base: projects.find((p) => p.id === task.project_id)?.base_branch ?? "main" }));
       if (mode === "lanes") openFromBoard(tk);
       else openTask(tk);
     }}
@@ -2839,6 +2955,27 @@
     {/if}
   </div>
 {/if}
+{#if panelMenu}
+  {@const pm = panelMenu}
+  <div class="new-menu task-menu" role="menu" aria-label={pm.kind === "base" ? t("base.more") : t("panel.moreDeliver")} style:right="{pm.right}px" style:top={pm.top ? `${pm.top}px` : null} style:bottom={pm.bottom ? `${pm.bottom}px` : null} {@attach (el: HTMLElement) => el.querySelector("button")?.focus()}>
+    {#if pm.kind === "base"}
+      <button type="button" role="menuitem" onclick={() => pickPanel((task) => syncBase(task, true))}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z" /></svg>{t("base.ask")}</button>
+    {:else}
+      <button type="button" role="menuitem" onclick={() => pickPanel((task) => prTask(task, projects.find((p) => p.id === task.project_id) ?? null))}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="19" r="2" /><path d="M6 7v10M18 17V9a3 3 0 0 0-3-3h-4M13 4l-2 2 2 2" /></svg>{t("panel.pr")}</button>
+    {/if}
+  </div>
+{/if}
+{#if taskMenu}
+  <div class="new-menu task-menu" role="menu" aria-label={t("side.taskMenu")} style:top="{taskMenu.top}px" style:left="{taskMenu.left}px" {@attach (el: HTMLElement) => el.querySelector("button")?.focus()}>
+    {#if !taskMenu.task.draft}
+      <button type="button" role="menuitem" onclick={() => pick((task) => openIn("folder", task))}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>{t("panel.openFolder")}</button>
+      <button type="button" role="menuitem" onclick={() => pick((task) => openIn("code", task))}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>{t("panel.vscode")}</button>
+      <div class="menu-sep"></div>
+      <button type="button" role="menuitem" onclick={() => pick((task, at) => (renaming = { id: at, value: taskName(task) }))}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4" /></svg>{t("side.rename")}</button>
+    {/if}
+    <button type="button" role="menuitem" onclick={() => pick((task) => removeTask(task))}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg>{t("side.deleteTask")}</button>
+  </div>
+{/if}
 {#if voice.phase === "offer" || voice.phase === "downloading"}
   <div class="voice-pop" role="dialog" aria-label={t("voice.offerTitle")} style:top="{voicePop.top}px" style:right="{voicePop.right}px">
     <strong>{t("voice.offerTitle")}</strong>
@@ -2863,7 +3000,7 @@
   </div>
 {/if}
 {#if diffView}
-  <DiffModal title={diffView.title} diff={diffView.diff} onClose={() => (diffView = null)} />
+  <DiffModal title={diffView.title} diff={diffView.diff} file={diffView.file} onClose={() => (diffView = null)} />
 {/if}
 {#if showPalette}
   <CommandPalette items={paletteItems} onClose={() => (showPalette = false)} />
@@ -3696,6 +3833,24 @@
     line-height: 1.35;
     overflow-wrap: anywhere;
   }
+  .task-main:has(.task-rename) .task-text {
+    flex: 1;
+  }
+  /* The field sits exactly where the name was, so nothing in the list moves. */
+  .task-rename {
+    width: calc(100% + 7px);
+    min-width: 0;
+    margin: -2px 0 -2px -7px;
+    font: inherit;
+    font-weight: 500;
+    line-height: 1.35;
+    padding: 1px 6px;
+    border: 1px solid var(--mint);
+    border-radius: 5px;
+    background: var(--bg);
+    color: var(--text);
+    outline: none;
+  }
   .badge {
     display: inline-block;
     margin-left: 4px;
@@ -3910,6 +4065,9 @@
     border-radius: 12px;
     background: var(--panel-2);
     box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  }
+  .task-menu {
+    width: 230px;
   }
   .new-menu button {
     display: flex;
@@ -4815,18 +4973,133 @@
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
-    gap: 22px;
-    padding: 16px;
     border-left: 1px solid var(--line);
     background: var(--panel);
-    overflow-y: auto;
+    overflow: hidden;
   }
-  .panel h2 {
-    margin: 0 0 10px;
-    font-size: 11px;
+  .p-head {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    flex-shrink: 0;
+    /* As tall as the tab strip beside it. */
+    height: 40px;
+    padding: 0 10px 0 16px;
+    white-space: nowrap;
+  }
+  .p-head h2 {
+    margin: 0;
+    font-size: 13.5px;
     font-weight: 600;
-    letter-spacing: 0.08em;
+  }
+  .p-sum {
+    font-size: 12px;
+  }
+  .p-tools {
+    display: flex;
+    gap: 2px;
+    margin-left: auto;
+  }
+  /* Only the files scroll: delivering the task is always in sight. */
+  .p-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 6px 0 12px;
+  }
+  .p-body > p {
+    padding: 0 16px;
+  }
+  .p-foot {
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    padding: 12px 16px 14px;
+    border-top: 1px solid var(--line);
+    background: var(--bg);
+  }
+  .p-meta {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
     color: var(--muted);
+  }
+  .p-meta svg {
+    flex-shrink: 0;
+  }
+  .p-meta .clip {
+    user-select: text;
+  }
+  .p-port {
+    margin-left: auto;
+  }
+  .deliver {
+    display: flex;
+    gap: 1px;
+  }
+  .go {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 36px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 9px;
+    background: var(--mint);
+    color: var(--mint-ink);
+    font-weight: 600;
+    transition: background-color 120ms var(--ease);
+  }
+  .go svg {
+    flex-shrink: 0;
+  }
+  .go:hover:not(:disabled) {
+    background: #92dfb9;
+  }
+  .go:disabled {
+    opacity: 0.6;
+  }
+  .go:not(:last-child) {
+    border-radius: 9px 0 0 9px;
+  }
+  .go.more-btn {
+    flex: 0 0 36px;
+    padding: 0;
+    border-radius: 0 9px 9px 0;
+  }
+  .deliver.quiet .go {
+    background: var(--raised);
+    color: var(--text-2);
+  }
+  .deliver.quiet .go:hover:not(:disabled) {
+    background: var(--line);
+    color: var(--text);
+  }
+  .wait-note {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    height: 40px;
+    padding: 0 16px;
+    border: 0;
+    border-top: 1px solid var(--line);
+    background: transparent;
+    color: var(--text-2);
+    text-align: left;
+  }
+  .wait-note:hover {
+    background: var(--raised);
+  }
+  .wait-open {
+    margin-left: auto;
+    color: var(--amber);
+    font-weight: 550;
   }
   .muted {
     color: var(--muted);
@@ -4839,28 +5112,44 @@
   .files {
     display: flex;
     flex-direction: column;
-    gap: 6px;
     font-size: 12px;
-    max-height: 260px;
-    overflow-y: auto;
-    user-select: text;
   }
   .file {
     display: flex;
+    align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
+    flex-shrink: 0;
+    height: 28px;
+    padding: 0 16px;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    text-align: left;
+  }
+  .file:hover {
+    background: var(--raised);
+  }
+  .file:focus-visible,
+  .wait-note:focus-visible {
+    outline: 1.5px solid var(--mint);
+    outline-offset: -2px;
+  }
+  .more-files {
+    padding: 6px 16px 0;
   }
   /* A folder of repositories: each repository's files under its own name. */
   .repo-head {
     display: flex;
     align-items: center;
     gap: 6px;
-    margin-top: 6px;
+    margin-top: 10px;
+    padding: 0 16px 4px;
     color: var(--text);
     font-weight: 600;
   }
   .repo-head:first-child {
-    margin-top: 0;
+    margin-top: 2px;
   }
   .repo-head svg {
     color: var(--muted);
@@ -4873,11 +5162,12 @@
     white-space: nowrap;
   }
   .file.in-repo {
-    padding-left: 18px;
+    padding-left: 34px;
   }
   /* The file's name stays whole; its folder gives way first. */
   .fpath {
     display: flex;
+    gap: 8px;
     min-width: 0;
     white-space: nowrap;
   }
@@ -4889,51 +5179,19 @@
     color: var(--muted);
   }
   .fname {
-    flex: 0 1 auto;
-    min-width: 0;
+    flex: none;
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .file > :last-child {
     flex-shrink: 0;
   }
-  .total {
-    margin-top: 8px;
-    font-size: 12px;
-    text-align: right;
-  }
   .add {
     color: var(--mint);
   }
   .del {
     color: var(--red);
-  }
-  .actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-    margin-top: 14px;
-  }
-  dl {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 9px 12px;
-    margin: 0 0 10px;
-    font-size: 12px;
-  }
-  dt {
-    color: var(--muted);
-  }
-  dd {
-    margin: 0;
-    text-align: right;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    display: flex;
-    justify-content: flex-end;
-    align-items: center;
-    gap: 6px;
   }
   .btn.ico {
     display: inline-flex;
@@ -4942,10 +5200,6 @@
     gap: 7px;
     height: 36px;
     white-space: nowrap;
-  }
-  .btn.ico svg {
-    flex-shrink: 0;
-    opacity: 0.85;
   }
   .clip {
     min-width: 0;
@@ -4965,20 +5219,6 @@
     to {
       transform: rotate(360deg);
     }
-  }
-  .waiting-card {
-    margin-top: auto;
-    padding: 14px;
-    border: 1px solid #3a3222;
-    border-radius: 12px;
-    background: #1e1a12;
-  }
-  .w-title {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-weight: 600;
-    margin-bottom: 12px;
   }
   .btn.amber {
     border: 0;
@@ -5057,38 +5297,43 @@
   .u-item.bad .u-bar b {
     background: var(--red);
   }
+  /* The base moved on: one line, in the panel and in the lanes' drawer. */
   .base-note {
-    margin: 4px 0 12px;
-    padding: 14px;
-    border-radius: 12px;
-    background: var(--blue-bg);
-    border: 1px solid #2b3a55;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    height: 40px;
+    padding: 0 10px 0 16px;
+    border-block: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--text-2);
   }
-  .base-note p {
-    margin: 0 0 10px;
-    font-size: 12.5px;
-    line-height: 1.5;
-    color: #c8d9f7;
+  .base-note > svg {
+    flex-shrink: 0;
+    color: var(--blue-text);
   }
-  .base-note strong {
-    color: #e2ecfd;
-    font-weight: 600;
+  .base-pull {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-left: auto;
+    height: 28px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--mint);
+    font-weight: 550;
   }
-  .base-actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
+  .base-pull:hover:not(:disabled) {
+    background: var(--raised);
   }
-  .base-actions .btn {
-    justify-content: center;
-    min-width: 0;
+  .base-note .more-btn {
+    margin-left: -6px;
   }
   .dr-base {
     flex-shrink: 0;
-    padding: 12px 12px 0;
-  }
-  .dr-base .base-note {
-    margin: 0;
   }
   .update {
     position: fixed;

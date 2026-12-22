@@ -376,9 +376,9 @@ fn expand_env_vars(s: &str) -> String {
 
 pub fn which_windows(program: &str) -> Option<String> {
     let path = windows_path();
-    // The bare name last: next to `code.cmd` VS Code ships `code`, a shell script Windows
-    // cannot start (npm does the same for its commands).
-    let exts = [".exe", ".cmd", ".bat", ""];
+    // Never the bare name: next to `code.cmd` VS Code ships `code`, a shell script Windows
+    // cannot start ("not a valid Win32 application"; npm does the same for its commands).
+    let exts = [".exe", ".cmd", ".bat"];
     for dir in std::env::split_paths(&path) {
         for ext in exts {
             let candidate = dir.join(format!("{program}{ext}"));
@@ -406,6 +406,15 @@ mod tests {
         }
         // The machine's PATH is always in the registry, read as Unicode.
         assert!(env_from_registry(false, "Path").is_some_and(|v| v.to_lowercase().contains("system32")));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn only_finds_what_windows_can_start() {
+        if let Some(code) = which_windows("code") {
+            assert!([".exe", ".cmd", ".bat"].iter().any(|e| code.to_lowercase().ends_with(e)), "{code}");
+        }
+        assert!(which_windows("explorer").is_some());
     }
 
     #[test]

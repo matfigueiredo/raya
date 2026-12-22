@@ -5,9 +5,11 @@
   interface Props {
     title: string;
     diff: string;
+    /** Opens at this file's part of the diff. */
+    file?: { path: string; repo?: string | null };
     onClose: () => void;
   }
-  let { title, diff, onClose }: Props = $props();
+  let { title, diff, file, onClose }: Props = $props();
 
   let lines = $derived(
     diff.split("\n").map((text) => {
@@ -20,13 +22,19 @@
       return { text, kind };
     }),
   );
+
+  let first = $derived(file ? lines.findIndex((l) => l.text.startsWith("diff --git") && l.text.endsWith(` b/${file.repo ? `${file.repo}/` : ""}${file.path}`)) : -1);
+  function toFile(pre: HTMLElement) {
+    const line = first > 0 ? (pre.children[first] as HTMLElement | undefined) : undefined;
+    if (line) pre.scrollTop += line.getBoundingClientRect().top - pre.getBoundingClientRect().top - 14;
+  }
 </script>
 
 <Modal {title} width={1000} {onClose}>
   {#if !diff.trim()}
     <p class="empty">{t("diff.empty")}</p>
   {:else}
-    <pre class="diff">{#each lines as l, i (i)}<span class={l.kind}>{l.text}
+    <pre class="diff" {@attach toFile}>{#each lines as l, i (i)}<span class={l.kind}>{l.text}
 </span>{/each}</pre>
   {/if}
 </Modal>

@@ -13,7 +13,7 @@
   import AgentMark from "./AgentMark.svelte";
   import { api, agentLabel, errorText, hasGit, isMulti, locationLabel, type Agent, type Project, type Task } from "./api";
   import { settings } from "./settings.svelte";
-  import { t, listOf } from "./i18n.svelte";
+  import { t, listOf, taskName } from "./i18n.svelte";
 
   interface Props {
     project: Project;
@@ -462,9 +462,9 @@
         <label class="label" for="after">{t("new.when")}</label>
         <select id="after" class="field" bind:value={after}>
           <option value="">{t("new.when.now")}</option>
-          {#each waitable as w (w.id)}<option value={w.id}>{t("new.when.after", { task: w.title })}</option>{/each}
+          {#each waitable as w (w.id)}<option value={w.id}>{t("new.when.after", { task: taskName(w) })}</option>{/each}
         </select>
-        {#if waiting}<p class="hint">{t("new.when.hint", { task: waitable.find((w) => w.id === after)?.title ?? "", base: project.base_branch })}</p>{/if}
+        {#if waiting}<p class="hint">{t("new.when.hint", { task: taskName(waitable.find((w) => w.id === after)), base: project.base_branch })}</p>{/if}
       </div>
     {/if}
 

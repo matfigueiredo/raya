@@ -35,8 +35,14 @@ impl Store {
             let _ = std::fs::rename(&self.file, self.file.with_extension(format!("json.unreadable-{stamp}")));
             return AppState::default();
         };
-        match serde_json::from_str(&String::from_utf8_lossy(&bytes)) {
-            Ok(state) => state,
+        match serde_json::from_str::<AppState>(&String::from_utf8_lossy(&bytes)) {
+            Ok(mut state) => {
+                // Up to 0.7.8 a task without a prompt was saved with this Portuguese name.
+                for t in state.tasks.iter_mut().filter(|t| t.title == "Nova tarefa") {
+                    t.title.clear();
+                }
+                state
+            }
             Err(_) => {
                 // Unreadable (cut short by a crash, edited by hand): keep a copy before the
                 // next save writes an empty list over it.
@@ -54,5 +60,24 @@ impl Store {
         std::fs::write(&tmp, serde_json::to_vec_pretty(state)?)?;
         std::fs::rename(tmp, &self.file)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_portuguese_default_name_is_dropped() {
+        let dir = std::env::temp_dir().join(format!("raya-store-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let task = |title: &str| {
+            serde_json::json!({ "id": title, "project_id": "p", "title": title, "branch": "", "worktree": "", "agent": "claude", "port": 0, "install_deps": false, "created_at": 0 })
+        };
+        let state = serde_json::json!({ "projects": [], "tasks": [task("Nova tarefa"), task("Nova tarefa 2")] });
+        std::fs::write(dir.join("state.json"), state.to_string()).unwrap();
+        let titles: Vec<String> = Store::new(&dir).load().tasks.into_iter().map(|t| t.title).collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(titles, ["", "Nova tarefa 2"]);
     }
 }

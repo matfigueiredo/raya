@@ -247,6 +247,8 @@ if (isPreview) {
         if (notes.get(n) === "") notes.delete(n);
         return null;
       }
+      case "task_rename":
+        return { title: (args as { title: string }).title };
       case "board_set_columns":
       case "task_pr_status":
       case "task_update_draft":

@@ -193,13 +193,22 @@ pub fn host_view(loc: &Location, path: &str) -> String {
     }
 }
 
+static ENGLISH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The app's language, for the name of a task made without a prompt or a branch: "raya/task"
+/// or "raya/tarefa".
+pub fn set_english(on: bool) {
+    ENGLISH.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Empty when there is no prompt: the window then shows "New task" in its own language.
 pub fn title_from_prompt(prompt: &str) -> String {
     let first = prompt.trim().lines().next().unwrap_or("").trim();
     let mut title: String = first.chars().take(60).collect();
     if first.chars().count() > 60 {
         title = title.trim_end().to_string() + "…";
     }
-    if title.is_empty() { "Nova tarefa".into() } else { title }
+    title
 }
 
 fn branch_name(b: &str) -> String {
@@ -210,7 +219,7 @@ fn branch_name(b: &str) -> String {
 pub fn create_draft(project: &Project, input: &NewTask) -> Task {
     let branch = input.branch.clone().map(|b| b.trim().to_string()).filter(|b| !b.is_empty());
     let title = if input.prompt.trim().is_empty() {
-        branch.as_deref().map(branch_name).unwrap_or_else(|| "Nova tarefa".into())
+        branch.as_deref().map(branch_name).unwrap_or_default()
     } else {
         title_from_prompt(&input.prompt)
     };
@@ -274,7 +283,7 @@ fn create_task_named(state: &AppState, project: &Project, input: &NewTask, keep_
     // The task's folder is named after its branch (or its title, or "tarefa").
     let slug = match custom_branch.as_deref() {
         Some(b) => task_slug(&branch_name(b)),
-        None if no_prompt && keep_title.is_none() => "tarefa".into(),
+        None if title.trim().is_empty() => if ENGLISH.load(std::sync::atomic::Ordering::Relaxed) { "task" } else { "tarefa" }.into(),
         None => task_slug(&title.replace('…', "")),
     };
     let column = crate::board::start_column(&project.board);
@@ -1279,21 +1288,6 @@ impl HiddenWindow for std::process::Command {
     }
 }
 
-/// Opens a folder in VS Code (inside WSL this opens VS Code connected to WSL).
-pub fn open_in_vscode(loc: &Location, folder: &str) -> Result<()> {
-    match loc {
-        Location::Windows { .. } => {
-            let code = which_windows("code").ok_or_else(|| anyhow!("o comando `code` não está no PATH"))?;
-            exec::run(&loc.with_path(folder.into()), &code, &["."])?;
-        }
-        Location::Wsl { .. } | Location::Local { .. } => {
-            exec::run(&loc.with_path(folder.into()), "code", &["."])
-                .map_err(|e| if e.to_string().contains("No such file") { anyhow!("o comando `code` não está no PATH") } else { e })?;
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1403,7 +1397,7 @@ mod tests {
         // It has no terminal until it starts.
         assert!(task_launch(&project, &draft, false, false).is_err());
         let blank = create_draft(&project, &NewTask { prompt: " ".into(), branch: None, ..input });
-        assert_eq!(blank.title, "Nova tarefa");
+        assert_eq!(blank.title, "");
     }
 
     #[test]

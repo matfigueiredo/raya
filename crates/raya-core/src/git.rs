@@ -312,7 +312,32 @@ pub fn diff_in(wt: &Location, base: &str, prefix: &str) -> Result<String> {
     ensure_worktree(wt)?;
     let mb = merge_base(wt, base);
     let (src, dst) = (format!("--src-prefix=a/{prefix}"), format!("--dst-prefix=b/{prefix}"));
-    let mut text = run(wt, "git", &["diff", "--no-color", &src, &dst, &mb])?;
+    let mut text = run(wt, "git", &["-c", "core.quotepath=off", "diff", "--no-color", &src, &dst, &mb])?;
+    cut_diff(&mut text);
+    Ok(text)
+}
+
+/// A file git does not track yet, shown the way a diff would: every line added. `file` is where
+/// the app can open it, `shown` its path in the panel.
+pub fn new_file_diff(file: &std::path::Path, shown: &str) -> Result<String> {
+    use std::io::Read;
+    let mut text = format!("diff --git a/{shown} b/{shown}\nnew file\n");
+    // Not through a link: what it points to is not the task's work.
+    if !std::fs::symlink_metadata(file)?.is_file() {
+        return Ok(text);
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(file)?.take(400_001).read_to_end(&mut bytes)?;
+    if bytes.contains(&0) {
+        text.push_str("Binary file\n");
+        return Ok(text);
+    }
+    text.push_str(&format!("--- /dev/null\n+++ b/{shown}\n"));
+    for line in String::from_utf8_lossy(&bytes).lines() {
+        text.push('+');
+        text.push_str(line);
+        text.push('\n');
+    }
     cut_diff(&mut text);
     Ok(text)
 }
@@ -509,6 +534,19 @@ mod tests {
         assert_eq!(shown_path("src/{ => sub}/file.ts"), "src/sub/file.ts");
         assert_eq!(shown_path("src/{sub => }/file.ts"), "src/file.ts");
         assert_eq!(shown_path("relatório.md"), "relatório.md");
+    }
+
+    #[test]
+    fn a_new_file_reads_as_added_lines() {
+        let dir = std::env::temp_dir().join(format!("raya-new-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ação.txt"), "um\r\ndois").unwrap();
+        std::fs::write(dir.join("a.bin"), [1, 0, 2]).unwrap();
+        let text = new_file_diff(&dir.join("ação.txt"), "docs/ação.txt").unwrap();
+        assert!(text.starts_with("diff --git a/docs/ação.txt b/docs/ação.txt\n") && text.ends_with("\n+um\n+dois\n"), "{text}");
+        assert!(new_file_diff(&dir.join("a.bin"), "a.bin").unwrap().ends_with("Binary file\n"));
+        assert!(new_file_diff(&dir.join("gone"), "gone").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A throwaway repository on `main` with one commit, plus a worktree on `task`.

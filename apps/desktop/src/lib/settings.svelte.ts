@@ -46,6 +46,7 @@ export function termFontStack(name: string): string {
 /** Applies settings to the page: language and fonts. */
 export function applySettings() {
   i18n.lang = resolveLang(settings.language);
+  api.setLanguage(i18n.lang).catch(() => {});
   document.documentElement.lang = i18n.lang === "pt" ? "pt-BR" : "en";
   document.documentElement.style.setProperty("--ui-font", uiFontStack(settings.ui_font));
   document.documentElement.style.setProperty("--mono", termFontStack(settings.term_font));

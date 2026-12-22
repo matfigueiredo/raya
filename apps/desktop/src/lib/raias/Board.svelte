@@ -2,7 +2,7 @@
   // The Raias (lanes) board: one project's tasks in columns. Loaded only when the view opens.
   import { onMount, tick } from "svelte";
   import { agentLabel, baseName, hasGit, isMulti, locationLabel, type Column, type Project, type Status, type Task } from "../api";
-  import { t, listOf } from "../i18n.svelte";
+  import { t, listOf, taskName } from "../i18n.svelte";
   import { tip } from "../tip";
   import { clock, since, useClock } from "./clock.svelte";
 
@@ -31,7 +31,7 @@
     for (const tk of tasks) if (tk.after) n[tk.after.task] = (n[tk.after.task] ?? 0) + 1;
     return n;
   });
-  const titleOf = (id: string) => tasks.find((x) => x.id === id)?.title ?? "";
+  const titleOf = (id: string) => taskName(tasks.find((x) => x.id === id));
 
   onMount(useClock);
 
@@ -106,7 +106,7 @@
         try {
           card.setPointerCapture(e.pointerId);
         } catch {}
-        drag = { id: tk.id, title: tk.title, x: ev.clientX, y: ev.clientY, dx: sx - r.left, dy: sy - r.top, w: r.width, over: null };
+        drag = { id: tk.id, title: taskName(tk), x: ev.clientX, y: ev.clientY, dx: sx - r.left, dy: sy - r.top, w: r.width, over: null };
       }
       if (frame) return;
       frame = requestAnimationFrame(() => {
@@ -249,7 +249,7 @@
             {@const pr = prText(tk)}
             <li data-card={tk.id} class:ghosted={drag?.id === tk.id}>
               <button class="card" class:draft={!!tk.draft} class:sel={tk.id === selectedId} aria-current={tk.id === selectedId} onpointerdown={(e) => pointerDown(e, tk)} onclick={() => click(tk)} onkeydown={(e) => cardKey(e, tk)}>
-                <span class="title">{tk.title}</span>
+                <span class="title">{taskName(tk)}</span>
                 {#if tk.in_project && hasGit(project) && !tk.draft && tk.branch}
                   <span class="branch mono" title={t("raias.inFolder")}><svg class="here" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-label={t("raias.inFolder")}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>{tk.branch}</span>
                 {:else}

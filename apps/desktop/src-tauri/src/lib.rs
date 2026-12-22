@@ -48,6 +48,8 @@ struct App {
     starting: Mutex<HashSet<String>>,
     /// Pull request lookups waiting for the one worker that runs them.
     pr: Mutex<PrQueue>,
+    /// The window is in English.
+    english: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Default)]
@@ -1245,6 +1247,23 @@ async fn task_diff(app: State<'_, App>, task_id: String) -> CmdResult<String> {
     git::diff(&task_location(&project, &task), &project.base_branch).map_err(err)
 }
 
+/// A new file of the task (git does not track it yet), as a diff that adds all of it.
+#[tauri::command]
+async fn task_new_file(app: State<'_, App>, task_id: String, path: String, repo: Option<String>) -> CmdResult<String> {
+    let (project, task) = app.started_task(&task_id)?;
+    // Only a file inside the task's folder, as the panel lists them.
+    if !std::path::Path::new(&path).components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+        return Err("arquivo inválido".into());
+    }
+    let wt = match &repo {
+        Some(dir) => tasks::task_repos(&project, &task).into_iter().find(|r| &r.dir == dir).ok_or("repositório não encontrado")?.wt,
+        None => task_location(&project, &task),
+    };
+    let file = std::path::Path::new(&tasks::host_view(&wt, wt.path())).join(&path);
+    let shown = repo.map_or(path.clone(), |dir| format!("{dir}/{path}"));
+    git::new_file_diff(&file, &shown).map_err(err)
+}
+
 #[derive(Serialize, Default)]
 struct BaseStatus {
     /// Commits the base branch has that the task's branch does not (only tasks behind).
@@ -1312,7 +1331,7 @@ async fn base_status(app: State<'_, App>, project_id: String) -> CmdResult<BaseS
             ready.push(t.id.clone());
             settled.push(t.id.clone());
         } else {
-            let text = format!("Raya: \"{}\" was merged into {base}. Run git merge {base}, fix any conflicts, then continue.", pre.title);
+            let text = format!("Raya: \"{}\" was merged into {base}. Run git merge {base}, fix any conflicts, then continue.", if pre.title.is_empty() { &pre.branch } else { &pre.title });
             bus::tell(&app, t, repo, &text, false);
             told.push(t.id.clone());
             settled.push(t.id.clone());
@@ -1352,6 +1371,39 @@ fn multi_behind(project: &Project, list: &[Task]) -> HashMap<String, u32> {
         }
     }
     behind
+}
+
+/// A new name for a task. Its branch and folder keep theirs.
+#[tauri::command]
+async fn task_rename(app: State<'_, App>, handle: AppHandle, task_id: String, title: String) -> CmdResult<Task> {
+    let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
+    let (task, leads) = {
+        let mut st = app.state.lock().unwrap();
+        let before = raya_core::links::handles(&st.tasks);
+        let t = st.tasks.iter_mut().find(|t| t.id == task_id).ok_or("tarefa não encontrada")?;
+        if !title.is_empty() {
+            t.title = title;
+        }
+        let task = t.clone();
+        app.save(&st)?;
+        // Linked agents call each other by a name made from the title: tell the ones who
+        // use a name that changed.
+        let after = raya_core::links::handles(&st.tasks);
+        let leads: HashSet<String> = st.links.iter().filter(|l| before.get(&l.to) != after.get(&l.to)).map(|l| l.from.clone()).collect();
+        (task, leads)
+    };
+    for lead in &leads {
+        bus::notify_lead(&app, lead);
+    }
+    bus::emit_links(&handle);
+    Ok(task)
+}
+
+/// The language the window is in, for the text the backend writes itself (notifications).
+#[tauri::command]
+fn set_language(app: State<'_, App>, lang: String) {
+    app.english.store(lang == "en", std::sync::atomic::Ordering::Relaxed);
+    tasks::set_english(lang == "en");
 }
 
 /// Stops a card from waiting for another task.
@@ -1521,7 +1573,14 @@ async fn task_pr(app: State<'_, App>, task_id: String) -> CmdResult<String> {
 #[tauri::command]
 async fn open_vscode(app: State<'_, App>, task_id: String) -> CmdResult<()> {
     let (project, task) = app.started_task(&task_id)?;
-    tasks::open_in_vscode(&project.location, &task.worktree).map_err(err)
+    raya_core::open::vscode(&project.location, &task.worktree).map_err(err)
+}
+
+/// The task's folder in the system's file manager.
+#[tauri::command]
+async fn open_folder(app: State<'_, App>, task_id: String) -> CmdResult<()> {
+    let (project, task) = app.started_task(&task_id)?;
+    raya_core::open::file_manager(&project.location, &task.worktree).map_err(err)
 }
 
 // ---------- Updates ----------
@@ -1728,7 +1787,18 @@ fn start_status_watcher(handle: AppHandle) {
                         .find(|t| t.id == task_id)
                         .map(|t| t.title.clone())
                         .unwrap_or_default();
-                    let body = if status == "waiting" { "está esperando você" } else { "terminou" };
+                    let en = app.english.load(std::sync::atomic::Ordering::Relaxed);
+                    let title = match title.as_str() {
+                        "" if en => "New task",
+                        "" => "Nova tarefa",
+                        named => named,
+                    };
+                    let body = match (status == "waiting", en) {
+                        (true, true) => "is waiting for you",
+                        (true, false) => "está esperando você",
+                        (false, true) => "is done",
+                        (false, false) => "terminou",
+                    };
                     let _ = handle.notification().builder().title("Raya").body(format!("{title} {body}")).show();
                 }
             }
@@ -1783,6 +1853,7 @@ pub fn run() {
                 bus: Mutex::new(bus::Bus::default()),
                 handle: Mutex::new(Some(app.handle().clone())),
                 starting: Mutex::new(HashSet::new()),
+                english: Default::default(),
                 pr: Mutex::new(PrQueue::default()),
             });
             app.manage(PendingUpdate::default());
@@ -1825,6 +1896,7 @@ pub fn run() {
             task_merge,
             task_pr,
             open_vscode,
+            open_folder,
             available_agents,
             current_branch,
             open_url,
@@ -1854,7 +1926,10 @@ pub fn run() {
             md::md_write,
             md::md_rename,
             md::md_discard_if_empty,
-            crash_report
+            crash_report,
+            task_rename,
+            task_new_file,
+            set_language
         ])
         .build(tauri::generate_context!())
         .expect("error while building Raya")

@@ -232,6 +232,10 @@ export const api = {
   /** Edits an idea that has not started. An empty title comes from the prompt's first line. */
   updateDraft: (taskId: string, title: string, prompt: string, agent: Agent) =>
     invoke<Task>("task_update_draft", { taskId, title, prompt, agent }),
+  /** Renames a task (its branch and folder keep their names). An empty title changes nothing. */
+  renameTask: (taskId: string, title: string) => invoke<Task>("task_rename", { taskId, title }),
+  /** The language of the texts the backend writes itself (notifications). */
+  setLanguage: (lang: string) => invoke<void>("set_language", { lang }),
   /** Starts an idea: branch, worktree, port; moves it to the working column. Errors if already starting. */
   startTask: (taskId: string, opts: StartOptions) =>
     invoke<Task>("task_start", {
@@ -271,6 +275,8 @@ export const api = {
   /** Opens an http(s) address in the default browser. */
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   taskChanges: (taskId: string) => invoke<FileChange[]>("task_changes", { taskId }),
+  /** A new file (not in git yet) as a diff that adds all of it. */
+  newFileDiff: (taskId: string, file: FileChange) => invoke<string>("task_new_file", { taskId, path: file.path, repo: file.repo ?? null }),
   taskDiff: (taskId: string) => invoke<string>("task_diff", { taskId }),
   taskMerge: (taskId: string) => invoke<string>("task_merge", { taskId }),
   baseStatus: (projectId: string) => invoke<BaseStatus>("base_status", { projectId }),
@@ -300,6 +306,8 @@ export const api = {
   syncBase: (taskId: string) => invoke<SyncOutcome>("task_sync_base", { taskId }),
   askSync: (taskId: string) => invoke<void>("task_ask_sync", { taskId }),
   taskPr: (taskId: string) => invoke<string>("task_pr", { taskId }),
+  /** The task's folder in the system's file manager. */
+  openFolder: (taskId: string) => invoke<void>("open_folder", { taskId }),
   openVscode: (taskId: string) => invoke<void>("open_vscode", { taskId }),
   memoryMb: () => invoke<number>("memory_mb"),
   linkCreate: (from: string, to: string) => invoke<LinksPayload>("link_create", { from, to }),
