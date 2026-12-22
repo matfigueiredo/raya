@@ -19,6 +19,9 @@ export function feed(term: Terminal, shown: (bytes: number) => void) {
   turn.port1.onmessage = next;
 
   function next() {
+    // Before writing, not after: the first output after a key is written at once, and `done`
+    // then runs inside `write`.
+    busy = queue.length > 0;
     let bytes = 0;
     while (queue.length && bytes < STEP) {
       const data = queue.shift()!;
@@ -26,7 +29,6 @@ export function feed(term: Terminal, shown: (bytes: number) => void) {
       const last = !queue.length || bytes >= STEP;
       term.write(data, last ? () => done(bytes) : undefined);
     }
-    busy = bytes > 0;
   }
   function done(bytes: number) {
     unsaid += bytes;
