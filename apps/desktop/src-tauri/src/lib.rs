@@ -2,7 +2,6 @@ mod bus;
 mod memory;
 mod crash;
 mod md;
-mod azure;
 mod voice;
 
 use raya_core::board;
@@ -498,7 +497,7 @@ async fn task_pr_status(handle: AppHandle, app: State<'_, App>, project_id: Stri
                     }
                     None => false,
                 };
-                // Asked a moment ago without an answer (no login, no network), or none found.
+                // Asked a moment ago without an answer (`gh` failed, no network), or none found.
                 let tried = q.none_found.get(&t.id).is_some_and(|at| now.saturating_sub(*at) < 600);
                 !fresh && !tried
             })
@@ -534,8 +533,6 @@ fn pr_worker(handle: AppHandle) {
     let app = handle.state::<App>();
     // Branches on origin, read once per project for this batch.
     let mut pushed: HashMap<String, HashSet<String>> = HashMap::new();
-    // Repositories on Azure DevOps and the login Git has for them, also read once per batch.
-    let mut on_azure: HashMap<String, Option<(raya_core::azure::Repo, Option<raya_core::azure::Login>)>> = HashMap::new();
     loop {
         let id = {
             let mut q = app.pr.lock().unwrap();
@@ -579,29 +576,15 @@ fn pr_worker(handle: AppHandle) {
         if sides.is_empty() {
             continue;
         }
-        for (main, _) in &sides {
-            on_azure.entry(format!("{main:?}")).or_insert_with(|| {
-                let repo = raya_core::azure::origin(main)?;
-                let login = raya_core::azure::login(main, &repo);
-                Some((repo, login))
-            });
-        }
-        let azure_of = |main: &Location| on_azure.get(&format!("{main:?}")).and_then(|a| a.as_ref());
         // Signed in to GitHub on this side? Asked once per half hour; no means no PR info.
-        let gh_ready = sides.iter().any(|(main, _)| azure_of(main).is_none()) && {
-            let key = side_key(&project.location);
-            let cached = app.pr.lock().unwrap().gh_auth.get(&key).filter(|(_, at)| at.elapsed() < Duration::from_secs(1800)).map(|(ok, _)| *ok);
-            cached.unwrap_or_else(|| {
-                let ok = git::gh_ready(&project.location);
-                app.pr.lock().unwrap().gh_auth.insert(key, (ok, Instant::now()));
-                ok
-            })
-        };
-        if !gh_ready && !sides.iter().any(|(main, _)| azure_of(main).is_some_and(|(_, login)| login.is_some())) {
-            // Azure without a login: not worth asking Git again at every look at the board.
-            if sides.iter().any(|(main, _)| azure_of(main).is_some()) {
-                app.pr.lock().unwrap().none_found.insert(id.clone(), now_secs());
-            }
+        let key = side_key(&project.location);
+        let cached = app.pr.lock().unwrap().gh_auth.get(&key).filter(|(_, at)| at.elapsed() < Duration::from_secs(1800)).map(|(ok, _)| *ok);
+        let ready = cached.unwrap_or_else(|| {
+            let ok = git::gh_ready(&project.location);
+            app.pr.lock().unwrap().gh_auth.insert(key, (ok, Instant::now()));
+            ok
+        });
+        if !ready {
             continue;
         }
         let now = now_secs();
@@ -610,14 +593,8 @@ fn pr_worker(handle: AppHandle) {
         let found: Option<Option<PrInfo>> = {
             let mut prs: Vec<PrInfo> = Vec::new();
             let mut failed = false;
-            for (main, wt) in &sides {
-                let answer = match azure_of(main) {
-                    Some((repo, Some(login))) => azure::newest(repo, login, &task.branch, now).ok(),
-                    Some((_, None)) => None,
-                    None if gh_ready => git::pr_json(wt, &task.branch).ok().and_then(|json| board::parse_pr_json(&json, now).ok()),
-                    None => None,
-                };
-                match answer {
+            for (_, wt) in &sides {
+                match git::pr_json(wt, &task.branch).ok().and_then(|json| board::parse_pr_json(&json, now).ok()) {
                     Some(Some(pr)) => prs.push(pr),
                     Some(None) => {}
                     None => failed = true,
@@ -1574,12 +1551,12 @@ fn merge_multi(project: &Project, task: &Task) -> CmdResult<String> {
     Ok(done.join("\n"))
 }
 
-/// Pushes a branch and opens its pull request where the repository lives: GitHub or Azure
-/// DevOps. The last line of the answer is its page (on Azure it may be the page to create it).
-fn open_pull(wt: &Location, branch: &str, base: &str, task: &Task) -> anyhow::Result<String> {
+/// Pushes a branch and opens its pull request on GitHub (with `gh`). On Azure DevOps the answer
+/// is the page to create it, for the browser: Raya never handles that login.
+fn open_pull(wt: &Location, branch: &str, base: &str) -> anyhow::Result<String> {
     let Some(repo) = raya_core::azure::origin(wt) else { return git::open_pr(wt, branch, base) };
     git::push(wt, branch)?;
-    Ok(azure::open(wt, &repo, branch, base, if task.title.trim().is_empty() { branch } else { &task.title }))
+    Ok(repo.create_page(branch, base))
 }
 
 /// Pushes the task's branch and opens a pull request in each repository where it has commits.
@@ -1612,7 +1589,7 @@ fn pr_multi(project: &Project, task: &Task) -> CmdResult<String> {
         if ahead == 0 {
             continue;
         }
-        let out = match open_pull(&r.wt, &branch, &r.base, task) {
+        let out = match open_pull(&r.wt, &branch, &r.base) {
             Ok(out) => out,
             // Opened before (the repository had commits then, and has new ones now): the push
             // went through, and that pull request carries them.
@@ -1640,7 +1617,7 @@ async fn task_pr(app: State<'_, App>, task_id: String) -> CmdResult<String> {
     if branch == project.base_branch {
         return Err(format!("a pasta está na {branch}, a branch principal: não há pull request para abrir").into());
     }
-    let out = open_pull(&task_location(&project, &task), &branch, &project.base_branch, &task).map_err(err)?;
+    let out = open_pull(&task_location(&project, &task), &branch, &project.base_branch).map_err(err)?;
     // The card may show the new pull request at the next refresh, not ten minutes from now.
     app.pr.lock().unwrap().none_found.remove(&task_id);
     Ok(out)

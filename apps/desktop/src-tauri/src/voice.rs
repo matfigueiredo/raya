@@ -92,18 +92,14 @@ pub async fn voice_download(app: AppHandle, model: String, on_event: Channel<ser
     result
 }
 
-/// The TLS crypto the app's updater also uses (it installs it the same way).
-pub fn ensure_tls() {
+async fn download(app: &AppHandle, m: &Model, on_event: &Channel<serde_json::Value>) -> Result<(), String> {
+    let dir = models_dir(app)?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // The TLS crypto the app's updater also uses (it installs it the same way).
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
-}
-
-async fn download(app: &AppHandle, m: &Model, on_event: &Channel<serde_json::Value>) -> Result<(), String> {
-    let dir = models_dir(app)?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    ensure_tls();
     let client = reqwest::Client::builder().build().map_err(|e| e.to_string())?;
     // Each source in turn; the window gets a short code for the last failure (its words,
     // in its language): VOICE_NETWORK, none answered; VOICE_CORRUPT, a file did not match.

@@ -1553,7 +1553,7 @@
     const multi = isMulti(project) || !!task.repos?.length;
     return action("pr", () =>
       api.taskPr(task.id).then((out) => {
-        // Azure DevOps, when Git's login could not open it: the browser gets the page to create it.
+        // Azure DevOps: the browser gets the page to create it, filled in.
         const lines = out.trim().split("\n").map((l) => ({ repo: l.split("\t")[0], url: l.split("\t").at(-1)!.trim() }));
         const byHand = lines.filter((l) => l.url.includes("/pullrequestcreate?"));
         for (const l of byHand) api.openUrl(l.url).catch((e) => say(errorText(e), true));

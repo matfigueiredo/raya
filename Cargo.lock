@@ -2901,7 +2901,6 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
- "tokio",
  "uuid",
  "vt100",
  "whisper-rs",
