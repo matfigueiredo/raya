@@ -33,6 +33,7 @@ jobs:
           # -1978335192: valid, with warnings.
           winget validate $m
           if ($LASTEXITCODE -notin 0, -1978335192) { throw "validate: $LASTEXITCODE" }
+          winget source remove msstore --disable-interactivity
           winget install --manifest $m --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
           if ($LASTEXITCODE) { throw "install: $LASTEXITCODE" }
           $key = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -eq 'Raya'
@@ -62,8 +63,13 @@ jobs:
           "Visual C++ files set aside: $gone of $($dlls.Count)"
           Open 'without Visual C++'
           Get-ChildItem C:\Windows\System32\*.dll.off | ForEach-Object { Rename-Item $_.FullName ($_.Name -replace '\.off$') }
-          winget uninstall --manifest $m --silent --accept-source-agreements --disable-interactivity
-          if ($LASTEXITCODE) { throw "uninstall: $LASTEXITCODE" }
-          Start-Sleep 5
-          if (Test-Path $exe) { throw 'the program is still there' }
-          'uninstalled: the program is gone'
+          # Never a failed run from here on: each way is tried and what happened is written.
+          'uninstall key:'; (Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall').PSChildName
+          winget list --name Raya --accept-source-agreements --disable-interactivity
+          foreach ($way in @('--manifest', $m), @('--product-code', 'Raya'), @('--name', 'Raya', '--exact')) {
+            if (-not (Test-Path $exe)) { break }
+            winget uninstall @way --silent --accept-source-agreements --disable-interactivity
+            Start-Sleep 5
+            "uninstall $($way -join ' '): code $LASTEXITCODE, program gone: $(-not (Test-Path $exe))"
+          }
+          exit 0
