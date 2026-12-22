@@ -4,7 +4,9 @@
 use crate::journal;
 use crate::model::Location;
 use anyhow::{anyhow, Result};
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::{Command, Output};
+use std::sync::{Arc, Mutex};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -221,18 +223,58 @@ pub fn wsl_distros() -> Vec<String> {
 /// run (the plan usage alone used to ask every 30 s): each `wsl.exe` costs a process, and on
 /// company machines a security agent may stop programs that start many of them.
 pub fn wsl_home(distro: &str) -> Result<String> {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-    static HOMES: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
-    let homes = HOMES.get_or_init(Default::default);
-    if let Some(home) = homes.lock().unwrap().get(distro) {
-        return Ok(home.clone());
+    static HOMES: OncePerDistro = OncePerDistro::new();
+    HOMES.get(distro, || {
+        let home = wsl_sh("home folder", distro, "printf %s \"$HOME\"", &[])?;
+        if home.starts_with('/') { Ok(home) } else { Err(anyhow!("no home folder in {distro}")) }
+    })
+}
+
+/// Something about a WSL distro that stays the same while Raya runs. Asked once: whoever asks
+/// while the first answer is on its way waits for it. A failure is not kept.
+pub(crate) struct OncePerDistro(Mutex<BTreeMap<String, Arc<Mutex<Option<String>>>>>);
+
+impl OncePerDistro {
+    pub(crate) const fn new() -> Self {
+        Self(Mutex::new(BTreeMap::new()))
     }
-    let home = wsl_sh("home folder", distro, "printf %s \"$HOME\"", &[])?;
-    if !home.is_empty() {
-        homes.lock().unwrap().insert(distro.to_string(), home.clone());
+
+    pub(crate) fn get(&self, distro: &str, ask: impl FnOnce() -> Result<String>) -> Result<String> {
+        // Each distro has its own lock: one that is slow to start does not hold the others.
+        let one = self.0.lock().unwrap_or_else(|e| e.into_inner()).entry(distro.to_string()).or_default().clone();
+        let mut known = one.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(value) = known.as_ref() {
+            return Ok(value.clone());
+        }
+        let value = ask()?;
+        *known = Some(value.clone());
+        Ok(value)
     }
-    Ok(home)
+}
+
+/// Puts Raya's scripts (name, text) in `~/.raya/bin` of a WSL distro, runnable. The files are
+/// read back through Windows; a `wsl.exe` runs only when one is new or different, and once per
+/// distro in each run of Raya (a file may have lost its permission).
+pub(crate) fn wsl_scripts(distro: &str, inside: &str, host: &str, scripts: &[(&str, &str)]) -> Result<()> {
+    static READY: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
+    let ready = || READY.lock().unwrap_or_else(|e| e.into_inner());
+    let mut paths = Vec::new();
+    for (name, text) in scripts {
+        let file = host_path(host, &format!("bin/{name}"));
+        let same = std::fs::read(&file).is_ok_and(|now| now == text.as_bytes());
+        if !same {
+            std::fs::write(&file, text)?;
+        }
+        if !same || !ready().contains(&(distro.to_string(), name.to_string())) {
+            paths.push(format!("{inside}/bin/{name}"));
+        }
+    }
+    if paths.is_empty() {
+        return Ok(());
+    }
+    wsl_sh("make scripts runnable", distro, r#"chmod +x "$@""#, &paths.iter().map(String::as_str).collect::<Vec<_>>())?;
+    ready().extend(scripts.iter().map(|(name, _)| (distro.to_string(), name.to_string())));
+    Ok(())
 }
 
 /// The user's own login shell in a WSL distro when it reads POSIX scripts (bash, zsh, sh,
@@ -534,6 +576,28 @@ mod tests {
     #[cfg(windows)]
     fn joins_host_paths() {
         assert_eq!(host_path(r"C:\Users\m\.raya", "bus/turns"), r"C:\Users\m\.raya\bus\turns");
+    }
+
+    #[test]
+    fn asked_once_per_distro_and_failures_again() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let known = OncePerDistro::new();
+        let asked = AtomicUsize::new(0);
+        assert!(known.get("Ubuntu", || Err(anyhow!("WSL is starting"))).is_err());
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    let home = known.get("Ubuntu", || {
+                        asked.fetch_add(1, Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                        Ok("/home/m".into())
+                    });
+                    assert_eq!(home.unwrap(), "/home/m");
+                });
+            }
+        });
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert_eq!(known.get("Debian", || Ok("/root".into())).unwrap(), "/root");
     }
 
     #[test]

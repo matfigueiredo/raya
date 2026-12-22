@@ -64,7 +64,10 @@ pub fn prepare(loc: &Location, task_id: &str) -> Result<()> {
         std::fs::create_dir_all(host_path(&host, &d))?;
     }
     let cli = host_path(&host, "bin/raya");
-    std::fs::write(&cli, CLI_SH.replace("\r\n", "\n"))?;
+    let text = CLI_SH.replace("\r\n", "\n");
+    if !matches!(loc, Location::Wsl { .. }) {
+        std::fs::write(&cli, &text)?;
+    }
     match loc {
         Location::Windows { .. } => {
             // PowerShell and cmd cannot run the sh script: this runs it with Git Bash.
@@ -72,9 +75,8 @@ pub fn prepare(loc: &Location, task_id: &str) -> Result<()> {
         }
         Location::Wsl { distro, .. } => {
             // Links an agent or a tool opens go to the Windows browser ($BROWSER, see tasks.rs).
-            std::fs::write(host_path(&host, "bin/raya-open"), OPEN_WSL)?;
             let (inside, _) = raya_dir(loc)?;
-            exec::wsl_sh("make scripts runnable", distro, r#"chmod +x "$1/bin/raya" "$1/bin/raya-open""#, &[&inside])?;
+            exec::wsl_scripts(distro, &inside, &host, &[("raya", &text), ("raya-open", OPEN_WSL)])?;
         }
         Location::Local { .. } => {
             #[cfg(unix)]
@@ -92,8 +94,7 @@ pub fn prepare_open(loc: &Location) -> Result<()> {
     if let Location::Wsl { distro, .. } = loc {
         let (inside, host) = raya_dir(loc)?;
         std::fs::create_dir_all(host_path(&host, "bin"))?;
-        std::fs::write(host_path(&host, "bin/raya-open"), OPEN_WSL)?;
-        exec::wsl_sh("make scripts runnable", distro, r#"chmod +x "$1/bin/raya-open""#, &[&inside])?;
+        exec::wsl_scripts(distro, &inside, &host, &[("raya-open", OPEN_WSL)])?;
     }
     Ok(())
 }
