@@ -66,10 +66,17 @@ jobs:
           # Never a failed run from here on: each way is tried and what happened is written.
           'uninstall key:'; (Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall').PSChildName
           winget list --name Raya --accept-source-agreements --disable-interactivity
-          foreach ($way in @('--manifest', $m), @('--product-code', 'Raya'), @('--name', 'Raya', '--exact')) {
-            if (-not (Test-Path $exe)) { break }
-            winget uninstall @way --silent --accept-source-agreements --disable-interactivity
-            Start-Sleep 5
-            "uninstall $($way -join ' '): code $LASTEXITCODE, program gone: $(-not (Test-Path $exe))"
+          $key.PSObject.Properties | Where-Object Name -match 'Uninstall' | ForEach-Object { "$($_.Name) = $($_.Value)" }
+          winget uninstall --product-code Raya --silent --accept-source-agreements --disable-interactivity
+          Start-Sleep 5
+          "winget uninstall: code $LASTEXITCODE, program gone: $(-not (Test-Path $exe))"
+          'programs left open by it:'
+          $left = Get-Process | Where-Object { $_.Path -match '\\Raya\\|\\~nsu|Un_' }
+          $left | ForEach-Object { "  $($_.Id) $($_.Path) window '$($_.MainWindowTitle)'" }
+          $left | Stop-Process -Force
+          if (Test-Path $exe) {
+            Start-Process $key.UninstallString.Trim('"') '/S'
+            foreach ($i in 1..20) { Start-Sleep 1; if (-not (Test-Path $exe)) { break } }
+            "uninstall.exe /S: program gone: $(-not (Test-Path $exe)), after $i s"
           }
           exit 0
