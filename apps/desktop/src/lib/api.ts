@@ -266,6 +266,8 @@ export const api = {
   ) => invoke<void>("open_shell", { projectId, taskId, termId, cols, rows, onData }),
   ptyWrite: (id: string, data: string) => invoke<void>("pty_write", { id, data }),
   ptyResize: (id: string, cols: number, rows: number) => invoke<void>("pty_resize", { id, cols, rows }),
+  /** This much more of a terminal's output was shown: Rust goes on reading it. */
+  ptyShown: (id: string, bytes: number) => invoke<void>("pty_shown", { id, bytes }),
   ptyKill: (id: string) => invoke<void>("pty_kill", { id }),
   /** A plain project that became a git repository since: the project and its tasks, updated. */
   projectRefreshGit: (projectId: string) =>

@@ -5,7 +5,7 @@ use anyhow::{anyhow, Context, Result};
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 
 /// What to run inside a new terminal.
@@ -19,11 +19,59 @@ pub struct SpawnSpec {
     pub rows: u16,
 }
 
+/// Output handed over and not shown yet: past this, the terminal is not read until the window
+/// catches up. The program then waits, as in any terminal, instead of its output piling up.
+const MAX_UNSHOWN: usize = 1024 * 1024;
+
+/// How far the window is behind a terminal's output.
+#[derive(Default)]
+struct Flow {
+    state: Mutex<FlowState>,
+    moved: Condvar,
+}
+
+#[derive(Default)]
+struct FlowState {
+    unshown: usize,
+    /// The terminal is closing: nobody will show the rest, and its program must be able to end.
+    released: bool,
+}
+
+impl Flow {
+    /// Counts output handed over, and waits while the window is too far behind.
+    fn sent(&self, bytes: usize) {
+        let mut s = self.state.lock().unwrap();
+        s.unshown += bytes;
+        while s.unshown > MAX_UNSHOWN && !s.released {
+            s = self.moved.wait(s).unwrap();
+        }
+    }
+
+    fn shown(&self, bytes: usize) {
+        let mut s = self.state.lock().unwrap();
+        s.unshown = s.unshown.saturating_sub(bytes);
+        self.moved.notify_all();
+    }
+
+    fn release(&self) {
+        self.state.lock().unwrap().released = true;
+        self.moved.notify_all();
+    }
+}
+
 struct Session {
     master: Box<dyn MasterPty + Send>,
     /// Shared so a write does not hold the map of every terminal while it waits on this one.
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
+    flow: Arc<Flow>,
+}
+
+impl Session {
+    fn kill(&mut self) {
+        self.flow.release();
+        let _ = self.killer.kill();
+    }
 }
 
 /// Owns every open terminal, keyed by an id chosen by the caller.
@@ -39,7 +87,8 @@ impl PtyManager {
         Self::default()
     }
 
-    /// Starts `spec` in a new terminal. `on_data` gets raw output bytes as they arrive;
+    /// Starts `spec` in a new terminal. `on_data` gets raw output bytes as they arrive, and
+    /// whoever shows them says so with `shown`, or reading stops at `MAX_UNSHOWN`;
     /// `on_exit` gets the exit code once the process ends.
     pub fn spawn<D, E>(&self, id: &str, spec: SpawnSpec, on_data: D, on_exit: E) -> Result<()>
     where
@@ -79,25 +128,30 @@ impl PtyManager {
         let mut reader = pair.master.try_clone_reader()?;
         let writer = pair.master.take_writer()?;
         let killer = child.clone_killer();
+        let flow = Arc::new(Flow::default());
 
         {
             let mut map = self.sessions.lock().unwrap();
-            map.insert(id.to_string(), Session { master: pair.master, writer: Arc::new(Mutex::new(writer)), killer });
+            map.insert(id.to_string(), Session { master: pair.master, writer: Arc::new(Mutex::new(writer)), killer, flow: flow.clone() });
             // Closed while it was starting (the check above came before the kill): it ends now,
             // instead of running with no tab.
             if self.cancelled.lock().unwrap().remove(id) {
                 if let Some(s) = map.get_mut(id) {
-                    let _ = s.killer.kill();
+                    s.kill();
                 }
             }
         }
 
+        let pace = flow.clone();
         thread::Builder::new().name(format!("pty-read-{id}")).spawn(move || {
             let mut buf = vec![0u8; 32 * 1024];
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
-                    Ok(n) => on_data(buf[..n].to_vec()),
+                    Ok(n) => {
+                        on_data(buf[..n].to_vec());
+                        pace.sent(n);
+                    }
                 }
             }
         })?;
@@ -108,6 +162,9 @@ impl PtyManager {
             let code = child.wait().ok().map(|s| s.exit_code());
             #[cfg(unix)]
             drop(ended);
+            // What is left is little, and closing a pseudo console on Windows can wait for it to
+            // be read: the reader no longer waits for the window.
+            flow.release();
             // Dropping the session closes the master, which also ends the reader thread on
             // Windows. Taken out first: closing a pseudo console can wait for the programs still
             // attached to it, and that must not hold the map every terminal shares.
@@ -131,6 +188,13 @@ impl PtyManager {
         Ok(())
     }
 
+    /// The window has shown `bytes` more of this terminal's output.
+    pub fn shown(&self, id: &str, bytes: usize) {
+        if let Some(s) = self.sessions.lock().unwrap().get(id) {
+            s.flow.shown(bytes);
+        }
+    }
+
     pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<()> {
         let map = self.sessions.lock().unwrap();
         let s = map.get(id).ok_or_else(|| anyhow!("terminal {id} is not open"))?;
@@ -141,7 +205,7 @@ impl PtyManager {
     pub fn kill(&self, id: &str) -> Result<()> {
         let mut map = self.sessions.lock().unwrap();
         if let Some(s) = map.get_mut(id) {
-            let _ = s.killer.kill();
+            s.kill();
         } else {
             // Not started yet (or already gone): remember it, so a spawn still on its way is refused.
             let mut cancelled = self.cancelled.lock().unwrap();
@@ -160,7 +224,7 @@ impl PtyManager {
     pub fn kill_all(&self) {
         let mut map = self.sessions.lock().unwrap();
         for s in map.values_mut() {
-            let _ = s.killer.kill();
+            s.kill();
         }
     }
 }
@@ -271,6 +335,46 @@ mod tests {
             assert!(text.trim_end().ends_with("2999\r\n3000\r\nEND"), "{} bytes, ending in {:?}", text.len(), &text[text.len().saturating_sub(20)..]);
             assert_eq!(exit.recv_timeout(Duration::from_secs(5)).unwrap(), Some(3));
         }
+    }
+
+    /// What arrives until nothing has for a moment.
+    fn burst(output: &Receiver<Vec<u8>>) -> usize {
+        let mut n = 0;
+        while let Ok(b) = output.recv_timeout(Duration::from_millis(500)) {
+            n += b.len();
+        }
+        n
+    }
+
+    #[test]
+    fn output_waits_for_the_window() {
+        let ptys = PtyManager::new();
+        let (output, exit) = open(&ptys, "big", "yes 0123456789 | head -c 3000000; printf END");
+        // The window shows nothing: the program is held back.
+        let first = burst(&output);
+        assert!((MAX_UNSHOWN..MAX_UNSHOWN + 64 * 1024).contains(&first), "{first} bytes");
+        assert!(exit.try_recv().is_err());
+        // It catches up: the rest comes, and nothing is lost.
+        ptys.shown("big", first);
+        let mut total = first;
+        let mut text = Vec::new();
+        while let Ok(b) = output.recv_timeout(Duration::from_secs(5)) {
+            ptys.shown("big", b.len());
+            total += b.len();
+            text = b;
+        }
+        assert!(String::from_utf8_lossy(&text).trim_end().ends_with("END"));
+        assert!(total >= 3_000_000, "{total} bytes");
+    }
+
+    #[test]
+    fn a_held_back_terminal_can_be_closed() {
+        let ptys = PtyManager::new();
+        let (output, exit) = open(&ptys, "endless", "yes");
+        burst(&output);
+        ptys.kill("endless").unwrap();
+        assert!(exit.recv_timeout(Duration::from_secs(5)).is_ok());
+        all(&output);
     }
 
     #[test]

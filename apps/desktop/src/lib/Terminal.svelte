@@ -8,6 +8,7 @@
   import "@xterm/xterm/css/xterm.css";
   import { api, errorText } from "./api";
   import { isPreview } from "./env";
+  import { feed } from "./feed";
   import { settings, termFontStack } from "./settings.svelte";
   import { t } from "./i18n.svelte";
 
@@ -169,11 +170,12 @@
       /* hidden at mount */
     }
 
+    const output = feed(term, (bytes) => api.ptyShown(termId, bytes).catch(() => {}));
     const channel = new Channel<unknown>();
     channel.onmessage = (data) => {
-      if (data instanceof ArrayBuffer) term?.write(new Uint8Array(data));
-      else if (Array.isArray(data)) term?.write(Uint8Array.from(data as number[]));
-      else if (typeof data === "string") term?.write(data);
+      if (data instanceof ArrayBuffer) output.push(new Uint8Array(data));
+      else if (Array.isArray(data)) output.push(Uint8Array.from(data as number[]));
+      else if (typeof data === "string") output.push(new TextEncoder().encode(data));
     };
 
     // Ctrl+C copies when text is selected (like Windows Terminal); Ctrl+V pastes.
@@ -244,6 +246,7 @@
       host.removeEventListener("paste", onPaste, true);
       window.removeEventListener("raya:paste", onSent);
       clearTimeout(settleTimer);
+      output.stop();
       api.ptyKill(termId).catch(() => {});
       // The WebGL renderer does not stop its cursor timer when it is disposed, and the timer
       // holds the whole terminal in memory. Chromium stops it by sending a blur when the focused
