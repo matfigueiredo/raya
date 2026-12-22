@@ -292,11 +292,14 @@ var STORE_FIRST = true;
     var intro = document.querySelector('.intro');
     var W = 0, H = 0, deep = 0, k = 1, mx = -999, my = -999;
     var rays = [
-      { s: 'work', c: '95,240,224', y: .62, v: .085, z: 1.25, o: .62 },
-      { s: 'wait', c: '255,196,107', y: .9, v: .03, z: 1, o: .34 },
-      { s: 'done', c: '235,255,252', y: .12, v: .06, z: .8, o: .12 },
-      { s: 'work', c: '95,240,224', y: .3, v: .11, z: .95, o: .86 }
+      { s: 'work', c: '95,240,224', y: .62, z: 1.25, o: .59 },
+      { s: 'wait', c: '255,196,107', y: .9, z: 1, o: .34 },
+      { s: 'done', c: '235,255,252', y: .12, z: .8, o: .09 },
+      { s: 'work', c: '95,240,224', y: .3, z: .95, o: .84 }
     ];
+    // One pace for all, a quarter of the way apart, so that no name ever crosses another ray;
+    // each one only drifts a little ahead and back.
+    var PACE = .012;
     var box = document.querySelector('.tags');
     box.innerHTML = rays.map(function () { return '<div><b></b><span></span></div>'; }).join('');
     var tags = all('.tags > div');
@@ -313,7 +316,7 @@ var STORE_FIRST = true;
 
     function dot(x, y, r) { g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.fill(); }
     function at(r, t) {
-      var u = ((r.o + t * r.v / 6) % 1 + 1) % 1;
+      var u = ((r.o + t * PACE + Math.sin(t * .3 + r.o * 40) * .01) % 1 + 1) % 1;
       return [(u * 1.3 - .15) * W, 110 + r.y * Math.max(60, deep - 230) + Math.sin(u * 9 + r.o * 20) * Math.min(34, deep * .06)];
     }
 
@@ -326,7 +329,7 @@ var STORE_FIRST = true;
         dot(x, y, .8 + d[2] * 1.2 + near * 2);
       });
       rays.forEach(function (r, i) {
-        var n = W < 760 ? 70 : 150, step = 5.6 / (1.3 * W * r.v / 6);
+        var n = W < 760 ? 70 : 150, step = 5.6 / (1.3 * W * PACE);
         for (var j = n; j > 0; j--) {
           var p = at(r, t - j * step);
           if (at(r, t)[0] < p[0]) continue; // it came round again: no trail across the screen
