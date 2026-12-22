@@ -180,7 +180,7 @@ apps/site       the landing page at useraya.io (static, EN/PT)
 crates/         raya-core (projects, tasks, board, git, WSL bridge, agent hooks) and raya-pty (terminals)
 docs/           architecture notes
 packaging/      Microsoft Store and winget packaging
-scripts/        release, packaging and measurement scripts
+scripts/        release, packaging, measurement and terminal typing test scripts
 ```
 
 How the pieces fit is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
