@@ -4,9 +4,9 @@
 
 use crate::{App, QUIET_AFTER};
 use raya_core::links::{self, Request};
-use raya_core::{Agent, Link, Location, Task};
+use raya_core::{Agent, AppState, Link, Location, Task};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -107,7 +107,31 @@ pub fn prepare(app: &App, task: &Task, loc: &Location) {
     let _ = links::prepare(loc, &task.id);
     if let (Ok((inside, win)), Ok((_, turns_win))) = (links::bus_dir(loc, &task.id), links::turns_file(loc, &task.id)) {
         let _ = std::fs::remove_file(&turns_win);
+        // Requests left by a terminal that closed before they were read: too old to act on.
+        for e in std::fs::read_dir(raya_core::exec::host_path(&win, "out")).into_iter().flatten().flatten() {
+            let _ = std::fs::remove_file(e.path());
+        }
         app.bus.lock().unwrap().paths.insert(task.id.clone(), Paths { loc: loc.clone(), inside, win, turns_win });
+    }
+}
+
+/// Lets go of what was kept for tasks and links that no longer exist.
+pub fn prune(app: &App, state: &AppState) {
+    app.bus.lock().unwrap().prune(state);
+}
+
+impl Bus {
+    fn prune(&mut self, state: &AppState) {
+        let tasks: HashSet<&str> = state.tasks.iter().map(|t| t.id.as_str()).collect();
+        let links: HashSet<&str> = state.links.iter().map(|l| l.id.as_str()).collect();
+        self.paths.retain(|id, _| tasks.contains(id.as_str()));
+        self.owed.retain(|id, o| tasks.contains(id.as_str()) && tasks.contains(o.lead.as_str()));
+        self.inbox.retain(|id, _| tasks.contains(id.as_str()));
+        self.waits.retain(|w| tasks.contains(w.lead.as_str()));
+        self.sends_since_user.retain(|id, _| tasks.contains(id.as_str()));
+        self.notices.retain(|id, _| tasks.contains(id.as_str()));
+        self.counts.retain(|id, _| links.contains(id.as_str()));
+        self.logs.retain(|id, _| links.contains(id.as_str()));
     }
 }
 
@@ -296,8 +320,10 @@ pub fn tick(handle: &AppHandle) {
     let mut changed = false;
     deliver_notices(&app);
 
-    // 1. New requests from leads.
-    let leads: Vec<(String, Paths)> = app.bus.lock().unwrap().paths.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    // 1. New requests from leads. Only a task whose terminal is open can ask for something or
+    // report: the folders of the others are not looked at.
+    let open: HashSet<String> = app.agent_terms.lock().unwrap().keys().cloned().collect();
+    let leads: Vec<(String, Paths)> = app.bus.lock().unwrap().paths.iter().filter(|(k, _)| open.contains(*k)).map(|(k, v)| (k.clone(), v.clone())).collect();
     for (lead, paths) in &leads {
         let Ok(entries) = std::fs::read_dir(raya_core::exec::host_path(&paths.win, "out")) else { continue };
         for e in entries.flatten() {
@@ -416,7 +442,7 @@ pub fn tick(handle: &AppHandle) {
     app.bus.lock().unwrap().waits.extend(keep);
 
     // Reports nobody is waiting for (a turn the user drove directly) are dropped.
-    let paths: Vec<(String, String)> = app.bus.lock().unwrap().paths.iter().map(|(k, p)| (k.clone(), p.turns_win.clone())).collect();
+    let paths: Vec<(String, String)> = app.bus.lock().unwrap().paths.iter().filter(|(k, _)| open.contains(*k)).map(|(k, p)| (k.clone(), p.turns_win.clone())).collect();
     let owed: Vec<String> = app.bus.lock().unwrap().owed.keys().cloned().collect();
     for (task_id, turns) in paths {
         if !owed.contains(&task_id) {
@@ -639,5 +665,43 @@ fn handle_request(
             reply(false, "Unknown command. Run `raya --help`.");
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deleted_tasks_and_links_are_let_go() {
+        let task = |id: &str| serde_json::json!({ "id": id, "project_id": "p", "title": id, "branch": "", "worktree": "", "agent": "claude", "port": 0, "install_deps": false, "created_at": 0 });
+        let state: AppState = serde_json::from_value(serde_json::json!({ "tasks": [task("a"), task("b")], "links": [{ "id": "l1", "from": "a", "to": "b" }] })).unwrap();
+        let owed = |lead: &str| Owed { lead: lead.into(), since: Instant::now(), told_needs_user: false };
+        let mut bus = Bus::default();
+        for id in ["a", "b", "gone"] {
+            let loc = Location::Local { path: "/x".into() };
+            bus.paths.insert(id.into(), Paths { loc, inside: String::new(), win: String::new(), turns_win: String::new() });
+            bus.notices.insert(id.into(), "note".into());
+            bus.inbox.insert(id.into(), vec![]);
+            bus.sends_since_user.insert(id.into(), 1);
+        }
+        bus.owed.insert("b".into(), owed("a"));
+        bus.owed.insert("a".into(), owed("gone"));
+        for id in ["l1", "l-gone"] {
+            bus.counts.insert(id.into(), (1, 1));
+            bus.logs.insert(id.into(), vec![]);
+        }
+        bus.prune(&state);
+        let kept = |mut ids: Vec<&String>| {
+            ids.sort();
+            ids.into_iter().cloned().collect::<Vec<_>>()
+        };
+        assert_eq!(kept(bus.paths.keys().collect()), ["a", "b"]);
+        assert_eq!(kept(bus.notices.keys().collect()), ["a", "b"]);
+        assert_eq!(kept(bus.inbox.keys().collect()), ["a", "b"]);
+        assert_eq!(kept(bus.sends_since_user.keys().collect()), ["a", "b"]);
+        assert_eq!(kept(bus.owed.keys().collect()), ["b"]);
+        assert_eq!(kept(bus.counts.keys().collect()), ["l1"]);
+        assert_eq!(kept(bus.logs.keys().collect()), ["l1"]);
     }
 }

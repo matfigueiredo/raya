@@ -245,6 +245,10 @@
       window.removeEventListener("raya:paste", onSent);
       clearTimeout(settleTimer);
       api.ptyKill(termId).catch(() => {});
+      // The WebGL renderer does not stop its cursor timer when it is disposed, and the timer
+      // holds the whole terminal in memory. Chromium stops it by sending a blur when the focused
+      // element goes away; WebKit (Linux) does not.
+      if (term) term.options.cursorBlink = false;
       term?.dispose();
     };
   });
