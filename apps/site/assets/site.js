@@ -139,7 +139,7 @@ var STRINGS = {
     "feat.env.p": "Each task has its own worktree and branch, its own port for the dev server and its own copy of <code>.env</code>. Need separate data too? Give it a database of its own.",
     "feat.env.branch": "Branch",
     "feat.changes.t": "Review before anything touches main",
-    "feat.changes.p": "The changes panel lists what the agent touched. See the diff, open the worktree in VS Code, merge, or open a pull request.",
+    "feat.changes.p": "The changes panel lists what the agent touched. See the diff, open the worktree in VS Code, merge, or open a pull request on GitHub or Azure DevOps.",
     "feat.term.t": "Real terminals",
     "feat.term.p": "The agent runs in an interactive terminal you can type into. Open a plain shell next to it whenever you need one.",
     "feat.agents.t": "The agents you already use",
@@ -167,11 +167,11 @@ var STRINGS = {
     "light.platv": "Windows, WSL and Linux · Mac later",
     "end.title": "Get Raya for Windows",
     "end.p": "Windows 10 and 11, with WSL or without it. It updates itself when a new version is out.",
-    "cta.download": "Get it from Microsoft Store",
-    "dl.direct": "or get the <a href=\"/download/Raya-setup.exe\" download>direct installer</a>",
+    "cta.download": "Download for Windows",
+    "dl.direct": "or get it from the <a href=\"https://apps.microsoft.com/detail/9NC7S6DTB6CP\">Microsoft Store</a>",
     "cta.downloadSm": "Download",
     "dl.meta": "Windows 10 and 11 · Free",
-    "dl.note": "The direct installer may make Windows ask you to confirm: click “More info”, then “Run anyway”.",
+    "dl.note": "On first install, Windows may ask you to confirm: click “More info”, then “Run anyway”.",
     "hero.titleLinux": "Run coding agents in parallel on Linux.",
     "cta.downloadLinux": "Download for Linux",
     "dl.linuxMeta": ".deb for Ubuntu and Debian. Also <a href=\"/download/raya.x86_64.rpm\" download>.rpm</a> for Fedora and <a href=\"/download/Raya.AppImage\" download>AppImage</a> · Free",
@@ -309,7 +309,7 @@ var STRINGS = {
     "feat.env.aria": "Exemplo de ambiente de uma tarefa",
     "feat.env.branch": "Branch",
     "feat.changes.t": "Revise antes de qualquer coisa chegar na main",
-    "feat.changes.p": "O painel de mudanças lista o que o agente mexeu. Dá pra ver o diff, abrir a worktree no VS Code, juntar na main ou abrir um pull request.",
+    "feat.changes.p": "O painel de mudanças lista o que o agente mexeu. Dá pra ver o diff, abrir a worktree no VS Code, juntar na main ou abrir um pull request no GitHub ou no Azure DevOps.",
     "feat.term.t": "Terminais de verdade",
     "feat.term.p": "O agente roda num terminal interativo em que você pode digitar. E quando precisar, abre um shell comum do lado.",
     "feat.agents.t": "Os agentes que você já usa",
@@ -341,11 +341,11 @@ var STRINGS = {
     "app.modeLabel": "Modo de visualização",
     "end.title": "Baixe a Raya para Windows",
     "end.p": "Windows 10 e 11, com ou sem WSL. Ela se atualiza sozinha quando sai versão nova.",
-    "cta.download": "Baixar na Microsoft Store",
-    "dl.direct": "ou baixe o <a href=\"/download/Raya-setup.exe\" download>instalador direto</a>",
+    "cta.download": "Baixar para Windows",
+    "dl.direct": "ou baixe na <a href=\"https://apps.microsoft.com/detail/9NC7S6DTB6CP\">Microsoft Store</a>",
     "cta.downloadSm": "Baixar",
     "dl.meta": "Windows 10 e 11 · Grátis",
-    "dl.note": "Com o instalador direto, o Windows pode pedir confirmação: clique em “Mais informações” e depois em “Executar assim mesmo”.",
+    "dl.note": "Na primeira instalação, o Windows pode pedir confirmação: clique em “Mais informações” e depois em “Executar assim mesmo”.",
     "hero.titleLinux": "Rode vários agentes de código ao mesmo tempo no Linux.",
     "cta.downloadLinux": "Baixar para Linux",
     "dl.linuxMeta": ".deb para Ubuntu e Debian. Também tem <a href=\"/download/raya.x86_64.rpm\" download>.rpm</a> para Fedora e <a href=\"/download/Raya.AppImage\" download>AppImage</a> · Grátis",
@@ -426,6 +426,7 @@ var STRINGS = {
       if (!a.hasAttribute('data-win-href')) a.setAttribute('data-win-href', a.getAttribute('href'));
       var linux = os === 'linux';
       a.setAttribute('href', linux ? a.getAttribute('data-linux-href') : a.getAttribute('data-win-href'));
+      if (linux) a.removeAttribute('download'); else a.setAttribute('download', '');
     });
     apply(currentLang);
   }
