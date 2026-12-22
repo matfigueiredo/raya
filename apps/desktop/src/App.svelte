@@ -1553,9 +1553,14 @@
     const multi = isMulti(project) || !!task.repos?.length;
     return action("pr", () =>
       api.taskPr(task.id).then((out) => {
-        if (!multi) return out;
-        const repos = out.split("\n").map((l) => l.split("\t")[0]);
-        return t(repos.length === 1 ? "panel.prOpened1" : "panel.prsOpened", { list: listOf(repos) });
+        // Azure DevOps, when Git's login could not open it: the browser gets the page to create it.
+        const lines = out.trim().split("\n").map((l) => ({ repo: l.split("\t")[0], url: l.split("\t").at(-1)!.trim() }));
+        const byHand = lines.filter((l) => l.url.includes("/pullrequestcreate?"));
+        for (const l of byHand) api.openUrl(l.url).catch((e) => say(errorText(e), true));
+        if (!multi) return byHand.length ? t("panel.prBrowser") : out;
+        const repos = lines.filter((l) => !byHand.includes(l)).map((l) => l.repo);
+        const said = repos.length ? t(repos.length === 1 ? "panel.prOpened1" : "panel.prsOpened", { list: listOf(repos) }) : "";
+        return byHand.length ? `${said} ${t("panel.prBrowserIn", { list: listOf(byHand.map((l) => l.repo)) })}`.trim() : said;
       }),
     );
   }

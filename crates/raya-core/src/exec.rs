@@ -96,6 +96,49 @@ pub fn run_env(loc: &Location, program: &str, args: &[&str], env: &[(&str, &str)
     finish(out, &what)
 }
 
+/// Like `run_env`, for a program that reads `input` and must answer within `limit` (it is
+/// stopped otherwise). Its error text is not kept: it may repeat what it was given.
+pub fn run_input(loc: &Location, program: &str, args: &[&str], env: &[(&str, &str)], input: &str, limit: std::time::Duration) -> Result<String> {
+    use std::io::{Read, Write};
+    use std::process::Stdio;
+    let mut cmd = match loc {
+        Location::Windows { path } | Location::Local { path } => {
+            let mut cmd = hidden(Command::new(program));
+            cmd.args(args).current_dir(path).envs(env.iter().copied());
+            cmd
+        }
+        Location::Wsl { distro, path } => {
+            let mut cmd = hidden(Command::new("wsl.exe"));
+            cmd.args(["-d", distro, "--cd", path, "--exec", "env"]);
+            cmd.args(env.iter().map(|(k, v)| format!("{k}={v}")));
+            cmd.arg(program).args(args);
+            cmd
+        }
+    };
+    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(input.as_bytes());
+    }
+    // Read aside: a helper left behind may keep the pipe open after the program is stopped.
+    let (tx, rx) = std::sync::mpsc::channel();
+    if let Some(mut stdout) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            let _ = stdout.read_to_end(&mut out);
+            let _ = tx.send(out);
+        });
+    }
+    let Ok(out) = rx.recv_timeout(limit) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(anyhow!("{program} did not answer in time"));
+    };
+    if !child.wait()?.success() {
+        return Err(anyhow!("{program} failed"));
+    }
+    Ok(String::from_utf8_lossy(&out).to_string())
+}
+
 /// Runs a small `sh -c` script on a POSIX side (a WSL distro, or this Linux machine).
 /// Extra values arrive as "$1", "$2"...
 pub fn sh(loc: &Location, script: &str, args: &[&str]) -> Result<String> {

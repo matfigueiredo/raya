@@ -487,11 +487,16 @@ pub fn merge_base_in(wt: &Location, base: &str) -> Result<SyncOutcome> {
     }
 }
 
-/// Pushes the branch and opens a pull request with the GitHub CLI.
-pub fn open_pr(wt: &Location, branch: &str, base: &str) -> Result<String> {
+/// Pushes the branch, as a pull request needs.
+pub fn push(wt: &Location, branch: &str) -> Result<()> {
     ensure_worktree(wt)?;
     on_branch(wt, branch)?;
-    run(wt, "git", &["push", "-u", "origin", branch])?;
+    run(wt, "git", &["push", "-u", "origin", branch]).map(|_| ())
+}
+
+/// Pushes the branch and opens a pull request with the GitHub CLI.
+pub fn open_pr(wt: &Location, branch: &str, base: &str) -> Result<String> {
+    push(wt, branch)?;
     run(wt, "gh", &["pr", "create", "--fill", "--base", base, "--head", branch])
         .map_err(|e| anyhow!("o push foi feito, mas não deu para abrir o PR com o gh: {e}"))
 }

@@ -2,6 +2,7 @@ mod bus;
 mod memory;
 mod crash;
 mod md;
+mod azure;
 mod voice;
 
 use raya_core::board;
@@ -495,9 +496,11 @@ async fn task_pr_status(handle: AppHandle, app: State<'_, App>, project_id: Stri
                         let ttl = if matches!(pr.state, PrState::Merged | PrState::Closed) { 6 * 3600 } else { 600 };
                         now.saturating_sub(pr.checked_at) < ttl
                     }
-                    None => q.none_found.get(&t.id).is_some_and(|at| now.saturating_sub(*at) < 600),
+                    None => false,
                 };
-                !fresh
+                // Asked a moment ago without an answer (no login, no network), or none found.
+                let tried = q.none_found.get(&t.id).is_some_and(|at| now.saturating_sub(*at) < 600);
+                !fresh && !tried
             })
             .map(|t| t.id.clone())
             .collect()
@@ -531,6 +534,8 @@ fn pr_worker(handle: AppHandle) {
     let app = handle.state::<App>();
     // Branches on origin, read once per project for this batch.
     let mut pushed: HashMap<String, HashSet<String>> = HashMap::new();
+    // Repositories on Azure DevOps and the login Git has for them, also read once per batch.
+    let mut on_azure: HashMap<String, Option<(raya_core::azure::Repo, Option<raya_core::azure::Login>)>> = HashMap::new();
     loop {
         let id = {
             let mut q = app.pr.lock().unwrap();
@@ -574,15 +579,29 @@ fn pr_worker(handle: AppHandle) {
         if sides.is_empty() {
             continue;
         }
+        for (main, _) in &sides {
+            on_azure.entry(format!("{main:?}")).or_insert_with(|| {
+                let repo = raya_core::azure::origin(main)?;
+                let login = raya_core::azure::login(main, &repo);
+                Some((repo, login))
+            });
+        }
+        let azure_of = |main: &Location| on_azure.get(&format!("{main:?}")).and_then(|a| a.as_ref());
         // Signed in to GitHub on this side? Asked once per half hour; no means no PR info.
-        let key = side_key(&project.location);
-        let cached = app.pr.lock().unwrap().gh_auth.get(&key).filter(|(_, at)| at.elapsed() < Duration::from_secs(1800)).map(|(ok, _)| *ok);
-        let ready = cached.unwrap_or_else(|| {
-            let ok = git::gh_ready(&project.location);
-            app.pr.lock().unwrap().gh_auth.insert(key, (ok, Instant::now()));
-            ok
-        });
-        if !ready {
+        let gh_ready = sides.iter().any(|(main, _)| azure_of(main).is_none()) && {
+            let key = side_key(&project.location);
+            let cached = app.pr.lock().unwrap().gh_auth.get(&key).filter(|(_, at)| at.elapsed() < Duration::from_secs(1800)).map(|(ok, _)| *ok);
+            cached.unwrap_or_else(|| {
+                let ok = git::gh_ready(&project.location);
+                app.pr.lock().unwrap().gh_auth.insert(key, (ok, Instant::now()));
+                ok
+            })
+        };
+        if !gh_ready && !sides.iter().any(|(main, _)| azure_of(main).is_some_and(|(_, login)| login.is_some())) {
+            // Azure without a login: not worth asking Git again at every look at the board.
+            if sides.iter().any(|(main, _)| azure_of(main).is_some()) {
+                app.pr.lock().unwrap().none_found.insert(id.clone(), now_secs());
+            }
             continue;
         }
         let now = now_secs();
@@ -591,8 +610,14 @@ fn pr_worker(handle: AppHandle) {
         let found: Option<Option<PrInfo>> = {
             let mut prs: Vec<PrInfo> = Vec::new();
             let mut failed = false;
-            for (_, wt) in &sides {
-                match git::pr_json(wt, &task.branch).ok().and_then(|json| board::parse_pr_json(&json, now).ok()) {
+            for (main, wt) in &sides {
+                let answer = match azure_of(main) {
+                    Some((repo, Some(login))) => azure::newest(repo, login, &task.branch, now).ok(),
+                    Some((_, None)) => None,
+                    None if gh_ready => git::pr_json(wt, &task.branch).ok().and_then(|json| board::parse_pr_json(&json, now).ok()),
+                    None => None,
+                };
+                match answer {
                     Some(Some(pr)) => prs.push(pr),
                     Some(None) => {}
                     None => failed = true,
@@ -1184,11 +1209,38 @@ fn open_url(url: String) -> CmdResult<()> {
     if !web || url.chars().any(|c| c.is_control() || c == '"') {
         return Err("endereço inválido".into());
     }
-    #[cfg(windows)]
-    let opened = std::process::Command::new("explorer.exe").arg(&url).spawn();
-    #[cfg(not(windows))]
-    let opened = std::process::Command::new("xdg-open").arg(&url).spawn();
-    opened.map(|_| ()).map_err(err)
+    open_in_browser(&url)
+}
+
+/// The system opens it itself: `explorer.exe` shows a folder instead when the address has a "?".
+#[cfg(windows)]
+fn open_in_browser(url: &str) -> CmdResult<()> {
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (verb, target) = (wide("open"), wide(url));
+    let none = std::ptr::null();
+    let done = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), target.as_ptr(), none, none, SW_SHOWNORMAL) };
+    // Above 32 it worked (that is how this old call answers).
+    if done as usize > 32 {
+        Ok(())
+    } else {
+        Err("não deu para abrir o navegador".into())
+    }
+}
+
+#[cfg(not(windows))]
+fn open_in_browser(url: &str) -> CmdResult<()> {
+    std::process::Command::new("xdg-open").arg(url).spawn().map(|_| ()).map_err(err)
+}
+
+#[cfg(test)]
+mod browser_tests {
+    /// Opens a tab for real: RAYA_OPEN_URL=http://127.0.0.1:port/... cargo test -- --ignored opens_url_for_real
+    #[test]
+    #[ignore]
+    fn opens_url_for_real() {
+        super::open_in_browser(&std::env::var("RAYA_OPEN_URL").unwrap()).unwrap();
+    }
 }
 
 #[tauri::command]
@@ -1522,6 +1574,14 @@ fn merge_multi(project: &Project, task: &Task) -> CmdResult<String> {
     Ok(done.join("\n"))
 }
 
+/// Pushes a branch and opens its pull request where the repository lives: GitHub or Azure
+/// DevOps. The last line of the answer is its page (on Azure it may be the page to create it).
+fn open_pull(wt: &Location, branch: &str, base: &str, task: &Task) -> anyhow::Result<String> {
+    let Some(repo) = raya_core::azure::origin(wt) else { return git::open_pr(wt, branch, base) };
+    git::push(wt, branch)?;
+    Ok(azure::open(wt, &repo, branch, base, if task.title.trim().is_empty() { branch } else { &task.title }))
+}
+
 /// Pushes the task's branch and opens a pull request in each repository where it has commits.
 /// Answers one line per repository: its folder, a tab, then what `gh` printed (the address).
 fn pr_multi(project: &Project, task: &Task) -> CmdResult<String> {
@@ -1531,12 +1591,28 @@ fn pr_multi(project: &Project, task: &Task) -> CmdResult<String> {
         if branch.is_empty() || branch == r.base {
             continue;
         }
-        let said = |lines: &Vec<String>| if lines.is_empty() { String::new() } else { format!("PR aberto em {}. ", lines.iter().map(|l| l.split('\t').next().unwrap_or("")).collect::<Vec<_>>().join(", ")) };
+        // Told with an error: what was opened before it. A page still to be filled in opens now,
+        // since the answer that would carry it is lost.
+        let said = |lines: &Vec<String>| {
+            let (by_hand, opened): (Vec<_>, Vec<_>) = lines.iter().filter_map(|l| l.split_once('\t')).partition(|(_, url)| url.contains("/pullrequestcreate?"));
+            for (_, url) in &by_hand {
+                let _ = open_in_browser(url);
+            }
+            let names = |l: &[(&str, &str)]| l.iter().map(|(dir, _)| *dir).collect::<Vec<_>>().join(", ");
+            let mut text = String::new();
+            if !opened.is_empty() {
+                text.push_str(&format!("PR aberto em {}. ", names(&opened)));
+            }
+            if !by_hand.is_empty() {
+                text.push_str(&format!("Termine no navegador o PR de {}. ", names(&by_hand)));
+            }
+            text
+        };
         let ahead = git::ahead(&r.wt, &r.base).map_err(|e| format!("{}{}: não deu para comparar com a branch {} ({e})", said(&lines), r.dir, r.base))?;
         if ahead == 0 {
             continue;
         }
-        let out = match git::open_pr(&r.wt, &branch, &r.base) {
+        let out = match open_pull(&r.wt, &branch, &r.base, task) {
             Ok(out) => out,
             // Opened before (the repository had commits then, and has new ones now): the push
             // went through, and that pull request carries them.
@@ -1564,7 +1640,7 @@ async fn task_pr(app: State<'_, App>, task_id: String) -> CmdResult<String> {
     if branch == project.base_branch {
         return Err(format!("a pasta está na {branch}, a branch principal: não há pull request para abrir").into());
     }
-    let out = git::open_pr(&task_location(&project, &task), &branch, &project.base_branch).map_err(err)?;
+    let out = open_pull(&task_location(&project, &task), &branch, &project.base_branch, &task).map_err(err)?;
     // The card may show the new pull request at the next refresh, not ten minutes from now.
     app.pr.lock().unwrap().none_found.remove(&task_id);
     Ok(out)

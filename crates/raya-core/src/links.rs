@@ -104,7 +104,11 @@ pub const OPEN_WSL: &str = "#!/bin/sh\n\
 # raya-open: opens links in the Windows default browser (Raya sets it as $BROWSER in WSL).\n\
 for u in \"$@\"; do\n\
   case \"$u\" in\n\
-    http://*|https://*|mailto:*) ;;\n\
+    # explorer.exe shows a folder instead when the address has a \"?\" (every sign-in link does)\n\
+    http://*|https://*|mailto:*)\n\
+      r=$(command -v rundll32.exe || echo /mnt/c/Windows/System32/rundll32.exe)\n\
+      \"$r\" url.dll,FileProtocolHandler \"$u\" >/dev/null 2>&1\n\
+      continue ;;\n\
     *) p=$(wslpath -w \"$u\" 2>/dev/null) && u=\"$p\" ;;\n\
   esac\n\
   e=$(command -v explorer.exe || echo /mnt/c/Windows/explorer.exe)\n\
