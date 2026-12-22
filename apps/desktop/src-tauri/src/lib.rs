@@ -59,6 +59,8 @@ struct PrQueue {
     running: bool,
     /// Side ("windows", "wsl:<distro>", "local") -> `gh` signed in, and when that was checked.
     gh_auth: HashMap<String, (bool, Instant)>,
+    /// Side and Azure DevOps organisation -> when `az` was found missing or not signed in there.
+    az_off: HashMap<String, Instant>,
     /// Task id -> when its branch was last found to have no pull request.
     none_found: HashMap<String, u64>,
 }
@@ -533,6 +535,8 @@ fn pr_worker(handle: AppHandle) {
     let app = handle.state::<App>();
     // Branches on origin, read once per project for this batch.
     let mut pushed: HashMap<String, HashSet<String>> = HashMap::new();
+    // Repositories on Azure DevOps, also read once per batch.
+    let mut on_azure: HashMap<String, Option<raya_core::azure::Repo>> = HashMap::new();
     loop {
         let id = {
             let mut q = app.pr.lock().unwrap();
@@ -576,15 +580,41 @@ fn pr_worker(handle: AppHandle) {
         if sides.is_empty() {
             continue;
         }
+        for (main, _) in &sides {
+            on_azure.entry(format!("{main:?}")).or_insert_with(|| raya_core::azure::origin(main));
+        }
+        let azure_of = |main: &Location| on_azure.get(&format!("{main:?}")).and_then(|a| a.as_ref());
         // Signed in to GitHub on this side? Asked once per half hour; no means no PR info.
-        let key = side_key(&project.location);
-        let cached = app.pr.lock().unwrap().gh_auth.get(&key).filter(|(_, at)| at.elapsed() < Duration::from_secs(1800)).map(|(ok, _)| *ok);
-        let ready = cached.unwrap_or_else(|| {
-            let ok = git::gh_ready(&project.location);
-            app.pr.lock().unwrap().gh_auth.insert(key, (ok, Instant::now()));
-            ok
-        });
-        if !ready {
+        let side = side_key(&project.location);
+        let gh_ready = sides.iter().any(|(main, _)| azure_of(main).is_none()) && {
+            let cached = app.pr.lock().unwrap().gh_auth.get(&side).filter(|(_, at)| at.elapsed() < Duration::from_secs(1800)).map(|(ok, _)| *ok);
+            cached.unwrap_or_else(|| {
+                let ok = git::gh_ready(&project.location);
+                app.pr.lock().unwrap().gh_auth.insert(side.clone(), (ok, Instant::now()));
+                ok
+            })
+        };
+        // The same for `az`: missing or not signed in, it is left alone for ten minutes (each
+        // call starts a whole program).
+        let not_asked = std::cell::Cell::new(false);
+        let ask_az = |repo: &raya_core::azure::Repo, wt: &Location, now: u64| -> Option<Option<PrInfo>> {
+            let key = format!("{side} {}", repo.organization()?);
+            if app.pr.lock().unwrap().az_off.get(&key).is_some_and(|at| at.elapsed() < Duration::from_secs(600)) {
+                not_asked.set(true);
+                return None;
+            }
+            match repo.newest(wt, &task.branch, now) {
+                Ok(answer) => Some(answer),
+                Err(e) => {
+                    if raya_core::azure::not_ready(&e) {
+                        app.pr.lock().unwrap().az_off.insert(key, Instant::now());
+                        not_asked.set(true);
+                    }
+                    None
+                }
+            }
+        };
+        if !gh_ready && !sides.iter().any(|(main, _)| azure_of(main).is_some()) {
             continue;
         }
         let now = now_secs();
@@ -593,8 +623,13 @@ fn pr_worker(handle: AppHandle) {
         let found: Option<Option<PrInfo>> = {
             let mut prs: Vec<PrInfo> = Vec::new();
             let mut failed = false;
-            for (_, wt) in &sides {
-                match git::pr_json(wt, &task.branch).ok().and_then(|json| board::parse_pr_json(&json, now).ok()) {
+            for (main, wt) in &sides {
+                let answer = match azure_of(main) {
+                    Some(repo) => ask_az(repo, wt, now),
+                    None if gh_ready => git::pr_json(wt, &task.branch).ok().and_then(|json| board::parse_pr_json(&json, now).ok()),
+                    None => None,
+                };
+                match answer {
                     Some(Some(pr)) => prs.push(pr),
                     Some(None) => {}
                     None => failed = true,
@@ -622,7 +657,10 @@ fn pr_worker(handle: AppHandle) {
             }
         };
         let Some(pr) = found else {
-            app.pr.lock().unwrap().none_found.insert(id.clone(), now);
+            // Not asked is not an answer: the card is looked up as soon as `az` may be asked.
+            if !not_asked.get() {
+                app.pr.lock().unwrap().none_found.insert(id.clone(), now);
+            }
             continue;
         };
         if pr.is_none() {
@@ -1551,17 +1589,22 @@ fn merge_multi(project: &Project, task: &Task) -> CmdResult<String> {
     Ok(done.join("\n"))
 }
 
-/// Pushes a branch and opens its pull request on GitHub (with `gh`). On Azure DevOps the answer
-/// is the page to create it, for the browser: Raya never handles that login.
-fn open_pull(wt: &Location, branch: &str, base: &str) -> anyhow::Result<String> {
+/// Pushes a branch and opens its pull request, on GitHub with `gh` or on Azure DevOps with `az`.
+/// Where `az` cannot, the answer is the page to create it, for the browser. Raya handles no login.
+fn open_pull(app: &App, wt: &Location, branch: &str, base: &str, task: &Task) -> anyhow::Result<String> {
     let Some(repo) = raya_core::azure::origin(wt) else { return git::open_pr(wt, branch, base) };
     git::push(wt, branch)?;
-    Ok(repo.create_page(branch, base))
+    let url = repo.open_pr(wt, branch, base, if task.title.trim().is_empty() { branch } else { &task.title });
+    if !url.contains("/pullrequestcreate?") {
+        // `az` works now, whatever it said before: the card may ask it again.
+        app.pr.lock().unwrap().az_off.remove(&format!("{} {}", side_key(wt), repo.organization().unwrap_or_default()));
+    }
+    Ok(url)
 }
 
 /// Pushes the task's branch and opens a pull request in each repository where it has commits.
 /// Answers one line per repository: its folder, a tab, then what `gh` printed (the address).
-fn pr_multi(project: &Project, task: &Task) -> CmdResult<String> {
+fn pr_multi(app: &App, project: &Project, task: &Task) -> CmdResult<String> {
     let mut lines = Vec::new();
     for r in tasks::task_repos(project, task) {
         let branch = if task.in_project { git::current_branch(&r.wt).unwrap_or_default() } else { task.branch.clone() };
@@ -1589,7 +1632,7 @@ fn pr_multi(project: &Project, task: &Task) -> CmdResult<String> {
         if ahead == 0 {
             continue;
         }
-        let out = match open_pull(&r.wt, &branch, &r.base) {
+        let out = match open_pull(app, &r.wt, &branch, &r.base, task) {
             Ok(out) => out,
             // Opened before (the repository had commits then, and has new ones now): the push
             // went through, and that pull request carries them.
@@ -1608,7 +1651,7 @@ fn pr_multi(project: &Project, task: &Task) -> CmdResult<String> {
 async fn task_pr(app: State<'_, App>, task_id: String) -> CmdResult<String> {
     let (project, task) = app.started_task(&task_id)?;
     if tasks::multi_task(&project, &task) {
-        let out = pr_multi(&project, &task)?;
+        let out = pr_multi(&app, &project, &task)?;
         app.pr.lock().unwrap().none_found.remove(&task_id);
         return Ok(out);
     }
@@ -1617,7 +1660,7 @@ async fn task_pr(app: State<'_, App>, task_id: String) -> CmdResult<String> {
     if branch == project.base_branch {
         return Err(format!("a pasta está na {branch}, a branch principal: não há pull request para abrir").into());
     }
-    let out = open_pull(&task_location(&project, &task), &branch, &project.base_branch).map_err(err)?;
+    let out = open_pull(&app, &task_location(&project, &task), &branch, &project.base_branch, &task).map_err(err)?;
     // The card may show the new pull request at the next refresh, not ten minutes from now.
     app.pr.lock().unwrap().none_found.remove(&task_id);
     Ok(out)

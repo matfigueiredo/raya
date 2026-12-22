@@ -96,6 +96,50 @@ pub fn run_env(loc: &Location, program: &str, args: &[&str], env: &[(&str, &str)
     finish(out, &what)
 }
 
+/// Like `run_env`, for a program that may get stuck: stopped, with an error, after `limit`.
+pub fn run_limited(loc: &Location, program: &str, args: &[&str], env: &[(&str, &str)], limit: std::time::Duration) -> Result<String> {
+    use std::io::Read;
+    use std::process::Stdio;
+    let mut cmd = match loc {
+        Location::Windows { path } | Location::Local { path } => {
+            let mut cmd = hidden(Command::new(program));
+            cmd.args(args).current_dir(path).envs(env.iter().copied());
+            cmd
+        }
+        Location::Wsl { distro, path } => {
+            let mut cmd = hidden(Command::new("wsl.exe"));
+            cmd.args(["-d", distro, "--cd", path, "--exec", "env"]);
+            cmd.args(env.iter().map(|(k, v)| format!("{k}={v}")));
+            cmd.arg(program).args(args);
+            cmd
+        }
+    };
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    // Read aside: a process left behind may keep the pipes open after the program is stopped.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (mut stdout, mut stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    std::thread::spawn(move || {
+        let errors = std::thread::spawn(move || {
+            let mut text = Vec::new();
+            let _ = stderr.read_to_end(&mut text);
+            text
+        });
+        let mut out = Vec::new();
+        let _ = stdout.read_to_end(&mut out);
+        let _ = tx.send((out, errors.join().unwrap_or_default()));
+    });
+    let Ok((stdout, stderr)) = rx.recv_timeout(limit) else {
+        // A .cmd runs its program as a child of its own: the whole family goes.
+        #[cfg(windows)]
+        let _ = hidden(Command::new("taskkill.exe")).args(["/T", "/F", "/PID", &child.id().to_string()]).output();
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(anyhow!("{program} did not answer in time"));
+    };
+    let status = child.wait()?;
+    finish(Output { status, stdout, stderr }, program)
+}
+
 /// Runs a small `sh -c` script on a POSIX side (a WSL distro, or this Linux machine).
 /// Extra values arrive as "$1", "$2"...
 pub fn sh(loc: &Location, script: &str, args: &[&str]) -> Result<String> {
@@ -406,6 +450,21 @@ mod tests {
         }
         // The machine's PATH is always in the registry, read as Unicode.
         assert!(env_from_registry(false, "Path").is_some_and(|v| v.to_lowercase().contains("system32")));
+    }
+
+    #[test]
+    fn stops_what_does_not_answer() {
+        let path = local_home();
+        let started = std::time::Instant::now();
+        let second = std::time::Duration::from_secs(1);
+        let (loc, stuck, quick) = if cfg!(windows) {
+            (Location::Windows { path: user_home_windows() }, ("cmd.exe", vec!["/c", "ping -n 30 127.0.0.1"]), ("cmd.exe", vec!["/c", "echo ok"]))
+        } else {
+            (Location::Local { path }, ("sleep", vec!["30"]), ("echo", vec!["ok"]))
+        };
+        assert!(run_limited(&loc, stuck.0, &stuck.1, &[], second).is_err());
+        assert!(started.elapsed() < second * 15);
+        assert_eq!(run_limited(&loc, quick.0, &quick.1, &[], second * 20).unwrap(), "ok");
     }
 
     #[test]
