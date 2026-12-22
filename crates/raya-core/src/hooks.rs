@@ -346,7 +346,7 @@ pub(crate) fn copilot_dir(loc: &Location) -> Result<String> {
         Location::Wsl { distro, .. } => {
             static DIRS: OncePerDistro = OncePerDistro::new();
             let dir = DIRS.get(distro, || {
-                let dir = wsl_sh("Copilot folder", distro, r#"printf %s "${COPILOT_HOME:-$HOME/.copilot}""#, &[])?;
+                let dir = wsl_sh(distro, r#"printf %s "${COPILOT_HOME:-$HOME/.copilot}""#, &[])?;
                 if dir.starts_with('/') { Ok(dir) } else { Err(anyhow!("no Copilot folder in {distro}")) }
             })?;
             wsl_unc(distro, &dir)

@@ -108,7 +108,7 @@ pub fn sub_repos(loc: &Location) -> Option<Vec<SubRepo>> {
         }
         Location::Local { .. } => {
             let script = r#"cd "$1" || exit 3; for d in */; do d=${d%/}; case "$d" in node_modules|'*') continue;; esac; [ -e "$d/.git" ] || continue; b=$(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null) || continue; printf '%s\t%s\n' "$d" "$b"; done; true"#;
-            crate::exec::sh("find repositories", loc, script, &[loc.path()])
+            crate::exec::sh(loc, script, &[loc.path()])
                 .ok()?
                 .lines()
                 .filter_map(|l| l.split_once('\t'))
@@ -156,7 +156,7 @@ pub fn still_repos(loc: &Location, dirs: &[String]) -> Vec<String> {
             let script = r#"cd "$1" || exit 0; shift; for d in "$@"; do [ -e "$d/.git" ] && printf '%s\n' "$d"; done; true"#;
             let mut args = vec![path.as_str()];
             args.extend(dirs.iter().map(String::as_str));
-            crate::exec::wsl_sh("find repositories", distro, script, &args).map(|out| out.lines().map(String::from).collect()).unwrap_or_else(|_| dirs.to_vec())
+            crate::exec::wsl_sh(distro, script, &args).map(|out| out.lines().map(String::from).collect()).unwrap_or_else(|_| dirs.to_vec())
         }
     }
 }

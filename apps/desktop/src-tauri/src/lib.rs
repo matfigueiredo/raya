@@ -7,7 +7,6 @@ mod voice;
 use raya_core::board;
 use raya_core::exec;
 use raya_core::git::{self, FileChange};
-use raya_core::journal;
 use raya_core::helper;
 use raya_core::hooks;
 use raya_core::store::Store;
@@ -827,7 +826,6 @@ fn spawn_terminal(
     let h = handle.clone();
     let hd = handle.clone();
     let id = term_id.to_string();
-    let entry = journal::starting(&spec.program, if task_id.is_some() { "task terminal" } else { "terminal" });
     let activity_id = if track_activity { task_id.clone() } else { None };
     if let Some(tid) = &activity_id {
         app.activity.lock().unwrap().insert(tid.clone(), Activity::new());
@@ -879,7 +877,6 @@ fn spawn_terminal(
                 let _ = on_data.send(InvokeResponseBody::Raw(bytes));
             },
             move |code| {
-                entry.ended(code.map(|c| c as i32));
                 let _ = h.emit("pty-exit", ExitEvent { id, code });
                 if let Some(task_id) = task_id {
                     let state = h.state::<App>();
@@ -900,9 +897,7 @@ fn spawn_terminal(
                 }
             },
         )
-        .map(|pid| entry.started(pid))
         .map_err(|e| {
-            entry.not_started(None);
             if let Some(tid) = &spawned_for {
                 app.activity.lock().unwrap().remove(tid);
             }
@@ -1233,14 +1228,6 @@ fn crash_report(dir: State<'_, DataDir>) -> Option<String> {
     crash::take_new(&dir.0)
 }
 
-/// How the last run ended, when it did not close normally. Told once.
-struct LastClose(Mutex<Option<journal::Unexpected>>);
-
-#[tauri::command]
-fn close_report(last: State<'_, LastClose>) -> Option<journal::Unexpected> {
-    last.0.lock().unwrap().take()
-}
-
 /// Opens an http(s) address in the default browser (links clicked in a terminal).
 #[tauri::command]
 fn open_url(url: String) -> CmdResult<()> {
@@ -1301,18 +1288,7 @@ fn pty_shown(app: State<'_, App>, id: String, bytes: usize) {
 
 #[tauri::command]
 fn pty_kill(app: State<'_, App>, id: String) -> CmdResult<()> {
-    if let Some(pid) = app.pty.pid(&id) {
-        journal::killing("terminal closed", Some(pid));
-    }
     app.pty.kill(&id).map_err(err)
-}
-
-/// Ends every terminal, each one written down first.
-fn end_terminals(pty: &PtyManager, why: &'static str) {
-    for pid in pty.pids() {
-        journal::killing(why, Some(pid));
-    }
-    pty.kill_all();
 }
 
 fn task_location(project: &Project, task: &Task) -> Location {
@@ -1767,16 +1743,7 @@ async fn update_check(handle: AppHandle, pending: State<'_, PendingUpdate>) -> C
         return Ok(None);
     }
     // Always the address built into the app (https://useraya.io/updates/latest.json).
-    let closing = handle.clone();
-    let update = handle
-        .updater_builder()
-        // On Windows the installer starts and Raya leaves right after this, without the usual
-        // exit event.
-        .on_before_exit(move || {
-            journal::close("update");
-            closing.cleanup_before_exit();
-        })
-        .build().map_err(err)?.check().await.map_err(err)?;
+    let update = handle.updater_builder().build().map_err(err)?.check().await.map_err(err)?;
     let info = update.as_ref().map(|u| UpdateInfo { version: u.version.clone(), notes: u.body.clone().unwrap_or_default() });
     *pending.0.lock().unwrap() = update;
     Ok(info)
@@ -1803,11 +1770,7 @@ async fn update_install(
             },
         )
         .await
-        .map_err(|e| {
-            journal::still_open();
-            err(e)
-        })?;
-    journal::close("update");
+        .map_err(err)?;
     handle.restart();
 }
 
@@ -2011,9 +1974,10 @@ pub fn run() {
                 None => app.path().app_data_dir()?,
             };
             crash::install(&dir);
-            app.manage(LastClose(Mutex::new(journal::open(&dir, env!("CARGO_PKG_VERSION")))));
-            #[cfg(windows)]
-            let _ = journal::start_watcher(&dir);
+            // What 0.8.5 wrote here, before its log of processes was taken out.
+            for old in ["processes.log", "processes.old.log", "running", "last-close.txt"] {
+                let _ = std::fs::remove_file(dir.join(old));
+            }
             helper::set_programs(helper::Programs {
                 x86_64: include_bytes!(concat!(env!("OUT_DIR"), "/raya-git-helper-x86_64")),
                 aarch64: include_bytes!(concat!(env!("OUT_DIR"), "/raya-git-helper-aarch64")),
@@ -2053,7 +2017,7 @@ pub fn run() {
         .on_page_load(|webview, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
                 if let Some(app) = webview.try_state::<App>() {
-                    end_terminals(&app.pty, "page loaded again");
+                    app.pty.kill_all();
                 }
             }
         })
@@ -2115,7 +2079,6 @@ pub fn run() {
             md::md_rename,
             md::md_discard_if_empty,
             crash_report,
-            close_report,
             task_rename,
             task_new_file,
             set_language
@@ -2124,9 +2087,8 @@ pub fn run() {
         .expect("error while building Raya")
         .run(|handle, event| {
             if let tauri::RunEvent::Exit = event {
-                end_terminals(&handle.state::<App>().pty, "Raya closing");
+                handle.state::<App>().pty.kill_all();
                 helper::close_all();
-                journal::close("Raya closing");
             }
         });
 }
