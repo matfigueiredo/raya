@@ -29,6 +29,26 @@ Antigravity, Gemini CLI, OpenCode, GitHub Copilot) inside it, and learns the age
 
 All WSL commands use `wsl.exe --exec` so arguments reach Linux as-is, without being re-parsed by a shell.
 
+### Reading git inside WSL
+
+Looking at a repository (changes, diff, branches, where a task stands against its base) does not start a `wsl.exe` each
+time. The first look puts `raya-git-helper` in `~/.raya/bin` of the distro and starts it:
+`wsl.exe -d <distro> --exec ~/.raya/bin/raya-git-helper --serve`. It stays open and answers over stdin and stdout.
+Everything that changes a repository (worktrees, merge, push) and the terminals still use `wsl.exe` directly.
+
+- **Closed list of operations** (`Ask` in `crates/raya-git-helper/src/lib.rs`), arguments apart, a version in the first
+  message. No shell text, no port; it runs only `git`, and only to read (`GIT_OPTIONAL_LOCKS=0`).
+- **Four requests at a time**, 30 s each. git is asked to leave, then killed, when time is up or nobody waits anymore
+  (another card was picked). Equal requests on their way share one answer.
+- **If it ends**, the next look starts it again, after 1, 4 and 15 s. Then it stays off until Raya is opened again and
+  the panel says why.
+- **It ends with Raya**, however Raya ends: its stdin closes.
+- It is a static Linux program (x86-64 and ARM64, about 0.5 MB each) built by `apps/desktop/src-tauri/build.rs` and
+  carried inside the Windows app. A binary instead of a `sh` script because ending git with its children, limits and
+  several requests at once are plain in Rust and fragile in `sh`.
+
+Projects on Windows and Linux folders run `git` directly, as always.
+
 ## A task's life
 
 1. **Create** (New task dialog): `git worktree add -b <branch> <dir> <base>` on the right side, copy `.env*` from
@@ -89,6 +109,7 @@ raya/
 │  └─ site/             Static landing page (EN/PT)
 ├─ crates/
 │  ├─ raya-core/        projects, tasks, board, JSON store, git, WSL bridge, launch commands, agent hooks
+│  ├─ raya-git-helper/  reads git inside WSL for the Windows app
 │  └─ raya-pty/         terminals (ConPTY on Windows, native PTY on Linux)
 └─ docs/
 ```
@@ -108,6 +129,19 @@ Logic lives in the crates, outside the Tauri shell, so it can be tested without 
   well under 1% of one core. Every feature is measured before and after.
 - If real use lands far above that, the next step is drawing terminals in Rust (wgpu) and keeping the WebView
   for panels only. Measure first.
+
+## When Raya stops on its own
+
+Every process Raya starts is written to `processes.log` in the data folder (two files of 256 KB at most): a line
+before it is created, one with its process id, one with its exit code and duration. Arguments, paths, prompts and
+environment variables are never written, only the program's file name and a fixed name for what it was for. Raya's own
+kills are written too.
+
+A `running` file is there while Raya runs and goes away on a normal close, an update or a Windows shutdown. Found at
+the next start, it means Raya was ended: the last lines go to `last-close.txt` and the window says so once. On Windows
+a watcher (`raya-desktop.exe --watch <pid> <data folder>`) waits for Raya to end, writes the exact time and exit code
+and ends too. If it is ended together with Raya, the log alone still says what came last. Nothing is sent anywhere.
+The code is in `crates/raya-core/src/journal.rs`.
 
 ## Known risks
 

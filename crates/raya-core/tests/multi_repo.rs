@@ -4,6 +4,7 @@
 
 use raya_core::exec;
 use raya_core::git;
+use raya_core::helper::Cancel;
 use raya_core::model::{Agent, AppState, Location, Project, SubRepo};
 use raya_core::tasks::{self, NewTask};
 use std::path::Path;
@@ -100,11 +101,11 @@ fn a_folder_of_repositories() {
     std::fs::write(wt.join("front").join("a.txt"), "one\ntwo\n").unwrap();
     let front = tasks::task_repos(&project, &task).into_iter().find(|r| r.dir == "front").unwrap();
     assert_eq!(front.base, "main");
-    let changes = git::changes(&front.wt, &front.base).unwrap();
+    let changes = git::changes(&front.wt, &front.base, &Cancel::default()).unwrap();
     assert!(changes.iter().any(|c| c.path == "a.txt" && c.added == Some(1)));
     git(&front.wt, &["commit", "-qam", "two"]);
     assert_eq!(git::ahead(&front.wt, &front.base).unwrap(), 1);
-    let diff = git::diff_in(&front.wt, &front.base, "front/").unwrap();
+    let diff = git::diff_many(&loc, &[("front".into(), front.wt.path().into(), front.base.clone())], &Cancel::default()).unwrap();
     assert!(diff.contains("a/front/a.txt") && diff.contains("b/front/a.txt"), "{diff}");
     let back = tasks::task_repos(&project, &task).into_iter().find(|r| r.dir == "back").unwrap();
     assert_eq!((back.base.as_str(), git::ahead(&back.wt, &back.base).unwrap()), ("dev", 0));

@@ -39,6 +39,10 @@ if (-not $env:LIBCLANG_PATH) {
   $env:LIBCLANG_PATH = "$env:ProgramFiles\LLVM\bin"
 }
 
+# The git helper the app puts inside WSL is built for Linux along with the app.
+rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+if ($LASTEXITCODE -ne 0) { throw "could not add the Linux targets for the git helper" }
+
 Push-Location $desktop
 try { npx tauri build } finally { Pop-Location }
 if ($LASTEXITCODE -ne 0) { throw "tauri build failed: nothing was released" }

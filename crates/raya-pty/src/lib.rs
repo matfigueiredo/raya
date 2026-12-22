@@ -64,6 +64,7 @@ struct Session {
     /// Shared so a write does not hold the map of every terminal while it waits on this one.
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
+    pid: Option<u32>,
     flow: Arc<Flow>,
 }
 
@@ -89,8 +90,8 @@ impl PtyManager {
 
     /// Starts `spec` in a new terminal. `on_data` gets raw output bytes as they arrive, and
     /// whoever shows them says so with `shown`, or reading stops at `MAX_UNSHOWN`;
-    /// `on_exit` gets the exit code once the process ends.
-    pub fn spawn<D, E>(&self, id: &str, spec: SpawnSpec, on_data: D, on_exit: E) -> Result<()>
+    /// `on_exit` gets the exit code once the process ends. Returns the process id.
+    pub fn spawn<D, E>(&self, id: &str, spec: SpawnSpec, on_data: D, on_exit: E) -> Result<Option<u32>>
     where
         D: Fn(Vec<u8>) + Send + 'static,
         E: FnOnce(Option<u32>) + Send + 'static,
@@ -127,12 +128,13 @@ impl PtyManager {
         #[cfg(not(unix))]
         let mut reader = pair.master.try_clone_reader()?;
         let writer = pair.master.take_writer()?;
+        let pid = child.process_id();
         let killer = child.clone_killer();
         let flow = Arc::new(Flow::default());
 
         {
             let mut map = self.sessions.lock().unwrap();
-            map.insert(id.to_string(), Session { master: pair.master, writer: Arc::new(Mutex::new(writer)), killer, flow: flow.clone() });
+            map.insert(id.to_string(), Session { master: pair.master, writer: Arc::new(Mutex::new(writer)), killer, pid, flow: flow.clone() });
             // Closed while it was starting (the check above came before the kill): it ends now,
             // instead of running with no tab.
             if self.cancelled.lock().unwrap().remove(id) {
@@ -172,7 +174,7 @@ impl PtyManager {
             drop(gone);
             on_exit(code);
         })?;
-        Ok(())
+        Ok(pid)
     }
 
     pub fn write(&self, id: &str, data: &[u8]) -> Result<()> {
@@ -219,6 +221,16 @@ impl PtyManager {
 
     pub fn is_open(&self, id: &str) -> bool {
         self.sessions.lock().unwrap().contains_key(id)
+    }
+
+    /// The process id of an open terminal's program.
+    pub fn pid(&self, id: &str) -> Option<u32> {
+        self.sessions.lock().unwrap().get(id)?.pid
+    }
+
+    /// The process ids of every open terminal's program.
+    pub fn pids(&self) -> Vec<u32> {
+        self.sessions.lock().unwrap().values().filter_map(|s| s.pid).collect()
     }
 
     pub fn kill_all(&self) {

@@ -33,7 +33,10 @@ jobs:
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
 
+      # The Linux targets are for the git helper the app puts inside WSL.
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
 
       - uses: Swatinem/rust-cache@v2
 
@@ -64,6 +67,28 @@ jobs:
           $dlls
           $missing = $dlls | Where-Object { $_ -match '^(msvcp|vcruntime|concrt|vcomp)\d*' }
           if ($missing) { throw "raya-desktop.exe needs $($missing -join ', ')" }
+
+      - name: Check that an end from outside is written down
+        shell: pwsh
+        run: |
+          $env:RAYA_DATA_DIR = Join-Path $env:RUNNER_TEMP "raya-ended"
+          $log = Join-Path $env:RAYA_DATA_DIR "processes.log"
+          $raya = Start-Process target\release\raya-desktop.exe -PassThru
+          Start-Sleep 15
+          Get-Process raya-desktop | Format-Table Id, @{ n = "MB"; e = { [math]::Round($_.PrivateMemorySize64 / 1MB, 1) } }
+          if (@(Get-Process raya-desktop).Count -ne 2) { throw "expected Raya and its watcher" }
+          Stop-Process -Id $raya.Id -Force
+          Start-Sleep 3
+          Get-Content $log
+          if (-not (Select-String -Path $log -Pattern "exit   raya  pid=$($raya.Id)  code=")) { throw "the watcher wrote nothing" }
+          if (Get-Process raya-desktop -ErrorAction SilentlyContinue) { throw "the watcher stayed behind" }
+          $again = Start-Process target\release\raya-desktop.exe -PassThru
+          Start-Sleep 8
+          Get-Content (Join-Path $env:RAYA_DATA_DIR "last-close.txt")
+          # Closing the window is a normal close: nothing to report the next time.
+          $null = $again.CloseMainWindow()
+          if (-not $again.WaitForExit(15000)) { throw "Raya did not close" }
+          if (Test-Path (Join-Path $env:RAYA_DATA_DIR "running")) { throw "a normal close was not noted" }
 
       - name: Upload installer
         id: upload-unsigned

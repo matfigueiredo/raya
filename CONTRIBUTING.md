@@ -35,7 +35,8 @@ keeps its footprint small is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#stay
 ## Build from source
 
 **Windows**: Rust (stable, MSVC), Node 20+, Visual Studio Build Tools (C++, with CMake), LLVM
-(`winget install LLVM.LLVM`, for the speech-to-text bindings) and WebView2, which ships with Windows 11.
+(`winget install LLVM.LLVM`, for the speech-to-text bindings) and WebView2, which ships with Windows 11. The app also
+builds its git helper for Linux: `rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl`.
 
 **Linux** (Debian or Ubuntu): Rust (stable), Node 20+ and
 
@@ -95,8 +96,9 @@ cd ../..
 cargo test --workspace             # on Windows, `cargo test -p raya-core` is the part CI runs
 ```
 
-The WSL round trip is not part of CI. If you touch the WSL bridge, run it against a WSL distro with git:
-`cargo test -p raya-core --test wsl_smoke -- --ignored --nocapture`.
+If you touch the WSL bridge or the git helper, run `./scripts/wsl-test.ps1` against a WSL distro with git. It also
+prints how long the changes panel takes and how many `wsl.exe` it costs, before and after the helper
+(`-Only wsl_measure -Repo /home/you/project` measures on a repository of yours).
 
 Keep pull requests focused on one change, and say in the description what you tested and, if it applies, the
 before and after numbers from `scripts/measure.ps1`.

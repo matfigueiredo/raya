@@ -2,9 +2,41 @@
 //! and on Linux).
 
 use crate::exec::{folder_exists, run, run_env};
+use crate::helper::{self, Cancel, Trouble};
 use crate::model::{Location, SubRepo};
 use anyhow::{anyhow, Result};
+use raya_git_helper::{Ask, Fail};
 use serde::Serialize;
+
+/// Asks the helper inside a distro one thing whose answer is one text.
+fn ask(distro: &str, ask: Ask) -> Result<String> {
+    let path = ask.path().to_string();
+    helper::of(distro).ask(ask).map(one_text).map_err(|t| trouble(t, &path))
+}
+
+fn one_text(answer: Vec<Vec<u8>>) -> String {
+    answer.first().map(|t| String::from_utf8_lossy(t).trim_end().to_string()).unwrap_or_default()
+}
+
+/// What to tell the user when the helper has no answer.
+fn trouble(t: Trouble, path: &str) -> anyhow::Error {
+    match t {
+        Trouble::Off(why) => anyhow!(why),
+        Trouble::Failed(Fail::Gone, _) => gone(path),
+        Trouble::Failed(Fail::NotARepository, _) => not_a_repository(path),
+        Trouble::Failed(Fail::TimedOut, _) => anyhow!("o git demorou demais em {path} e foi interrompido. Tente de novo"),
+        Trouble::Failed(Fail::Cancelled, _) => anyhow!("consulta cancelada"),
+        Trouble::Failed(Fail::Refused | Fail::Git, said) => anyhow!("git failed: {said}"),
+    }
+}
+
+fn gone(path: &str) -> anyhow::Error {
+    anyhow!("a pasta desta tarefa não existe mais ({path}). Apague a tarefa para tirá-la da lista")
+}
+
+fn not_a_repository(path: &str) -> anyhow::Error {
+    anyhow!("a pasta desta tarefa não é mais um repositório git ({path})")
+}
 
 pub struct RepoInfo {
     pub toplevel: String,
@@ -12,9 +44,13 @@ pub struct RepoInfo {
 }
 
 pub fn repo_info(loc: &Location) -> Result<RepoInfo> {
-    let toplevel = run(loc, "git", &["rev-parse", "--show-toplevel"])
+    let toplevel = match loc {
+        Location::Wsl { distro, path } => ask(distro, Ask::TopLevel { path: path.clone() }),
+        _ => run(loc, "git", &["rev-parse", "--show-toplevel"]),
+    };
+    let toplevel = toplevel
         .map_err(|_| anyhow!("esta pasta não é um repositório git"))?;
-    let mut branch = run(loc, "git", &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_else(|_| "main".into());
+    let mut branch = head(loc).unwrap_or_else(|_| "main".into());
     // No branch checked out (a tag, the middle of a rebase): "HEAD" is not a base tasks can
     // start from or merge into. The repository's main branch is, when it can be told.
     if branch.trim() == "HEAD" {
@@ -40,9 +76,17 @@ fn default_branch(loc: &Location) -> Option<String> {
     remote.or_else(|| ["main", "master"].into_iter().find(|b| branch_exists(loc, b)).map(String::from))
 }
 
+/// The branch checked out in a folder, as git says it ("HEAD": none).
+fn head(loc: &Location) -> Result<String> {
+    match loc {
+        Location::Wsl { distro, path } => ask(distro, Ask::CurrentBranch { path: path.clone() }),
+        _ => run(loc, "git", &["rev-parse", "--abbrev-ref", "HEAD"]),
+    }
+}
+
 /// The branch checked out in a folder right now.
 pub fn current_branch(loc: &Location) -> Result<String> {
-    let b = run(loc, "git", &["rev-parse", "--abbrev-ref", "HEAD"])?;
+    let b = head(loc)?;
     let b = b.trim().to_string();
     if b.is_empty() || b == "HEAD" {
         return Err(anyhow!("a pasta do projeto não está em nenhuma branch agora (HEAD solto). Faça checkout de uma branch e tente de novo"));
@@ -53,13 +97,18 @@ pub fn current_branch(loc: &Location) -> Result<String> {
 /// Repositories directly inside a folder that is not one itself (`front/`, `back/`…), each with
 /// the branch checked out there. Only one level down; hidden folders and `node_modules` are
 /// skipped, and so are repositories with no commit yet or no branch checked out. Sorted by
-/// name. One `wsl.exe` for the whole look on WSL. None: the folder could not be read (WSL
+/// name. None: the folder could not be read (WSL
 /// starting, say), which is not the same as "no repositories".
 pub fn sub_repos(loc: &Location) -> Option<Vec<SubRepo>> {
     let mut found: Vec<SubRepo> = match loc {
-        Location::Wsl { .. } | Location::Local { .. } => {
+        Location::Wsl { distro, path } => {
+            let text = ask(distro, Ask::SubRepos { path: path.clone() }).ok()?;
+            let line = |l: &str| l.split_once('\t').map(|(d, b)| SubRepo { dir: d.to_string(), base_branch: b.trim().to_string() });
+            text.lines().filter_map(line).collect()
+        }
+        Location::Local { .. } => {
             let script = r#"cd "$1" || exit 3; for d in */; do d=${d%/}; case "$d" in node_modules|'*') continue;; esac; [ -e "$d/.git" ] || continue; b=$(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null) || continue; printf '%s\t%s\n' "$d" "$b"; done; true"#;
-            crate::exec::sh(loc, script, &[loc.path()])
+            crate::exec::sh("find repositories", loc, script, &[loc.path()])
                 .ok()?
                 .lines()
                 .filter_map(|l| l.split_once('\t'))
@@ -107,61 +156,67 @@ pub fn still_repos(loc: &Location, dirs: &[String]) -> Vec<String> {
             let script = r#"cd "$1" || exit 0; shift; for d in "$@"; do [ -e "$d/.git" ] && printf '%s\n' "$d"; done; true"#;
             let mut args = vec![path.as_str()];
             args.extend(dirs.iter().map(String::as_str));
-            crate::exec::wsl_sh(distro, script, &args).map(|out| out.lines().map(String::from).collect()).unwrap_or_else(|_| dirs.to_vec())
+            crate::exec::wsl_sh("find repositories", distro, script, &args).map(|out| out.lines().map(String::from).collect()).unwrap_or_else(|_| dirs.to_vec())
         }
     }
 }
 
-/// Every change of several checkouts at once (in a folder that groups repositories): one
-/// shell for all of them on WSL and Linux, instead of five git runs per repository. Each
-/// entry: (repository folder name, checkout path, base branch). A checkout that cannot be read
-/// is left out.
-pub fn changes_many(loc: &Location, repos: &[(String, String, String)]) -> Vec<FileChange> {
+/// What a look at several checkouts found.
+#[derive(Debug, Default)]
+pub struct Look {
+    pub files: Vec<FileChange>,
+    /// The repositories that could not be read, and why.
+    pub failed: Vec<(String, String)>,
+}
+
+/// Every change of several checkouts at once (in a folder that groups repositories). Each
+/// entry: (repository folder name, checkout path, base branch). On WSL they are read side by
+/// side, so one that is slow does not hold the others. An error: none could be read.
+pub fn changes_many(loc: &Location, repos: &[(String, String, String)], cancel: &Cancel) -> Result<Look> {
+    let answers: Vec<Result<Vec<FileChange>>> = match loc {
+        Location::Wsl { distro, .. } => {
+            let asks = repos.iter().map(|(_, path, base)| Ask::Changes { path: path.clone(), base: base.clone() }).collect();
+            let answers = helper::of(distro).ask_all(asks, cancel);
+            answers.into_iter().zip(repos).map(|(a, (_, path, _))| a.map(changes_read).map_err(|t| trouble(t, path))).collect()
+        }
+        _ => repos.iter().map(|(_, path, base)| changes(&loc.with_path(path.clone()), base, cancel)).collect(),
+    };
+    let mut look = Look::default();
+    let mut first = None;
+    for (answer, (dir, ..)) in answers.into_iter().zip(repos) {
+        match answer {
+            Ok(list) => look.files.extend(list.into_iter().map(|c| FileChange { repo: Some(dir.clone()), ..c })),
+            Err(e) => {
+                look.failed.push((dir.clone(), e.to_string()));
+                first.get_or_insert(e);
+            }
+        }
+    }
+    match first {
+        Some(e) if look.failed.len() == repos.len() => Err(e),
+        _ => Ok(look),
+    }
+}
+
+/// The two texts of `Ask::Changes`.
+fn changes_read(answer: Vec<Vec<u8>>) -> Vec<FileChange> {
+    let text = |i: usize| answer.get(i).map(|t| String::from_utf8_lossy(t).to_string()).unwrap_or_default();
+    files_changed(&text(0), &text(1))
+}
+
+/// `git diff --numstat` and `git status --porcelain=v1` (of which only the untracked files
+/// are taken) as one list.
+fn files_changed(numstat: &str, status: &str) -> Vec<FileChange> {
     let mut files = Vec::new();
-    match loc {
-        Location::Windows { .. } => {
-            for (dir, wt, base) in repos {
-                if let Ok(list) = changes(&loc.with_path(wt.clone()), base) {
-                    files.extend(list.into_iter().map(|c| FileChange { repo: Some(dir.clone()), ..c }));
-                }
-            }
+    for line in numstat.lines() {
+        let mut parts = line.splitn(3, '\t');
+        if let (Some(a), Some(r), Some(p)) = (parts.next(), parts.next(), parts.next()) {
+            let kind = if a == "-" { "binary" } else { "changed" };
+            files.push(FileChange { path: shown_path(p), added: a.parse().ok(), removed: r.parse().ok(), kind: kind.into(), repo: None });
         }
-        Location::Wsl { .. } | Location::Local { .. } => {
-            // Per repository: a line "@raya repo <dir>", its numstat lines, a line "@raya new",
-            // then its `git status` lines (the untracked ones are kept). Plain-text markers only:
-            // security agents on company machines kill the process tree of a script that prints
-            // octal escapes (`printf '\036'`), a pattern malware uses to hide commands. Neither a
-            // numstat line ("1\t2\tpath") nor a status line ("?? path") can start with "@raya ".
-            let script = r#"while [ $# -ge 3 ]; do d=$1; w=$2; b=$3; shift 3; git -C "$w" rev-parse --is-inside-work-tree >/dev/null 2>&1 || continue; mb=$(git -C "$w" merge-base "$b" HEAD 2>/dev/null) || mb=$b; echo "@raya repo $d"; git -C "$w" -c core.quotepath=off diff --numstat "$mb" 2>/dev/null; echo "@raya new"; git -C "$w" -c core.quotepath=off status --porcelain=v1 -uall 2>/dev/null; done; true"#;
-            let args: Vec<&str> = repos.iter().flat_map(|(d, w, b)| [d.as_str(), w.as_str(), b.as_str()]).collect();
-            let Ok(out) = crate::exec::sh(loc, script, &args) else { return files };
-            let (mut dir, mut untracked) = (String::new(), false);
-            for line in out.lines() {
-                if let Some(d) = line.strip_prefix("@raya repo ") {
-                    dir = d.to_string();
-                    untracked = false;
-                } else if line == "@raya new" {
-                    untracked = true;
-                } else if dir.is_empty() || line.is_empty() {
-                    continue;
-                } else if untracked {
-                    if let Some(p) = line.strip_prefix("?? ") {
-                        files.push(FileChange { path: shown_path(p), added: None, removed: None, kind: "new".into(), repo: Some(dir.clone()) });
-                    }
-                } else {
-                    let mut parts = line.splitn(3, '\t');
-                    if let (Some(a), Some(r), Some(p)) = (parts.next(), parts.next(), parts.next()) {
-                        files.push(FileChange {
-                            path: shown_path(p),
-                            added: a.parse().ok(),
-                            removed: r.parse().ok(),
-                            kind: if a == "-" { "binary".into() } else { "changed".into() },
-                            repo: Some(dir.clone()),
-                        });
-                    }
-                }
-            }
-        }
+    }
+    for p in status.lines().filter_map(|l| l.strip_prefix("?? ")) {
+        files.push(FileChange { path: shown_path(p), added: None, removed: None, kind: "new".into(), repo: None });
     }
     files
 }
@@ -226,7 +281,10 @@ pub fn worktree_checkout(repo: &Location, branch: &str, worktree: &str) -> Resul
 
 /// Local branches, most recently used first.
 pub fn branches(repo: &Location) -> Result<Vec<String>> {
-    let out = run(repo, "git", &["branch", "--sort=-committerdate", "--format=%(refname:short)"])?;
+    let out = match repo {
+        Location::Wsl { distro, path } => ask(distro, Ask::Branches { path: path.clone() })?,
+        _ => run(repo, "git", &["branch", "--sort=-committerdate", "--format=%(refname:short)"])?,
+    };
     // "(HEAD detached at abc123)" is listed too when no branch is checked out: not a branch.
     Ok(out.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('(')).map(String::from).collect())
 }
@@ -261,13 +319,13 @@ pub struct FileChange {
 fn ensure_worktree(wt: &Location) -> Result<()> {
     let path = wt.path();
     if crate::exec::folder_gone(wt) {
-        return Err(anyhow!("a pasta desta tarefa não existe mais ({path}). Apague a tarefa para tirá-la da lista"));
+        return Err(gone(path));
     }
     if !folder_exists(wt) {
         return Err(anyhow!("não deu para acessar a pasta desta tarefa agora ({path}). O WSL pode estar parado ou iniciando: tente de novo"));
     }
     run(wt, "git", &["rev-parse", "--is-inside-work-tree"])
-        .map_err(|_| anyhow!("a pasta desta tarefa não é mais um repositório git ({path})"))?;
+        .map_err(|_| not_a_repository(path))?;
     Ok(())
 }
 
@@ -276,45 +334,67 @@ fn merge_base(wt: &Location, base: &str) -> String {
 }
 
 /// Everything the task changed compared with where it started: commits plus uncommitted work.
-pub fn changes(wt: &Location, base: &str) -> Result<Vec<FileChange>> {
+pub fn changes(wt: &Location, base: &str, cancel: &Cancel) -> Result<Vec<FileChange>> {
+    if let Location::Wsl { distro, path } = wt {
+        let asked = helper::of(distro).ask_all(vec![Ask::Changes { path: path.clone(), base: base.into() }], cancel);
+        return asked.into_iter().next().unwrap().map(changes_read).map_err(|t| trouble(t, path));
+    }
     ensure_worktree(wt)?;
     let mb = merge_base(wt, base);
-    let mut files = Vec::new();
-    for line in run(wt, "git", &["-c", "core.quotepath=off", "diff", "--numstat", &mb])?.lines() {
-        let mut parts = line.splitn(3, '\t');
-        let (a, r, p) = (parts.next(), parts.next(), parts.next());
-        if let (Some(a), Some(r), Some(p)) = (a, r, p) {
-            let binary = a == "-";
-            files.push(FileChange {
-                path: shown_path(p),
-                added: a.parse().ok(),
-                removed: r.parse().ok(),
-                kind: if binary { "binary".into() } else { "changed".into() },
-                repo: None,
-            });
-        }
-    }
-    for line in run(wt, "git", &["-c", "core.quotepath=off", "status", "--porcelain=v1", "-uall"])?.lines() {
-        if let Some(p) = line.strip_prefix("?? ") {
-            files.push(FileChange { path: shown_path(p), added: None, removed: None, kind: "new".into(), repo: None });
-        }
-    }
-    Ok(files)
+    let numstat = run(wt, "git", &["-c", "core.quotepath=off", "diff", "--numstat", &mb])?;
+    let status = run(wt, "git", &["-c", "core.quotepath=off", "status", "--porcelain=v1", "-uall"])?;
+    Ok(files_changed(&numstat, &status))
 }
 
-pub fn diff(wt: &Location, base: &str) -> Result<String> {
-    diff_in(wt, base, "")
+pub fn diff(wt: &Location, base: &str, cancel: &Cancel) -> Result<String> {
+    diff_many(wt, &[(String::new(), wt.path().to_string(), base.to_string())], cancel)
 }
 
-/// The diff with `prefix` (a repository's folder, like "front/") in front of every path, so the
-/// diffs of several repositories read as one.
-pub fn diff_in(wt: &Location, base: &str, prefix: &str) -> Result<String> {
+/// The diffs of several checkouts as one text. Each entry: (repository folder name, checkout
+/// path, base branch); the folder name ("front") goes in front of every path. A repository that
+/// cannot be read is named at the end. An error: none could be read.
+pub fn diff_many(loc: &Location, repos: &[(String, String, String)], cancel: &Cancel) -> Result<String> {
+    let prefix = |dir: &str| if dir.is_empty() { String::new() } else { format!("{dir}/") };
+    let answers: Vec<Result<String>> = match loc {
+        Location::Wsl { distro, .. } => {
+            let ask = |(dir, path, base): &(String, String, String)| Ask::Diff { path: path.clone(), base: base.clone(), prefix: prefix(dir) };
+            let answers = helper::of(distro).ask_all(repos.iter().map(ask).collect(), cancel);
+            answers.into_iter().zip(repos).map(|(a, (_, path, _))| a.map(one_text).map_err(|t| trouble(t, path))).collect()
+        }
+        _ => repos.iter().map(|(dir, path, base)| diff_in(&loc.with_path(path.clone()), base, &prefix(dir))).collect(),
+    };
+    let (mut text, mut notes, mut first, mut failed) = (String::new(), String::new(), None, 0);
+    for (answer, (dir, ..)) in answers.into_iter().zip(repos) {
+        match answer {
+            Ok(d) if d.is_empty() => {}
+            Ok(mut d) => {
+                cut_diff(&mut d);
+                text.push_str(&d);
+                if !text.ends_with('\n') {
+                    text.push('\n');
+                }
+            }
+            Err(e) => {
+                failed += 1;
+                notes.push_str(&format!("\n… {dir}: {e}\n"));
+                first.get_or_insert(e);
+            }
+        }
+    }
+    if let Some(e) = first.filter(|_| failed == repos.len()) {
+        return Err(e);
+    }
+    cut_diff(&mut text);
+    text.push_str(&notes);
+    Ok(text)
+}
+
+/// One checkout's diff on this machine.
+fn diff_in(wt: &Location, base: &str, prefix: &str) -> Result<String> {
     ensure_worktree(wt)?;
     let mb = merge_base(wt, base);
     let (src, dst) = (format!("--src-prefix=a/{prefix}"), format!("--dst-prefix=b/{prefix}"));
-    let mut text = run(wt, "git", &["-c", "core.quotepath=off", "diff", "--no-color", &src, &dst, &mb])?;
-    cut_diff(&mut text);
-    Ok(text)
+    run(wt, "git", &["-c", "core.quotepath=off", "diff", "--no-color", &src, &dst, &mb])
 }
 
 /// A file git does not track yet, shown the way a diff would: every line added. `file` is where
@@ -394,38 +474,42 @@ pub fn on_branch(wt: &Location, branch: &str) -> Result<()> {
     Ok(())
 }
 
-/// For each branch: (commits of its own the base lacks, commits of the base it lacks). One git
-/// run per branch on Windows; one shell for all of them on Linux and WSL (a single
-/// `wsl.exe`). A branch that cannot be read is left out.
-pub fn behind(repo: &Location, base: &str, branches: &[String]) -> std::collections::HashMap<String, (u32, u32)> {
-    let mut out = std::collections::HashMap::new();
-    if branches.is_empty() {
-        return out;
+/// One repository to compare: the base and the branches.
+pub struct Compare {
+    pub repo: Location,
+    pub base: String,
+    pub branches: Vec<String>,
+}
+
+/// Each branch: (commits of its own the base lacks, commits of the base it lacks).
+pub type Counts = std::collections::HashMap<String, (u32, u32)>;
+
+/// Compares branches with their base, in several repositories of one project. One git run per
+/// branch on Windows, one shell per repository on Linux; on WSL, the helper, side by side. A
+/// branch or repository that cannot be read is left out.
+pub fn behind(all: &[Compare]) -> Vec<Counts> {
+    let read = |text: &str| -> Counts {
+        text.lines().filter_map(|l| l.rsplit_once('\t')).filter_map(|(n, b)| Some((b.to_string(), two(n)?))).collect()
+    };
+    if let Some(Compare { repo: Location::Wsl { distro, .. }, .. }) = all.first() {
+        let ask = |c: &Compare| Ask::Behind { path: c.repo.path().into(), base: c.base.clone(), branches: c.branches.clone() };
+        let answers = helper::of(distro).ask_all(all.iter().map(ask).collect(), &Cancel::default());
+        return answers.into_iter().map(|a| a.map(|t| read(&one_text(t))).unwrap_or_default()).collect();
     }
-    match repo {
-        Location::Windows { .. } => {
-            for b in branches {
-                if let Some(n) = run(repo, "git", &["rev-list", "--left-right", "--count", &format!("{b}...{base}")]).ok().and_then(|n| two(&n)) {
-                    out.insert(b.clone(), n);
-                }
-            }
+    let one = |Compare { repo, base, branches }: &Compare| -> Counts {
+        if branches.is_empty() || !folder_exists(repo) {
+            return Counts::new();
         }
-        Location::Wsl { .. } | Location::Local { .. } => {
-            let script = r#"base=$1; shift; for b in "$@"; do n=$(git rev-list --left-right --count "$b...$base" 2>/dev/null) && printf '%s\t%s\n' "$n" "$b"; done; true"#;
-            let mut args = vec!["-c", script, "raya", base];
-            args.extend(branches.iter().map(String::as_str));
-            if let Ok(text) = run(repo, "sh", &args) {
-                for line in text.lines() {
-                    if let Some((n, b)) = line.rsplit_once('\t') {
-                        if let Some(n) = two(n) {
-                            out.insert(b.to_string(), n);
-                        }
-                    }
-                }
-            }
+        if let Location::Windows { .. } = repo {
+            let count = |b: &String| run(repo, "git", &["rev-list", "--left-right", "--count", &format!("{b}...{base}")]).ok().and_then(|n| two(&n));
+            return branches.iter().filter_map(|b| Some((b.clone(), count(b)?))).collect();
         }
-    }
-    out
+        let script = r#"base=$1; shift; for b in "$@"; do n=$(git rev-list --left-right --count "$b...$base" 2>/dev/null) && printf '%s\t%s\n' "$n" "$b"; done; true"#;
+        let mut args = vec!["-c", script, "raya", base];
+        args.extend(branches.iter().map(String::as_str));
+        run(repo, "sh", &args).map(|text| read(&text)).unwrap_or_default()
+    };
+    all.iter().map(one).collect()
 }
 
 /// "3\t5" (or "3 5") → (3, 5).
@@ -437,14 +521,21 @@ fn two(text: &str) -> Option<(u32, u32)> {
     }
 }
 
-/// Whether commit `a` is already contained in `b`.
-pub fn is_ancestor(repo: &Location, a: &str, b: &str) -> bool {
-    run(repo, "git", &["merge-base", "--is-ancestor", a, b]).is_ok()
+/// Whether commit `a` is already contained in `b`. None: it could not be told.
+pub fn is_ancestor(repo: &Location, a: &str, b: &str) -> Option<bool> {
+    if let Location::Wsl { distro, path } = repo {
+        return ask(distro, Ask::IsAncestor { path: path.clone(), a: a.into(), b: b.into() }).ok().map(|said| said == "y");
+    }
+    Some(run(repo, "git", &["merge-base", "--is-ancestor", a, b]).is_ok())
 }
 
 /// The commit a branch (or any name) points to.
 pub fn commit_of(repo: &Location, name: &str) -> Option<String> {
-    run(repo, "git", &["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")])
+    let commit = match repo {
+        Location::Wsl { distro, path } => ask(distro, Ask::CommitOf { path: path.clone(), name: name.into() }),
+        _ => run(repo, "git", &["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")]),
+    };
+    commit
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
@@ -581,8 +672,12 @@ mod tests {
     fn base_moves_merges_and_conflicts() {
         let (dir, m, wt) = repo("sync");
         let git = |loc: &Location, args: &[&str]| run(loc, "git", args).unwrap();
+        let behind = |repo: &Location, branches: &[&str]| {
+            let branches = branches.iter().map(|b| b.to_string()).collect();
+            super::behind(&[Compare { repo: repo.clone(), base: "main".into(), branches }]).remove(0)
+        };
         let base_then = commit_of(&m, "main").unwrap();
-        assert_eq!(behind(&m, "main", &["task".into()]).get("task"), Some(&(0, 0)));
+        assert_eq!(behind(&m, &["task"]).get("task"), Some(&(0, 0)));
 
         // Two commits land on main: the task is two behind, and a clean merge brings them in.
         for n in ["b", "c"] {
@@ -590,17 +685,17 @@ mod tests {
             git(&m, &["add", "."]);
             git(&m, &["commit", "-qm", n]);
         }
-        assert_eq!(behind(&m, "main", &["task".into(), "nope".into()]), [("task".to_string(), (0, 2))].into());
+        assert_eq!(behind(&m, &["task", "nope"]), [("task".to_string(), (0, 2))].into());
         assert_eq!(merge_base_in(&wt, "main").unwrap(), SyncOutcome::Merged);
-        assert_eq!(behind(&m, "main", &["task".into()]).get("task"), Some(&(0, 0)));
+        assert_eq!(behind(&m, &["task"]).get("task"), Some(&(0, 0)));
 
         // The task's work reaching main: only then does it count as arrived.
         std::fs::write(std::path::Path::new(wt.path()).join("t.txt"), "t").unwrap();
         git(&wt, &["add", "."]);
         git(&wt, &["commit", "-qm", "task work"]);
-        assert!(!is_ancestor(&m, "task", "main"));
+        assert_eq!(is_ancestor(&m, "task", "main"), Some(false));
         git(&m, &["merge", "-q", "--no-edit", "task"]);
-        assert!(is_ancestor(&m, "task", "main") && !is_ancestor(&m, "task", &base_then));
+        assert_eq!((is_ancestor(&m, "task", "main"), is_ancestor(&m, "task", &base_then)), (Some(true), Some(false)));
 
         // A conflict is undone: no merge in progress, the file as it was.
         std::fs::write(std::path::Path::new(m.path()).join("a.txt"), "main side\n").unwrap();

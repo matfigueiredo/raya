@@ -1,9 +1,12 @@
 //! Running commands on the project's side: plain processes on this machine (Windows or
 //! Linux), or inside a WSL distro.
 
+use crate::journal;
 use crate::model::Location;
 use anyhow::{anyhow, Result};
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::{Command, Output};
+use std::sync::{Arc, Mutex};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -43,7 +46,7 @@ fn clip(text: &str, max: usize) -> String {
 pub fn folder_exists(loc: &Location) -> bool {
     match loc {
         Location::Windows { path } | Location::Local { path } => std::path::Path::new(path).is_dir(),
-        Location::Wsl { distro, path } => wsl_sh(distro, r#"test -d "$1""#, &[path]).is_ok(),
+        Location::Wsl { distro, path } => wsl_sh("folder check", distro, r#"test -d "$1""#, &[path]).is_ok(),
     }
 }
 
@@ -53,7 +56,32 @@ pub fn folder_exists(loc: &Location) -> bool {
 pub fn folder_gone(loc: &Location) -> bool {
     match loc {
         Location::Windows { path } | Location::Local { path } => !std::path::Path::new(path).is_dir(),
-        Location::Wsl { distro, path } => wsl_sh(distro, r#"[ -d "$1" ] && echo y || echo n"#, &[path]).is_ok_and(|out| out.trim() == "n"),
+        Location::Wsl { distro, path } => wsl_sh("folder check", distro, r#"[ -d "$1" ] && echo y || echo n"#, &[path]).is_ok_and(|out| out.trim() == "n"),
+    }
+}
+
+/// What a command is for, as the log of processes names it: only names from this list, never
+/// the arguments themselves.
+fn op_of(program: &str, args: &[&str]) -> &'static str {
+    macro_rules! known {
+        ($($name:literal),*) => {
+            // `-c name=value` comes before git's own command.
+            match args.iter().find(|a| !a.starts_with('-') && !a.contains('=')) {
+                $(Some(&$name) => concat!("git ", $name),)*
+                _ => "git",
+            }
+        };
+    }
+    match program {
+        "git" => known!(
+            "add", "branch", "checkout", "commit", "diff", "fetch", "for-each-ref", "init", "log", "merge", "merge-base", "push", "remote", "rev-list",
+            "rev-parse", "status", "symbolic-ref", "worktree"
+        ),
+        "gh" => "GitHub pull request",
+        "az" => "Azure DevOps pull request",
+        "sh" => "git behind",
+        "code" => "open VS Code",
+        _ => "other",
     }
 }
 
@@ -64,12 +92,12 @@ pub fn run(loc: &Location, program: &str, args: &[&str]) -> Result<String> {
         Location::Windows { path } | Location::Local { path } => {
             let mut cmd = hidden(Command::new(program));
             cmd.args(args).current_dir(path);
-            cmd.output()?
+            journal::output(op_of(program, args), &mut cmd)?
         }
         Location::Wsl { distro, path } => {
             let mut cmd = hidden(Command::new("wsl.exe"));
             cmd.args(["-d", distro, "--cd", path, "--exec", program]).args(args);
-            cmd.output()?
+            journal::output(op_of(program, args), &mut cmd)?
         }
     };
     finish(out, &what)
@@ -82,7 +110,7 @@ pub fn run_env(loc: &Location, program: &str, args: &[&str], env: &[(&str, &str)
         Location::Windows { path } | Location::Local { path } => {
             let mut cmd = hidden(Command::new(program));
             cmd.args(args).current_dir(path).envs(env.iter().copied());
-            cmd.output()?
+            journal::output(op_of(program, args), &mut cmd)?
         }
         Location::Wsl { distro, path } => {
             // `env` sets them inside the distro.
@@ -90,7 +118,7 @@ pub fn run_env(loc: &Location, program: &str, args: &[&str], env: &[(&str, &str)
             cmd.args(["-d", distro, "--cd", path, "--exec", "env"]);
             cmd.args(env.iter().map(|(k, v)| format!("{k}={v}")));
             cmd.arg(program).args(args);
-            cmd.output()?
+            journal::output(op_of(program, args), &mut cmd)?
         }
     };
     finish(out, &what)
@@ -114,7 +142,7 @@ pub fn run_limited(loc: &Location, program: &str, args: &[&str], env: &[(&str, &
             cmd
         }
     };
-    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let (mut child, entry) = journal::spawn(op_of(program, args), cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()))?;
     // Read aside: a process left behind may keep the pipes open after the program is stopped.
     let (tx, rx) = std::sync::mpsc::channel();
     let (mut stdout, mut stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
@@ -130,35 +158,38 @@ pub fn run_limited(loc: &Location, program: &str, args: &[&str], env: &[(&str, &
     });
     let Ok((stdout, stderr)) = rx.recv_timeout(limit) else {
         // A .cmd runs its program as a child of its own: the whole family goes.
+        journal::killing("no answer in time", Some(child.id()));
         #[cfg(windows)]
-        let _ = hidden(Command::new("taskkill.exe")).args(["/T", "/F", "/PID", &child.id().to_string()]).output();
+        let _ = journal::output("stop a program", hidden(Command::new("taskkill.exe")).args(["/T", "/F", "/PID", &child.id().to_string()]));
         let _ = child.kill();
-        let _ = child.wait();
+        entry.ended(child.wait().ok().and_then(|s| s.code()));
         return Err(anyhow!("{program} did not answer in time"));
     };
     let status = child.wait()?;
+    entry.ended(status.code());
     finish(Output { status, stdout, stderr }, program)
 }
 
 /// Runs a small `sh -c` script on a POSIX side (a WSL distro, or this Linux machine).
-/// Extra values arrive as "$1", "$2"...
-pub fn sh(loc: &Location, script: &str, args: &[&str]) -> Result<String> {
+/// Extra values arrive as "$1", "$2"... `op`: what it is for, as the log of processes names it.
+pub fn sh(op: &'static str, loc: &Location, script: &str, args: &[&str]) -> Result<String> {
     match loc {
-        Location::Wsl { distro, .. } => wsl_sh(distro, script, args),
+        Location::Wsl { distro, .. } => wsl_sh(op, distro, script, args),
         Location::Local { .. } => {
             let mut cmd = Command::new("sh");
             cmd.args(["-c", script, "raya"]).args(args);
-            finish(cmd.output()?, "sh")
+            finish(journal::output(op, &mut cmd)?, "sh")
         }
         Location::Windows { .. } => Err(anyhow!("sh scripts do not run on Windows projects")),
     }
 }
 
 /// Runs a small `sh -c` script inside a WSL distro. Extra values arrive as "$1", "$2"...
-pub fn wsl_sh(distro: &str, script: &str, args: &[&str]) -> Result<String> {
+/// `op`: what it is for, as the log of processes names it.
+pub fn wsl_sh(op: &'static str, distro: &str, script: &str, args: &[&str]) -> Result<String> {
     let mut cmd = hidden(Command::new("wsl.exe"));
     cmd.args(["-d", distro, "--exec", "sh", "-c", script, "raya"]).args(args);
-    finish(cmd.output()?, "wsl sh")
+    finish(journal::output(op, &mut cmd)?, "wsl sh")
 }
 
 /// `wsl.exe` prints its own messages in UTF-16LE; Linux programs print UTF-8.
@@ -174,7 +205,7 @@ pub fn decode_wsl_text(bytes: &[u8]) -> String {
 
 /// Installed WSL distros, default first.
 pub fn wsl_distros() -> Vec<String> {
-    let Ok(out) = hidden(Command::new("wsl.exe")).args(["-l", "-q"]).output() else {
+    let Ok(out) = journal::output("list distros", hidden(Command::new("wsl.exe")).args(["-l", "-q"])) else {
         return vec![];
     };
     // Without WSL (or without any distro) it prints an explanation instead of names.
@@ -189,21 +220,60 @@ pub fn wsl_distros() -> Vec<String> {
 }
 
 /// The user's home inside a WSL distro. Asked once per distro and kept for the rest of the
-/// run (the plan usage alone used to ask every 30 s): each `wsl.exe` costs a process, and on
-/// company machines a security agent may stop programs that start many of them.
+/// run (the plan usage alone used to ask every 30 s): each `wsl.exe` costs a process.
 pub fn wsl_home(distro: &str) -> Result<String> {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-    static HOMES: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
-    let homes = HOMES.get_or_init(Default::default);
-    if let Some(home) = homes.lock().unwrap().get(distro) {
-        return Ok(home.clone());
+    static HOMES: OncePerDistro = OncePerDistro::new();
+    HOMES.get(distro, || {
+        let home = wsl_sh("home folder", distro, "printf %s \"$HOME\"", &[])?;
+        if home.starts_with('/') { Ok(home) } else { Err(anyhow!("no home folder in {distro}")) }
+    })
+}
+
+/// Something about a WSL distro that stays the same while Raya runs. Asked once: whoever asks
+/// while the first answer is on its way waits for it. A failure is not kept.
+pub(crate) struct OncePerDistro(Mutex<BTreeMap<String, Arc<Mutex<Option<String>>>>>);
+
+impl OncePerDistro {
+    pub(crate) const fn new() -> Self {
+        Self(Mutex::new(BTreeMap::new()))
     }
-    let home = wsl_sh(distro, "printf %s \"$HOME\"", &[])?;
-    if !home.is_empty() {
-        homes.lock().unwrap().insert(distro.to_string(), home.clone());
+
+    pub(crate) fn get(&self, distro: &str, ask: impl FnOnce() -> Result<String>) -> Result<String> {
+        // Each distro has its own lock: one that is slow to start does not hold the others.
+        let one = self.0.lock().unwrap_or_else(|e| e.into_inner()).entry(distro.to_string()).or_default().clone();
+        let mut known = one.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(value) = known.as_ref() {
+            return Ok(value.clone());
+        }
+        let value = ask()?;
+        *known = Some(value.clone());
+        Ok(value)
     }
-    Ok(home)
+}
+
+/// Puts Raya's scripts (name, text) in `~/.raya/bin` of a WSL distro, runnable. The files are
+/// read back through Windows; a `wsl.exe` runs only when one is new or different, and once per
+/// distro in each run of Raya (a file may have lost its permission).
+pub(crate) fn wsl_scripts(distro: &str, inside: &str, host: &str, scripts: &[(&str, &str)]) -> Result<()> {
+    static READY: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
+    let ready = || READY.lock().unwrap_or_else(|e| e.into_inner());
+    let mut paths = Vec::new();
+    for (name, text) in scripts {
+        let file = host_path(host, &format!("bin/{name}"));
+        let same = std::fs::read(&file).is_ok_and(|now| now == text.as_bytes());
+        if !same {
+            std::fs::write(&file, text)?;
+        }
+        if !same || !ready().contains(&(distro.to_string(), name.to_string())) {
+            paths.push(format!("{inside}/bin/{name}"));
+        }
+    }
+    if paths.is_empty() {
+        return Ok(());
+    }
+    wsl_sh("make scripts runnable", distro, r#"chmod +x "$@""#, &paths.iter().map(String::as_str).collect::<Vec<_>>())?;
+    ready().extend(scripts.iter().map(|(name, _)| (distro.to_string(), name.to_string())));
+    Ok(())
 }
 
 /// The user's own login shell in a WSL distro when it reads POSIX scripts (bash, zsh, sh,
@@ -223,7 +293,7 @@ pub fn wsl_shell(distro: &str) -> String {
             return s.clone();
         }
     }
-    let Ok(found) = wsl_sh(distro, "getent passwd \"$(id -un)\" | cut -d: -f7", &[]) else {
+    let Ok(found) = wsl_sh("login shell", distro, "getent passwd \"$(id -un)\" | cut -d: -f7", &[]) else {
         return "bash".into(); // could not ask (WSL starting up?): try again next time
     };
     let found = found.trim().to_string();
@@ -243,14 +313,18 @@ fn wsl_shell_answers(distro: &str, shell: &str) -> bool {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
-    let Ok(mut child) = cmd.spawn() else { return false };
+    let Ok((mut child, entry)) = journal::spawn("login shell check", &mut cmd) else { return false };
     let started = std::time::Instant::now();
     loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) => {
+                entry.ended(status.code());
+                break;
+            }
             Ok(None) if started.elapsed() > std::time::Duration::from_secs(6) => {
+                journal::killing("no answer in time", Some(child.id()));
                 let _ = child.kill();
-                let _ = child.wait();
+                entry.ended(child.wait().ok().and_then(|s| s.code()));
                 return false;
             }
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(60)),
@@ -501,6 +575,36 @@ mod tests {
     #[cfg(windows)]
     fn joins_host_paths() {
         assert_eq!(host_path(r"C:\Users\m\.raya", "bus/turns"), r"C:\Users\m\.raya\bus\turns");
+    }
+
+    #[test]
+    fn asked_once_per_distro_and_failures_again() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let known = OncePerDistro::new();
+        let asked = AtomicUsize::new(0);
+        assert!(known.get("Ubuntu", || Err(anyhow!("WSL is starting"))).is_err());
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    let home = known.get("Ubuntu", || {
+                        asked.fetch_add(1, Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                        Ok("/home/m".into())
+                    });
+                    assert_eq!(home.unwrap(), "/home/m");
+                });
+            }
+        });
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert_eq!(known.get("Debian", || Ok("/root".into())).unwrap(), "/root");
+    }
+
+    #[test]
+    fn the_log_never_gets_arguments() {
+        assert_eq!(op_of("git", &["-c", "core.quotepath=off", "diff", "--numstat", "abc"]), "git diff");
+        assert_eq!(op_of("git", &["commit", "-m", "a secret"]), "git commit");
+        assert_eq!(op_of("git", &["what-is-this", "token"]), "git");
+        assert_eq!(op_of("something", &["token"]), "other");
     }
 
     #[test]

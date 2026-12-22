@@ -53,12 +53,10 @@ pub fn statusline(loc: &Location) -> Result<Option<serde_json::Value>> {
     let (inside, host) = raya_dir(loc)?;
     std::fs::create_dir_all(host_path(&host, "bin"))?;
     std::fs::create_dir_all(host_path(&host, "usage"))?;
-    std::fs::write(host_path(&host, "bin/raya-statusline"), STATUSLINE_SH)?;
     match loc {
-        Location::Wsl { distro, .. } => {
-            exec::wsl_sh(distro, r#"chmod +x "$1/bin/raya-statusline""#, &[&inside])?;
-        }
+        Location::Wsl { distro, .. } => exec::wsl_scripts(distro, &inside, &host, &[("raya-statusline", STATUSLINE_SH)])?,
         _ => {
+            std::fs::write(host_path(&host, "bin/raya-statusline"), STATUSLINE_SH)?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;

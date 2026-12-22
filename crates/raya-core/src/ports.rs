@@ -1,6 +1,7 @@
 //! Local dev servers: which ports are listening, and whether one answers.
 
 use crate::exec::{hidden, wsl_sh};
+use crate::journal::output;
 use std::collections::BTreeSet;
 use std::net::{SocketAddr, TcpStream};
 use std::process::Command;
@@ -24,15 +25,15 @@ pub fn listening_ports(distros: &[String]) -> Vec<u16> {
     let mut found = BTreeSet::new();
     if cfg!(windows) {
         for proto in ["TCP", "TCPv6"] {
-            if let Ok(out) = hidden(Command::new("netstat")).args(["-an", "-p", proto]).output() {
+            if let Ok(out) = output("open ports", hidden(Command::new("netstat")).args(["-an", "-p", proto])) {
                 collect_netstat(&String::from_utf8_lossy(&out.stdout), &mut found);
             }
         }
-    } else if let Ok(out) = Command::new("ss").args(["-ltnH"]).output() {
+    } else if let Ok(out) = output("open ports", Command::new("ss").args(["-ltnH"])) {
         collect_ss(&String::from_utf8_lossy(&out.stdout), &mut found);
     }
     for distro in distros {
-        if let Ok(text) = wsl_sh(distro, "ss -ltnH 2>/dev/null", &[]) {
+        if let Ok(text) = wsl_sh("open ports", distro, "ss -ltnH 2>/dev/null", &[]) {
             collect_ss(&text, &mut found);
         }
     }

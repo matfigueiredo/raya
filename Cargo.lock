@@ -2876,6 +2876,7 @@ name = "raya-core"
 version = "0.8.4"
 dependencies = [
  "anyhow",
+ "raya-git-helper",
  "serde",
  "serde_json",
  "uuid",
@@ -2905,6 +2906,15 @@ dependencies = [
  "vt100",
  "whisper-rs",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "raya-git-helper"
+version = "0.8.4"
+dependencies = [
+ "anyhow",
+ "libc",
+ "raya-core",
 ]
 
 [[package]]

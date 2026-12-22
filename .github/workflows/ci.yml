@@ -73,6 +73,44 @@ jobs:
       - name: Test
         run: cargo test -p raya-core
 
+  # The bridge to WSL and the git helper, against a real distro.
+  wsl:
+    name: WSL (wsl_smoke)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
+      - name: Install a distro
+        shell: pwsh
+        run: |
+          $env:WSL_UTF8 = "1"
+          $from = "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release"
+          $sum, $file = (curl.exe -fsSL "$from/SHA256SUMS" | Select-String 'base-amd64\.tar\.gz' | Select-Object -Last 1).Line -split '\s+\*?'
+          curl.exe -fsSLo ubuntu.tar.gz "$from/$file"
+          if ((Get-FileHash ubuntu.tar.gz).Hash -ne $sum) { throw "$file is not what Ubuntu published" }
+          foreach ($version in 2, 1) {
+            wsl.exe --import Ubuntu C:\wsl-ubuntu ubuntu.tar.gz --version $version
+            if ($LASTEXITCODE -eq 0) { wsl.exe -d Ubuntu --exec uname -a }
+            if ($LASTEXITCODE -eq 0) { "WSL $version"; break }
+            wsl.exe --unregister Ubuntu
+          }
+          wsl.exe -d Ubuntu --exec sh -c "apt-get update -q && apt-get install -qy --no-install-recommends git procps"
+          if ($LASTEXITCODE -ne 0) { throw "no git in the distro" }
+          # The task round trip looks for an installed agent.
+          wsl.exe -d Ubuntu --exec sh -c "ln -s /bin/true /usr/local/bin/claude"
+          wsl.exe -l -v
+
+      - name: Test
+        shell: pwsh
+        run: ./scripts/wsl-test.ps1
+
   interface:
     name: Interface (svelte-check)
     runs-on: ubuntu-22.04
