@@ -151,7 +151,7 @@ var STRINGS = {
 
 /* true: the main Windows button goes to the Microsoft Store and the direct installer comes second.
    false: the other way around, for when the version in the Store is behind. */
-var STORE_FIRST = false;
+var STORE_FIRST = true;
 
 (function () {
   var KEY = 'raya-lang';
