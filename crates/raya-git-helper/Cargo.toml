@@ -1,0 +1,13 @@
+[package]
+name = "raya-git-helper"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Reads git repositories inside WSL for Raya, over stdin and stdout"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+anyhow.workspace = true
+raya-core = { path = "../raya-core" }

@@ -5,6 +5,7 @@ pub mod bell;
 pub mod board;
 pub mod exec;
 pub mod git;
+pub mod helper;
 pub mod hooks;
 pub mod journal;
 pub mod links;

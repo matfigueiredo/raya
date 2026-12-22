@@ -29,6 +29,26 @@ Antigravity, Gemini CLI, OpenCode, GitHub Copilot) inside it, and learns the age
 
 All WSL commands use `wsl.exe --exec` so arguments reach Linux as-is, without being re-parsed by a shell.
 
+### Reading git inside WSL
+
+Looking at a repository (changes, diff, branches, where a task stands against its base) does not start a `wsl.exe` each
+time. The first look puts `raya-git-helper` in `~/.raya/bin` of the distro and starts it:
+`wsl.exe -d <distro> --exec ~/.raya/bin/raya-git-helper --serve`. It stays open and answers over stdin and stdout.
+Everything that changes a repository (worktrees, merge, push) and the terminals still use `wsl.exe` directly.
+
+- **Closed list of operations** (`Ask` in `crates/raya-git-helper/src/lib.rs`), arguments apart, a version in the first
+  message. No shell text, no port; it runs only `git`, and only to read (`GIT_OPTIONAL_LOCKS=0`).
+- **Four requests at a time**, 30 s each. git is asked to leave, then killed, when time is up or nobody waits anymore
+  (another card was picked). Equal requests on their way share one answer.
+- **If it ends**, the next look starts it again, after 1, 4 and 15 s. Then it stays off until Raya is opened again and
+  the panel says why.
+- **It ends with Raya**, however Raya ends: its stdin closes.
+- It is a static Linux program (x86-64 and ARM64, about 0.5 MB each) built by `apps/desktop/src-tauri/build.rs` and
+  carried inside the Windows app. A binary instead of a `sh` script because ending git with its children, limits and
+  several requests at once are plain in Rust and fragile in `sh`.
+
+Projects on Windows and Linux folders run `git` directly, as always.
+
 ## A task's life
 
 1. **Create** (New task dialog): `git worktree add -b <branch> <dir> <base>` on the right side, copy `.env*` from
@@ -89,6 +109,7 @@ raya/
 │  └─ site/             Static landing page (EN/PT)
 ├─ crates/
 │  ├─ raya-core/        projects, tasks, board, JSON store, git, WSL bridge, launch commands, agent hooks
+│  ├─ raya-git-helper/  reads git inside WSL for the Windows app
 │  └─ raya-pty/         terminals (ConPTY on Windows, native PTY on Linux)
 └─ docs/
 ```

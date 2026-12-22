@@ -8,6 +8,7 @@ use raya_core::board;
 use raya_core::exec;
 use raya_core::git::{self, FileChange};
 use raya_core::journal;
+use raya_core::helper;
 use raya_core::hooks;
 use raya_core::store::Store;
 use raya_core::tasks::{self, Launch, NewTask};
@@ -49,6 +50,9 @@ struct App {
     starting: Mutex<HashSet<String>>,
     /// Pull request lookups waiting for the one worker that runs them.
     pr: Mutex<PrQueue>,
+    /// What the changes panel and the diff window are showing.
+    changes_turn: helper::Turn,
+    diff_turn: helper::Turn,
     /// The window is in English.
     english: std::sync::atomic::AtomicBool,
 }
@@ -307,12 +311,15 @@ async fn remove_project(app: State<'_, App>, project_id: String) -> CmdResult<()
 }
 
 #[tauri::command]
-async fn list_branches(app: State<'_, App>, project_id: String) -> CmdResult<Vec<String>> {
-    let loc = {
-        let st = app.state.lock().unwrap();
-        st.projects.iter().find(|p| p.id == project_id).map(|p| p.location.clone()).ok_or("projeto não encontrado")?
-    };
-    git::branches(&loc).map_err(err)
+async fn list_branches(handle: AppHandle, project_id: String) -> CmdResult<Vec<String>> {
+    aside(handle, move |app| {
+        let loc = {
+            let st = app.state.lock().unwrap();
+            st.projects.iter().find(|p| p.id == project_id).map(|p| p.location.clone()).ok_or("projeto não encontrado")?
+        };
+        git::branches(&loc).map_err(err)
+    })
+    .await
 }
 
 /// `input.draft`: only write the idea down as a backlog card (nothing on disk yet).
@@ -1312,40 +1319,61 @@ fn task_location(project: &Project, task: &Task) -> Location {
     project.location.with_path(task.worktree.clone())
 }
 
-#[tauri::command]
-async fn task_changes(app: State<'_, App>, task_id: String) -> CmdResult<Vec<FileChange>> {
-    let (project, task) = app.started_task(&task_id)?;
-    if tasks::multi_task(&project, &task) {
-        // Each repository's changes against its own base, marked with its folder (one shell
-        // for all of them on WSL and Linux).
-        let repos: Vec<(String, String, String)> =
-            tasks::task_repos(&project, &task).into_iter().map(|r| (r.dir, r.wt.path().to_string(), r.base)).collect();
-        return Ok(git::changes_many(&project.location, &repos));
-    }
-    if !project.git {
-        return Ok(vec![]);
-    }
-    git::changes(&task_location(&project, &task), &project.base_branch).map_err(err)
+/// A look at git can wait for a slow repository or for WSL to start: on a thread for that, so
+/// the commands that share Tauri's few threads (typing in a terminal) go on.
+async fn aside<T: Send + 'static>(handle: AppHandle, look: impl FnOnce(&App) -> CmdResult<T> + Send + 'static) -> CmdResult<T> {
+    tauri::async_runtime::spawn_blocking(move || look(&handle.state::<App>())).await.map_err(err)?
+}
+
+/// The changes panel's list.
+#[derive(Serialize, Default)]
+struct Changes {
+    files: Vec<FileChange>,
+    /// Some of the task's repositories could not be read: which, and why.
+    failed: Option<String>,
 }
 
 #[tauri::command]
-async fn task_diff(app: State<'_, App>, task_id: String) -> CmdResult<String> {
-    let (project, task) = app.started_task(&task_id)?;
-    if tasks::multi_task(&project, &task) {
-        // One diff for all, each path under its repository's folder.
-        let mut text = String::new();
-        for r in tasks::task_repos(&project, &task) {
-            if let Ok(d) = git::diff_in(&r.wt, &r.base, &format!("{}/", r.dir)) {
-                text.push_str(&d);
-            }
+async fn task_changes(handle: AppHandle, task_id: String) -> CmdResult<Changes> {
+    aside(handle, move |app| {
+        let (project, task) = app.started_task(&task_id)?;
+        // The panel turned to this task: what it was still reading for another is let go.
+        let cancel = app.changes_turn.to(&task_id);
+        if tasks::multi_task(&project, &task) {
+            // Each repository's changes against its own base, marked with its folder.
+            let look = git::changes_many(&project.location, &task_checkouts(&project, &task), &cancel).map_err(err)?;
+            let failed = look.failed.iter().map(|(dir, why)| format!("{dir}: {why}")).collect::<Vec<_>>().join("; ");
+            return Ok(Changes { files: look.files, failed: Some(failed).filter(|f| !f.is_empty()) });
         }
-        git::cut_diff(&mut text);
-        return Ok(text);
-    }
-    if !project.git {
-        return Ok(String::new());
-    }
-    git::diff(&task_location(&project, &task), &project.base_branch).map_err(err)
+        if !project.git {
+            return Ok(Changes::default());
+        }
+        let files = git::changes(&task_location(&project, &task), &project.base_branch, &cancel).map_err(err)?;
+        Ok(Changes { files, failed: None })
+    })
+    .await
+}
+
+/// A task's checkout in each repository: (repository folder, checkout path, base branch).
+fn task_checkouts(project: &Project, task: &Task) -> Vec<(String, String, String)> {
+    tasks::task_repos(project, task).into_iter().map(|r| (r.dir, r.wt.path().to_string(), r.base)).collect()
+}
+
+#[tauri::command]
+async fn task_diff(handle: AppHandle, task_id: String) -> CmdResult<String> {
+    aside(handle, move |app| {
+        let (project, task) = app.started_task(&task_id)?;
+        let cancel = app.diff_turn.to(&task_id);
+        if tasks::multi_task(&project, &task) {
+            // One diff for all, each path under its repository's folder.
+            return git::diff_many(&project.location, &task_checkouts(&project, &task), &cancel).map_err(err);
+        }
+        if !project.git {
+            return Ok(String::new());
+        }
+        git::diff(&task_location(&project, &task), &project.base_branch, &cancel).map_err(err)
+    })
+    .await
 }
 
 /// A new file of the task (git does not track it yet), as a diff that adds all of it.
@@ -1381,7 +1409,11 @@ struct BaseStatus {
 /// that the task they wait for may have arrived. Asked on focus and when an agent stops, never
 /// on a timer.
 #[tauri::command]
-async fn base_status(app: State<'_, App>, project_id: String) -> CmdResult<BaseStatus> {
+async fn base_status(handle: AppHandle, project_id: String) -> CmdResult<BaseStatus> {
+    aside(handle, move |app| base_status_now(app, &project_id)).await
+}
+
+fn base_status_now(app: &App, project_id: &str) -> CmdResult<BaseStatus> {
     let (project, list) = {
         let st = app.state.lock().unwrap();
         let p = st.projects.iter().find(|p| p.id == project_id).cloned().ok_or("projeto não encontrado")?;
@@ -1397,7 +1429,8 @@ async fn base_status(app: State<'_, App>, project_id: String) -> CmdResult<BaseS
     let (repo, base) = (&project.location, project.base_branch.as_str());
     let own = |t: &Task| t.draft.is_none() && !t.in_project && !t.branch.is_empty() && t.branch != base;
     let branches: Vec<String> = list.iter().filter(|t| own(t)).map(|t| t.branch.clone()).collect();
-    let counts = git::behind(repo, base, &branches);
+    let compare = git::Compare { repo: repo.clone(), base: base.to_string(), branches };
+    let counts = if compare.branches.is_empty() { git::Counts::new() } else { git::behind(&[compare]).remove(0) };
     // A branch with nothing of its own beyond the base (merged already, or no commits yet)
     // has nothing to bring in worth a notice.
     let behind = list
@@ -1420,7 +1453,7 @@ async fn base_status(app: State<'_, App>, project_id: String) -> CmdResult<BaseS
         // Merged here (its commits are in the base now, and were not when the wait began), or
         // merged as a pull request (squash and rebase merges included) and the base has moved
         // since: the base the waiting task starts from has that work.
-        let merged_here = git::is_ancestor(repo, &pre.branch, base) && !git::is_ancestor(repo, &pre.branch, &wait.base);
+        let merged_here = git::is_ancestor(repo, &pre.branch, base) == Some(true) && git::is_ancestor(repo, &pre.branch, &wait.base) == Some(false);
         let merged_pr = pre.pr.as_ref().is_some_and(|p| p.state == PrState::Merged)
             && git::commit_of(repo, base).is_some_and(|now| now != wait.base);
         let arrived = merged_here || merged_pr;
@@ -1450,22 +1483,24 @@ async fn base_status(app: State<'_, App>, project_id: String) -> CmdResult<BaseS
 
 /// A project that groups repositories: for each task with a copy of its own, the commits its
 /// repositories' bases have that it lacks, added up over the repositories where it has work of
-/// its own. One `git` (or one shell) per repository and base.
+/// its own.
 fn multi_behind(project: &Project, list: &[Task]) -> HashMap<String, u32> {
     let own: Vec<&Task> = list.iter().filter(|t| t.draft.is_none() && !t.in_project && !t.repos.is_empty()).collect();
     let mut groups: Vec<(&str, &str)> = own.iter().flat_map(|t| t.repos.iter().map(|r| (r.dir.as_str(), r.base_branch.as_str()))).collect();
     groups.sort();
     groups.dedup();
+    let mine = |dir: &str, base: &str| own.iter().filter(|t| t.repos.iter().any(|r| r.dir == dir && r.base_branch == base)).copied().collect::<Vec<_>>();
+    let compare: Vec<git::Compare> = groups
+        .iter()
+        .map(|(dir, base)| git::Compare {
+            repo: tasks::repo_location(project, dir),
+            base: base.to_string(),
+            branches: mine(dir, base).iter().map(|t| t.branch.clone()).collect(),
+        })
+        .collect();
     let mut behind: HashMap<String, u32> = HashMap::new();
-    for (dir, base) in groups {
-        let mine: Vec<&&Task> = own.iter().filter(|t| t.repos.iter().any(|r| r.dir == dir && r.base_branch == base)).collect();
-        let branches: Vec<String> = mine.iter().map(|t| t.branch.clone()).collect();
-        let main = tasks::repo_location(project, dir);
-        if !exec::folder_exists(&main) {
-            continue;
-        }
-        let counts = git::behind(&main, base, &branches);
-        for t in mine {
+    for (counts, (dir, base)) in git::behind(&compare).iter().zip(groups) {
+        for t in mine(dir, base) {
             if let Some((_, n)) = counts.get(&t.branch).filter(|(ahead, n)| *ahead > 0 && *n > 0) {
                 *behind.entry(t.id.clone()).or_default() += n;
             }
@@ -1979,6 +2014,10 @@ pub fn run() {
             app.manage(LastClose(Mutex::new(journal::open(&dir, env!("CARGO_PKG_VERSION")))));
             #[cfg(windows)]
             let _ = journal::start_watcher(&dir);
+            helper::set_programs(helper::Programs {
+                x86_64: include_bytes!(concat!(env!("OUT_DIR"), "/raya-git-helper-x86_64")),
+                aarch64: include_bytes!(concat!(env!("OUT_DIR"), "/raya-git-helper-aarch64")),
+            });
             app.manage(DataDir(dir.clone()));
             let store = Store::new(&dir);
             let mut state = store.load();
@@ -2001,6 +2040,8 @@ pub fn run() {
                 starting: Mutex::new(HashSet::new()),
                 english: Default::default(),
                 pr: Mutex::new(PrQueue::default()),
+                changes_turn: Default::default(),
+                diff_turn: Default::default(),
             });
             app.manage(PendingUpdate::default());
             start_status_watcher(app.handle().clone());
@@ -2084,6 +2125,7 @@ pub fn run() {
         .run(|handle, event| {
             if let tauri::RunEvent::Exit = event {
                 end_terminals(&handle.state::<App>().pty, "Raya closing");
+                helper::close_all();
                 journal::close("Raya closing");
             }
         });

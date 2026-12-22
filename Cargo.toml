@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["apps/desktop/src-tauri", "crates/raya-core", "crates/raya-pty"]
+members = ["apps/desktop/src-tauri", "crates/raya-core", "crates/raya-git-helper", "crates/raya-pty"]
 
 [workspace.package]
 version = "0.8.4"

@@ -220,8 +220,7 @@ pub fn wsl_distros() -> Vec<String> {
 }
 
 /// The user's home inside a WSL distro. Asked once per distro and kept for the rest of the
-/// run (the plan usage alone used to ask every 30 s): each `wsl.exe` costs a process, and on
-/// company machines a security agent may stop programs that start many of them.
+/// run (the plan usage alone used to ask every 30 s): each `wsl.exe` costs a process.
 pub fn wsl_home(distro: &str) -> Result<String> {
     static HOMES: OncePerDistro = OncePerDistro::new();
     HOMES.get(distro, || {

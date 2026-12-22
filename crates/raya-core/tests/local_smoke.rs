@@ -52,7 +52,7 @@ fn local_task_roundtrip() {
     let wt = loc.with_path(task.worktree.clone());
     assert_eq!(std::fs::read_to_string(format!("{}/.env", task.worktree)).unwrap().trim(), "SECRET=1");
     exec::sh("test", &wt, r#"cd "$1" && echo bye >> a.txt && echo new > b.txt"#, &[&task.worktree]).unwrap();
-    let changes = git::changes(&wt, &project.base_branch).unwrap();
+    let changes = git::changes(&wt, &project.base_branch, &raya_core::helper::Cancel::default()).unwrap();
     assert!(changes.iter().any(|c| c.path == "a.txt" && c.added == Some(1)));
     assert!(changes.iter().any(|c| c.path == "b.txt" && c.kind == "new"));
 

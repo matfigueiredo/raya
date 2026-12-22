@@ -66,6 +66,13 @@ pub fn killing(op: &'static str, pid: Option<u32>) {
     }
 }
 
+/// The git helper is being asked something (no process is created on this side for it).
+pub fn asking(op: &'static str) {
+    if let Some(j) = CURRENT.get() {
+        j.line("ask", op);
+    }
+}
+
 /// A process being started: written down now, before it exists.
 pub fn starting(program: &str, op: &'static str) -> Entry {
     let id = CURRENT.get().map(|j| j.starting(program, op));

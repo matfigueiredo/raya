@@ -1519,11 +1519,11 @@
       return;
     }
     try {
-      const list = await api.taskChanges(id);
+      const look = await api.taskChanges(id);
       if (id === selectedTaskId && seq === changesSeq) {
-        changes = list;
+        changes = look.files;
         changesFor = id;
-        changesError = "";
+        changesError = look.failed ? errorText(look.failed) : "";
       }
     } catch (e) {
       if (id === selectedTaskId && seq === changesSeq) changesError = errorText(e);
@@ -2784,11 +2784,10 @@
           <div class="p-body">
             {#if !git}
               <p class="muted small">{t("panel.noGit")}</p>
-            {:else if changesError}
-              <p class="muted small err-text">{changesError}</p>
             {:else if changes.length === 0}
-              <p class="muted small">{t("panel.nothing")}</p>
+              {#if changesError}<p class="muted small err-text">{changesError}</p>{:else}<p class="muted small">{t("panel.nothing")}</p>{/if}
             {:else}
+              {#if changesError}<p class="muted small err-text">{changesError}</p>{/if}
               <div class="files mono">
               {#each changes.slice(0, 40) as c, i ((c.repo ?? "") + "/" + c.path)}
                 {#if c.repo && c.repo !== changes[i - 1]?.repo}

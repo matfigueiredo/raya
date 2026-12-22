@@ -9,6 +9,8 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
+# What the app and its helper inside WSL say to each other.
+raya-git-helper = { path = "../raya-git-helper" }
 
 [target.'cfg(windows)'.dependencies]
 # Reading the user's PATH from the registry, and the watcher that sees Raya end (already in
