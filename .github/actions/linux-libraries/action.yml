@@ -1,0 +1,45 @@
+name: Install system libraries
+description: The Ubuntu packages Raya needs to compile on Linux, kept in the Actions cache.
+
+# Ubuntu's package server is sometimes very slow (the 0.8.3 build waited 10 minutes for it),
+# so the packages are downloaded once for each runner image and come from the cache afterwards.
+# A new image (about once a week) downloads them again, with any updates.
+
+runs:
+  using: composite
+  steps:
+    - name: Read the runner image version
+      id: image
+      shell: bash
+      run: echo "version=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/cache@v4
+      id: cache
+      with:
+        path: ~/linux-libraries
+        key: linux-libraries-${{ steps.image.outputs.version }}-${{ hashFiles('.github/actions/linux-libraries/action.yml') }}
+
+    # When Azure's mirror is too slow, the second try goes to Ubuntu's own server.
+    - name: Download
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        download() {
+          sudo timeout "$1" apt-get -o Acquire::Languages=none update &&
+          sudo timeout "$1" apt-get install -y --download-only \
+            libwebkit2gtk-4.1-dev build-essential file libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev cmake
+        }
+        sudo apt-get clean
+        if ! download 90; then
+          echo "::warning::The package mirror is slow or down, trying archive.ubuntu.com"
+          sudo find /etc/apt -type f \( -name '*.list' -o -name '*.sources' -o -name 'apt-mirrors.txt' \) \
+            -exec sed -i 's/azure\.archive\.ubuntu\.com/archive.ubuntu.com/g' {} +
+          download 900
+        fi
+        mkdir -p ~/linux-libraries
+        cp /var/cache/apt/archives/*.deb ~/linux-libraries/
+
+    - name: Install
+      shell: bash
+      run: sudo apt-get install -y --no-download ~/linux-libraries/*.deb
