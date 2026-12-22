@@ -1,0 +1,60 @@
+name: winget test
+on:
+  push:
+    branches: [claude/project-thread-suaooe]
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install, open and uninstall Raya from its winget manifests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+            Install-Module Microsoft.WinGet.Client -Force -Scope CurrentUser
+            Repair-WinGetPackageManager -AllUsers
+          }
+          winget --version
+          winget settings --enable LocalManifestFiles
+          $m = (Get-ChildItem packaging\winget\manifests\r\Raya\Raya -Directory).FullName
+          "manifests: $m"
+          winget validate $m
+          if ($LASTEXITCODE) { throw "validate: $LASTEXITCODE" }
+          winget install --manifest $m --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE) { throw "install: $LASTEXITCODE" }
+          $key = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -eq 'Raya'
+          $key | Format-List DisplayName, DisplayVersion, Publisher, InstallLocation, UninstallString
+          if (-not $key) { throw 'Raya is not in the list of programs' }
+          $exe = Join-Path $key.InstallLocation.Trim('"') 'raya-desktop.exe'
+          $env:RAYA_DATA_DIR = Join-Path $env:RUNNER_TEMP 'raya-data'
+          function Open($what) {
+            $p = Start-Process $exe -PassThru
+            foreach ($i in 1..30) { Start-Sleep 1; $p.Refresh(); if ($p.HasExited -or $p.MainWindowHandle -ne 0) { break } }
+            Start-Sleep 8; $p.Refresh()
+            if ($p.HasExited) { throw "${what}: Raya closed by itself, code $($p.ExitCode)" }
+            if ($p.MainWindowHandle -eq 0) { throw "${what}: no window" }
+            "${what}: open, window '$($p.MainWindowTitle)', version $((Get-Item $exe).VersionInfo.ProductVersion)"
+            $p.Modules | Where-Object ModuleName -match '^(msvcp|vcruntime|concrt)' | ForEach-Object { "  loaded: $($_.FileName)" }
+            $null = $p.CloseMainWindow()
+            if (-not $p.WaitForExit(15000)) { throw "${what}: Raya did not close" }
+          }
+          Open 'as installed'
+          # Then without the Visual C++ runtime, as on a new Windows.
+          $dlls = Get-ChildItem C:\Windows\System32\* -Include msvcp140*.dll, vcruntime140*.dll, concrt140.dll
+          $gone = 0
+          foreach ($f in $dlls) {
+            takeown /f $f.FullName | Out-Null; icacls $f.FullName /grant "*S-1-5-32-544:F" | Out-Null
+            try { Rename-Item $f.FullName "$($f.Name).off"; $gone++ } catch { "  still there: $($f.Name)" }
+          }
+          "Visual C++ files set aside: $gone of $($dlls.Count)"
+          Open 'without Visual C++'
+          Get-ChildItem C:\Windows\System32\*.dll.off | ForEach-Object { Rename-Item $_.FullName ($_.Name -replace '\.off$') }
+          winget uninstall --manifest $m --silent --disable-interactivity
+          if ($LASTEXITCODE) { throw "uninstall: $LASTEXITCODE" }
+          Start-Sleep 5
+          if (Test-Path $exe) { throw 'the program is still there' }
+          'uninstalled: the program is gone'
