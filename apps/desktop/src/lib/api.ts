@@ -302,6 +302,8 @@ export const api = {
   mdDiscardIfEmpty: (projectId: string, taskId: string | null, name: string) => invoke<void>("md_discard_if_empty", { projectId, taskId, name }),
   /** The last internal error, once, if one happened since the last time (null: none). */
   crashReport: () => invoke<string | null>("crash_report"),
+  /** How the last run ended, when it did not close normally (told once). */
+  closeReport: () => invoke<{ at: string | null; code: number | null; last: string | null; report: string } | null>("close_report"),
   /** Saves a pasted image on the project's side; answers its path there. */
   pasteImage: (projectId: string, bytes: Uint8Array, ext: string) => invoke<string>("paste_image", bytes, { headers: { "x-project": projectId, "x-ext": ext } }),
   stopWaiting: (taskId: string) => invoke<Task>("task_stop_waiting", { taskId }),

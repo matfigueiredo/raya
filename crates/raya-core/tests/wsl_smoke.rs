@@ -13,7 +13,7 @@ fn wsl_task_roundtrip() {
     let home = exec::wsl_home(&distro).unwrap();
     let repo = format!("{home}/raya-smoke-repo");
     wsl_sh(
-        &distro,
+        "test", &distro,
         r#"rm -rf "$1" "$HOME/raya/raya-smoke-repo" && mkdir -p "$1" && cd "$1" && git init -q -b main && git config user.email t@t && git config user.name t && echo hi > a.txt && echo SECRET=1 > .env && printf '.env\n' > .gitignore && git add a.txt .gitignore && git commit -qm init"#,
         &[&repo],
     )
@@ -42,7 +42,7 @@ fn wsl_task_roundtrip() {
     // .env was copied, and the agent's edit shows up as a change.
     let wt = loc.with_path(task.worktree.clone());
     assert_eq!(exec::run(&wt, "cat", &[".env"]).unwrap(), "SECRET=1");
-    wsl_sh(&distro, r#"cd "$1" && echo bye >> a.txt && echo new > b.txt"#, &[&task.worktree]).unwrap();
+    wsl_sh("test", &distro, r#"cd "$1" && echo bye >> a.txt && echo new > b.txt"#, &[&task.worktree]).unwrap();
     let changes = git::changes(&wt, &project.base_branch).unwrap();
     println!("changes: {changes:?}");
     assert!(changes.iter().any(|c| c.path == "a.txt" && c.added == Some(1)));
@@ -85,9 +85,9 @@ fn wsl_task_roundtrip() {
     tasks::remove_task(&project, &t3).unwrap();
 
     // Removing a task whose folder was already deleted by hand must not dead-end.
-    wsl_sh(&distro, r#"rm -rf "$1""#, &[&again.worktree]).unwrap();
+    wsl_sh("test", &distro, r#"rm -rf "$1""#, &[&again.worktree]).unwrap();
     tasks::remove_task(&project, &again).unwrap();
-    wsl_sh(&distro, r#"rm -rf "$1""#, &[&repo]).unwrap();
+    wsl_sh("test", &distro, r#"rm -rf "$1""#, &[&repo]).unwrap();
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn wsl_plain_folder_and_init() {
     let distro = exec::wsl_distros().into_iter().next().expect("no WSL distro");
     let home = exec::wsl_home(&distro).unwrap();
     let dir = format!("{home}/raya-smoke-plain");
-    wsl_sh(&distro, r#"rm -rf "$1" && mkdir -p "$1" && echo hi > "$1/a.txt""#, &[&dir]).unwrap();
+    wsl_sh("test", &distro, r#"rm -rf "$1" && mkdir -p "$1" && echo hi > "$1/a.txt""#, &[&dir]).unwrap();
     let loc = Location::Wsl { distro: distro.clone(), path: dir.clone() };
     assert!(git::repo_info(&loc).is_err(), "should not be a repo yet");
 
@@ -112,7 +112,7 @@ fn wsl_plain_folder_and_init() {
     git::init_repo(&loc).unwrap();
     let info = git::repo_info(&loc).unwrap();
     println!("branch after init: {}", info.branch);
-    wsl_sh(&distro, r#"rm -rf "$1""#, &[&dir]).unwrap();
+    wsl_sh("test", &distro, r#"rm -rf "$1""#, &[&dir]).unwrap();
 }
 
 /// A folder in WSL that groups repositories: found with one `wsl.exe`, a task gets a worktree
@@ -124,7 +124,7 @@ fn wsl_folder_of_repositories() {
     let home = exec::wsl_home(&distro).unwrap();
     let folder = format!("{home}/raya-smoke-multi");
     wsl_sh(
-        &distro,
+        "test", &distro,
         r#"rm -rf "$1" "$HOME/raya/raya-smoke-multi" && mkdir -p "$1/docs" && cd "$1" && echo rules > CLAUDE.md && for r in front:main back:dev; do d=${r%%:*}; b=${r#*:}; mkdir "$d" && (cd "$d" && git init -q -b "$b" && git config user.email t@t && git config user.name t && echo hi > a.txt && echo S=1 > .env && printf '.env\n' > .gitignore && git add a.txt .gitignore && git commit -qm init); done"#,
         &[&folder],
     )
@@ -139,7 +139,7 @@ fn wsl_folder_of_repositories() {
     let task = tasks::create_task(&AppState::default(), &project, &input).unwrap();
     assert_eq!(task.worktree, format!("{home}/raya/raya-smoke-multi/relatorio-semanal/raya-smoke-multi"));
     let check = wsl_sh(
-        &distro,
+        "test", &distro,
         r#"cd "$1" && test -f CLAUDE.md && test ! -e docs && test -f front/.env && git -C front rev-parse --abbrev-ref HEAD && git -C back rev-parse --abbrev-ref HEAD"#,
         &[&task.worktree],
     )
@@ -147,11 +147,11 @@ fn wsl_folder_of_repositories() {
     assert_eq!(check.lines().collect::<Vec<_>>(), vec!["raya/relatorio-semanal", "raya/relatorio-semanal"]);
 
     // A change in back shows up there, against back's own base.
-    wsl_sh(&distro, r#"cd "$1/back" && echo more >> a.txt"#, &[&task.worktree]).unwrap();
+    wsl_sh("test", &distro, r#"cd "$1/back" && echo more >> a.txt"#, &[&task.worktree]).unwrap();
     let back = tasks::task_repos(&project, &task).into_iter().find(|r| r.dir == "back").unwrap();
     assert!(git::changes(&back.wt, &back.base).unwrap().iter().any(|c| c.path == "a.txt" && c.added == Some(1)));
     // All repositories at once, in one shell: the same answer, marked with each repository.
-    wsl_sh(&distro, r#"cd "$1/front" && echo new > b.txt"#, &[&task.worktree]).unwrap();
+    wsl_sh("test", &distro, r#"cd "$1/front" && echo new > b.txt"#, &[&task.worktree]).unwrap();
     let repos: Vec<(String, String, String)> = tasks::task_repos(&project, &task).into_iter().map(|r| (r.dir, r.wt.path().to_string(), r.base)).collect();
     let all = git::changes_many(&loc, &repos);
     assert!(all.iter().any(|c| c.repo.as_deref() == Some("back") && c.path == "a.txt" && c.added == Some(1)), "{all:?}");
@@ -163,9 +163,9 @@ fn wsl_folder_of_repositories() {
     assert!(launch.args.windows(2).any(|w| w[0] == "--cd" && w[1] == task.worktree), "{:?}", launch.args);
 
     tasks::remove_task(&project, &task).unwrap();
-    let gone = wsl_sh(&distro, r#"test ! -e "$1" && test ! -e "$(dirname "$1")" && test -f "$2/back/a.txt" && echo ok"#, &[&task.worktree, &folder]).unwrap();
+    let gone = wsl_sh("test", &distro, r#"test ! -e "$1" && test ! -e "$(dirname "$1")" && test -f "$2/back/a.txt" && echo ok"#, &[&task.worktree, &folder]).unwrap();
     assert_eq!(gone.trim(), "ok");
-    let _ = wsl_sh(&distro, r#"rm -rf "$1" "$HOME/raya/raya-smoke-multi""#, &[&folder]);
+    let _ = wsl_sh("test", &distro, r#"rm -rf "$1" "$HOME/raya/raya-smoke-multi""#, &[&folder]);
 }
 
 /// The `raya` skill lands where the agents look (`~/.agents/skills` and `~/.claude/skills`),
@@ -175,17 +175,17 @@ fn wsl_folder_of_repositories() {
 fn wsl_raya_skill() {
     let distro = exec::wsl_distros().into_iter().next().expect("no WSL distro");
     let loc = Location::Wsl { distro: distro.clone(), path: String::new() };
-    let list = |dir: &str| exec::wsl_sh(&distro, r#"ls -1 "$HOME/$1" 2>/dev/null | sort | tr '\n' ' '"#, &[dir]).unwrap();
+    let list = |dir: &str| exec::wsl_sh("test", &distro, r#"ls -1 "$HOME/$1" 2>/dev/null | sort | tr '\n' ' '"#, &[dir]).unwrap();
     let before = (list(".agents/skills"), list(".claude/skills"));
     raya_core::hooks::install_skill(&loc).unwrap();
-    let stamp = exec::wsl_sh(&distro, r#"stat -c %Y "$HOME/.agents/skills/raya/SKILL.md""#, &[]).unwrap();
+    let stamp = exec::wsl_sh("test", &distro, r#"stat -c %Y "$HOME/.agents/skills/raya/SKILL.md""#, &[]).unwrap();
     raya_core::hooks::install_skill(&loc).unwrap();
     for dir in [".agents/skills", ".claude/skills"] {
-        let text = exec::wsl_sh(&distro, r#"cat "$HOME/$1/raya/SKILL.md""#, &[dir]).unwrap();
+        let text = exec::wsl_sh("test", &distro, r#"cat "$HOME/$1/raya/SKILL.md""#, &[dir]).unwrap();
         assert!(text.starts_with("---\nname: raya\n"), "{dir}: {text}");
     }
-    assert_eq!(exec::wsl_sh(&distro, r#"stat -c %Y "$HOME/.agents/skills/raya/SKILL.md""#, &[]).unwrap(), stamp);
+    assert_eq!(exec::wsl_sh("test", &distro, r#"stat -c %Y "$HOME/.agents/skills/raya/SKILL.md""#, &[]).unwrap(), stamp);
     // Only Raya's own skill goes away again.
-    exec::wsl_sh(&distro, r#"for d in .agents .claude; do rm -f "$HOME/$d/skills/raya/SKILL.md"; rmdir "$HOME/$d/skills/raya"; done"#, &[]).unwrap();
+    exec::wsl_sh("test", &distro, r#"for d in .agents .claude; do rm -f "$HOME/$d/skills/raya/SKILL.md"; rmdir "$HOME/$d/skills/raya"; done"#, &[]).unwrap();
     assert_eq!((list(".agents/skills"), list(".claude/skills")), before);
 }

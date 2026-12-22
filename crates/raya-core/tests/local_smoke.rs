@@ -20,7 +20,7 @@ fn local_task_roundtrip() {
     let repo = format!("{home}/shop");
     let setup = Location::Local { path: home.clone() };
     exec::sh(
-        &setup,
+        "test", &setup,
         r#"mkdir -p "$1" && cd "$1" && git init -q -b main && echo hi > a.txt && echo SECRET=1 > .env && printf '.env\n' > .gitignore && git add a.txt .gitignore && git -c user.email=t@t -c user.name=t commit -qm init"#,
         &[&repo],
     )
@@ -51,7 +51,7 @@ fn local_task_roundtrip() {
     // .env was copied, and an edit shows up as a change.
     let wt = loc.with_path(task.worktree.clone());
     assert_eq!(std::fs::read_to_string(format!("{}/.env", task.worktree)).unwrap().trim(), "SECRET=1");
-    exec::sh(&wt, r#"cd "$1" && echo bye >> a.txt && echo new > b.txt"#, &[&task.worktree]).unwrap();
+    exec::sh("test", &wt, r#"cd "$1" && echo bye >> a.txt && echo new > b.txt"#, &[&task.worktree]).unwrap();
     let changes = git::changes(&wt, &project.base_branch).unwrap();
     assert!(changes.iter().any(|c| c.path == "a.txt" && c.added == Some(1)));
     assert!(changes.iter().any(|c| c.path == "b.txt" && c.kind == "new"));

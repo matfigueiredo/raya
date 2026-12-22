@@ -344,7 +344,7 @@ pub(crate) fn copilot_dir(loc: &Location) -> Result<String> {
         Location::Windows { .. } => user_env("COPILOT_HOME").unwrap_or_else(|| host_path(&user_home_windows(), ".copilot")),
         Location::Local { .. } => user_env("COPILOT_HOME").unwrap_or_else(|| host_path(&local_home(), ".copilot")),
         Location::Wsl { distro, .. } => {
-            let dir = wsl_sh(distro, r#"printf %s "${COPILOT_HOME:-$HOME/.copilot}""#, &[])?;
+            let dir = wsl_sh("Copilot folder", distro, r#"printf %s "${COPILOT_HOME:-$HOME/.copilot}""#, &[])?;
             if !dir.starts_with('/') {
                 return Err(anyhow!("no Copilot folder in {distro}"));
             }

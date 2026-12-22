@@ -59,7 +59,7 @@ pub fn sub_repos(loc: &Location) -> Option<Vec<SubRepo>> {
     let mut found: Vec<SubRepo> = match loc {
         Location::Wsl { .. } | Location::Local { .. } => {
             let script = r#"cd "$1" || exit 3; for d in */; do d=${d%/}; case "$d" in node_modules|'*') continue;; esac; [ -e "$d/.git" ] || continue; b=$(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null) || continue; printf '%s\t%s\n' "$d" "$b"; done; true"#;
-            crate::exec::sh(loc, script, &[loc.path()])
+            crate::exec::sh("find repositories", loc, script, &[loc.path()])
                 .ok()?
                 .lines()
                 .filter_map(|l| l.split_once('\t'))
@@ -107,7 +107,7 @@ pub fn still_repos(loc: &Location, dirs: &[String]) -> Vec<String> {
             let script = r#"cd "$1" || exit 0; shift; for d in "$@"; do [ -e "$d/.git" ] && printf '%s\n' "$d"; done; true"#;
             let mut args = vec![path.as_str()];
             args.extend(dirs.iter().map(String::as_str));
-            crate::exec::wsl_sh(distro, script, &args).map(|out| out.lines().map(String::from).collect()).unwrap_or_else(|_| dirs.to_vec())
+            crate::exec::wsl_sh("find repositories", distro, script, &args).map(|out| out.lines().map(String::from).collect()).unwrap_or_else(|_| dirs.to_vec())
         }
     }
 }
@@ -134,7 +134,7 @@ pub fn changes_many(loc: &Location, repos: &[(String, String, String)]) -> Vec<F
             // numstat line ("1\t2\tpath") nor a status line ("?? path") can start with "@raya ".
             let script = r#"while [ $# -ge 3 ]; do d=$1; w=$2; b=$3; shift 3; git -C "$w" rev-parse --is-inside-work-tree >/dev/null 2>&1 || continue; mb=$(git -C "$w" merge-base "$b" HEAD 2>/dev/null) || mb=$b; echo "@raya repo $d"; git -C "$w" -c core.quotepath=off diff --numstat "$mb" 2>/dev/null; echo "@raya new"; git -C "$w" -c core.quotepath=off status --porcelain=v1 -uall 2>/dev/null; done; true"#;
             let args: Vec<&str> = repos.iter().flat_map(|(d, w, b)| [d.as_str(), w.as_str(), b.as_str()]).collect();
-            let Ok(out) = crate::exec::sh(loc, script, &args) else { return files };
+            let Ok(out) = crate::exec::sh("git changes", loc, script, &args) else { return files };
             let (mut dir, mut untracked) = (String::new(), false);
             for line in out.lines() {
                 if let Some(d) = line.strip_prefix("@raya repo ") {

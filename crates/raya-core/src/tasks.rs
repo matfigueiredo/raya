@@ -643,7 +643,7 @@ fn remove_task_folder(loc: &Location, task_dir: &str) {
     }
     match loc {
         Location::Wsl { distro, .. } => {
-            let _ = exec::wsl_sh(distro, r#"rm -rf "$1""#, &[task_dir]);
+            let _ = exec::wsl_sh("remove task folder", distro, r#"rm -rf "$1""#, &[task_dir]);
         }
         Location::Windows { .. } | Location::Local { .. } => {
             let _ = std::fs::remove_dir_all(task_dir);
@@ -671,7 +671,7 @@ fn copy_root_files(project: &Location, dest: &str) {
         }
         Location::Wsl { distro, path } => {
             let script = r#"cd "$1" || exit 0; for f in * .[!.]* ..?*; do [ -f "$f" ] && [ ! -e "$2/$f" ] && [ "$(wc -c < "$f")" -lt 1048576 ] && cp -p "$f" "$2/$f"; done; true"#;
-            let _ = exec::wsl_sh(distro, script, &[path, dest]);
+            let _ = exec::wsl_sh("copy project files", distro, script, &[path, dest]);
         }
     }
 }
@@ -694,7 +694,7 @@ fn copy_env_files(repo: &Location, worktree: &str) {
         }
         Location::Wsl { distro, path } => {
             let script = r#"cd "$1" && for f in .env*; do [ -f "$f" ] && [ ! -e "$2/$f" ] && cp "$f" "$2/$f"; done; true"#;
-            let _ = exec::wsl_sh(distro, script, &[path, worktree]);
+            let _ = exec::wsl_sh("copy project files", distro, script, &[path, worktree]);
         }
     }
 }
@@ -833,7 +833,7 @@ fn claude_settings(loc: &Location, task_id: &str) -> Result<String> {
 fn claude_session_exists(loc: &Location, id: &str) -> bool {
     match loc {
         Location::Wsl { distro, .. } => {
-            exec::wsl_sh(distro, r#"ls "$HOME"/.claude/projects/*/"$1".jsonl >/dev/null 2>&1"#, &[id]).is_ok()
+            exec::wsl_sh("saved conversation", distro, r#"ls "$HOME"/.claude/projects/*/"$1".jsonl >/dev/null 2>&1"#, &[id]).is_ok()
         }
         Location::Windows { .. } | Location::Local { .. } => {
             let home = if matches!(loc, Location::Windows { .. }) { user_home_windows() } else { local_home() };
@@ -849,6 +849,7 @@ fn claude_session_exists(loc: &Location, id: &str) -> bool {
 fn copilot_session_exists(loc: &Location, id: &str) -> bool {
     match loc {
         Location::Wsl { distro, .. } => exec::wsl_sh(
+            "saved conversation",
             distro,
             r#"for f in "${COPILOT_HOME:-$HOME/.copilot}"/session-state/"$1"*; do [ -e "$f" ] && exit 0; done; exit 1"#,
             &[id],
@@ -1210,11 +1211,9 @@ pub fn available_agents(loc: &Location) -> Vec<Agent> {
         Location::Wsl { distro, .. } => {
             // A login, interactive shell sees the same PATH the agent's terminal will (nvm, ~/.local/bin…).
             let script = "for c in claude codex agy gemini opencode copilot; do command -v $c >/dev/null 2>&1 && echo $c; done; true";
-            let Ok(out) = std::process::Command::new("wsl.exe")
-                .args(["-d", distro, "--exec", &exec::wsl_shell(distro), "-lic", script])
-                .creation_flags_hidden()
-                .output()
-            else {
+            let mut cmd = exec::hidden(std::process::Command::new("wsl.exe"));
+            cmd.args(["-d", distro, "--exec", &exec::wsl_shell(distro), "-lic", script]);
+            let Ok(out) = crate::journal::output("find agents", &mut cmd) else {
                 return vec![];
             };
             let text = String::from_utf8_lossy(&out.stdout).to_string();
@@ -1223,7 +1222,7 @@ pub fn available_agents(loc: &Location) -> Vec<Agent> {
         Location::Local { .. } => {
             // The same shell the agent's terminal uses, so the same PATH.
             let script = "for c in claude codex agy gemini opencode copilot; do command -v $c >/dev/null 2>&1 && echo $c; done; true";
-            let Ok(out) = std::process::Command::new(exec::local_shell()).args(["-lic", script]).output() else {
+            let Ok(out) = crate::journal::output("find agents", std::process::Command::new(exec::local_shell()).args(["-lic", script])) else {
                 return vec![];
             };
             let text = String::from_utf8_lossy(&out.stdout).to_string();
@@ -1271,21 +1270,6 @@ pub fn install_launch(loc: &Location, agent: Agent) -> Result<Launch> {
             env: vec![("PATH".into(), exec::windows_path())],
         },
     })
-}
-
-trait HiddenWindow {
-    fn creation_flags_hidden(&mut self) -> &mut Self;
-}
-
-impl HiddenWindow for std::process::Command {
-    fn creation_flags_hidden(&mut self) -> &mut Self {
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            self.creation_flags(0x0800_0000);
-        }
-        self
-    }
 }
 
 #[cfg(test)]

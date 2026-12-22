@@ -56,7 +56,7 @@ pub fn statusline(loc: &Location) -> Result<Option<serde_json::Value>> {
     std::fs::write(host_path(&host, "bin/raya-statusline"), STATUSLINE_SH)?;
     match loc {
         Location::Wsl { distro, .. } => {
-            exec::wsl_sh(distro, r#"chmod +x "$1/bin/raya-statusline""#, &[&inside])?;
+            exec::wsl_sh("make scripts runnable", distro, r#"chmod +x "$1/bin/raya-statusline""#, &[&inside])?;
         }
         _ => {
             #[cfg(unix)]

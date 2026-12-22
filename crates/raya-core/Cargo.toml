@@ -11,5 +11,6 @@ serde_json.workspace = true
 uuid.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-# Reading the user's PATH from the registry (already in the app through Tauri).
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Registry"] }
+# Reading the user's PATH from the registry, and the watcher that sees Raya end (already in
+# the app through Tauri).
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Threading"] }

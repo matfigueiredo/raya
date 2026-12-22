@@ -74,7 +74,7 @@ pub fn prepare(loc: &Location, task_id: &str) -> Result<()> {
             // Links an agent or a tool opens go to the Windows browser ($BROWSER, see tasks.rs).
             std::fs::write(host_path(&host, "bin/raya-open"), OPEN_WSL)?;
             let (inside, _) = raya_dir(loc)?;
-            exec::wsl_sh(distro, r#"chmod +x "$1/bin/raya" "$1/bin/raya-open""#, &[&inside])?;
+            exec::wsl_sh("make scripts runnable", distro, r#"chmod +x "$1/bin/raya" "$1/bin/raya-open""#, &[&inside])?;
         }
         Location::Local { .. } => {
             #[cfg(unix)]
@@ -93,7 +93,7 @@ pub fn prepare_open(loc: &Location) -> Result<()> {
         let (inside, host) = raya_dir(loc)?;
         std::fs::create_dir_all(host_path(&host, "bin"))?;
         std::fs::write(host_path(&host, "bin/raya-open"), OPEN_WSL)?;
-        exec::wsl_sh(distro, r#"chmod +x "$1/bin/raya-open""#, &[&inside])?;
+        exec::wsl_sh("make scripts runnable", distro, r#"chmod +x "$1/bin/raya-open""#, &[&inside])?;
     }
     Ok(())
 }

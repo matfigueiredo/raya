@@ -6,6 +6,7 @@ pub mod board;
 pub mod exec;
 pub mod git;
 pub mod hooks;
+pub mod journal;
 pub mod links;
 pub mod model;
 pub mod open;
