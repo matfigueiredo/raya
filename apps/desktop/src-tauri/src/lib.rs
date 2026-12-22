@@ -1273,6 +1273,12 @@ fn pty_resize(app: State<'_, App>, id: String, cols: u16, rows: u16) -> CmdResul
     app.pty.resize(&id, cols, rows).map_err(err)
 }
 
+/// The window has shown this much more of a terminal's output: reading it goes on.
+#[tauri::command]
+fn pty_shown(app: State<'_, App>, id: String, bytes: usize) {
+    app.pty.shown(&id, bytes);
+}
+
 #[tauri::command]
 fn pty_kill(app: State<'_, App>, id: String) -> CmdResult<()> {
     app.pty.kill(&id).map_err(err)
@@ -1990,6 +1996,7 @@ pub fn run() {
             open_shell,
             pty_write,
             pty_resize,
+            pty_shown,
             pty_kill,
             task_changes,
             task_diff,
