@@ -2912,6 +2912,7 @@ name = "raya-pty"
 version = "0.8.2"
 dependencies = [
  "anyhow",
+ "libc",
  "portable-pty",
 ]
 

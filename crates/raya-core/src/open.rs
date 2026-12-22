@@ -115,7 +115,17 @@ pub fn file_manager(loc: &Location, folder: &str) -> Result<()> {
     }
 }
 
-/// Starts a program that may stay open, without waiting for it here.
+/// An http(s) address in the default browser. Windows opens it itself (see the app's `open_url`).
+#[cfg(not(windows))]
+pub fn url(url: &str) -> Result<()> {
+    let mut cmd = Command::new("xdg-open");
+    cmd.arg(url);
+    outside_appimage(&mut cmd);
+    detach(cmd)
+}
+
+/// Starts a program that may stay open, without holding the caller: a thread of its own waits
+/// for it, or on Linux it would stay listed as a zombie after it ends.
 fn detach(mut cmd: Command) -> Result<()> {
     let mut child = cmd.spawn()?;
     std::thread::spawn(move || child.wait());

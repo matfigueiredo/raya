@@ -73,6 +73,9 @@ impl PtyManager {
             .with_context(|| format!("could not start {}", spec.program))?;
         drop(pair.slave);
 
+        #[cfg(unix)]
+        let (mut reader, ended) = unix::PtyReader::new(&*pair.master)?;
+        #[cfg(not(unix))]
         let mut reader = pair.master.try_clone_reader()?;
         let writer = pair.master.take_writer()?;
         let killer = child.clone_killer();
@@ -103,6 +106,8 @@ impl PtyManager {
         let sid = id.to_string();
         thread::Builder::new().name(format!("pty-wait-{id}")).spawn(move || {
             let code = child.wait().ok().map(|s| s.exit_code());
+            #[cfg(unix)]
+            drop(ended);
             // Dropping the session closes the master, which also ends the reader thread on
             // Windows. Taken out first: closing a pseudo console can wait for the programs still
             // attached to it, and that must not hold the map every terminal shares.
@@ -156,6 +161,126 @@ impl PtyManager {
         let mut map = self.sessions.lock().unwrap();
         for s in map.values_mut() {
             let _ = s.killer.kill();
+        }
+    }
+}
+
+#[cfg(unix)]
+mod unix {
+    use anyhow::{anyhow, Result};
+    use portable_pty::MasterPty;
+    use std::fs::File;
+    use std::io::Read;
+    use std::os::fd::{AsRawFd, BorrowedFd};
+    use std::os::unix::net::UnixStream;
+
+    /// Most that is still read once the terminal's program has ended: more than a terminal
+    /// holds, and an end for a program left behind that never stops printing.
+    const LAST_OUTPUT: usize = 256 * 1024;
+
+    /// Reads a terminal's output until its program ends. Reading alone would go on for as long
+    /// as any process keeps the terminal open: a server left in the background would hold this
+    /// thread, and the closed terminal in the window, until it ended too.
+    pub struct PtyReader {
+        master: File,
+        ended: UnixStream,
+        left: Option<usize>,
+    }
+
+    impl PtyReader {
+        /// The second value is dropped when the terminal's program ends.
+        pub fn new(master: &dyn MasterPty) -> Result<(Self, UnixStream)> {
+            let fd = master.as_raw_fd().ok_or_else(|| anyhow!("the terminal has no file descriptor"))?;
+            // SAFETY: `master` is borrowed for this whole call, so its descriptor stays open.
+            let master = File::from(unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?);
+            let (ended, alive) = UnixStream::pair()?;
+            Ok((Self { master, ended, left: None }, alive))
+        }
+    }
+
+    impl Read for PtyReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            loop {
+                let entry = |fd: i32| libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+                let mut fds = [entry(self.master.as_raw_fd()), entry(self.ended.as_raw_fd())];
+                // After the end only what is on its way is read (the kernel hands it over a moment
+                // later). With nobody left on the terminal this does not wait: it is hung up.
+                let wait = if self.left.is_some() { 50 } else { -1 };
+                // SAFETY: `fds` is a valid array of two entries for the length given.
+                if unsafe { libc::poll(fds.as_mut_ptr(), 2, wait) } < 0 {
+                    let e = std::io::Error::last_os_error();
+                    if e.kind() == std::io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    return Err(e);
+                }
+                if self.left.is_none() && fds[1].revents != 0 {
+                    self.left = Some(LAST_OUTPUT);
+                }
+                if fds[0].revents != 0 {
+                    let max = self.left.unwrap_or(buf.len()).min(buf.len());
+                    let n = self.master.read(&mut buf[..max])?;
+                    if let Some(left) = &mut self.left {
+                        *left -= n;
+                    }
+                    return Ok(n);
+                }
+                if self.left.is_some() {
+                    return Ok(0);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::{channel, Receiver};
+    use std::time::Duration;
+
+    /// Output, which ends when the reader lets go of its callback, and the exit code.
+    fn open(ptys: &PtyManager, id: &str, script: &str) -> (Receiver<Vec<u8>>, Receiver<Option<u32>>) {
+        let (out, output) = channel();
+        let (done, exit) = channel();
+        let spec = SpawnSpec { program: "sh".into(), args: vec!["-c".into(), script.into()], cwd: None, env: vec![], cols: 80, rows: 24 };
+        ptys.spawn(id, spec, move |b| _ = out.send(b), move |c| _ = done.send(c)).unwrap();
+        (output, exit)
+    }
+
+    /// Everything printed; fails if the reader is still there after a while.
+    fn all(output: &Receiver<Vec<u8>>) -> Vec<u8> {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        let mut text = Vec::new();
+        loop {
+            match output.recv_timeout(end.saturating_duration_since(std::time::Instant::now())) {
+                Ok(b) => text.extend(b),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return text,
+                Err(_) => panic!("the terminal is still being read"),
+            }
+        }
+    }
+
+    #[test]
+    fn the_last_output_is_not_lost() {
+        let ptys = PtyManager::new();
+        for i in 0..30 {
+            let (output, exit) = open(&ptys, &format!("t{i}"), "seq 1 3000; printf END; exit 3");
+            let text = String::from_utf8(all(&output)).unwrap();
+            // Closing the terminal's input may echo one more line break.
+            assert!(text.trim_end().ends_with("2999\r\n3000\r\nEND"), "{} bytes, ending in {:?}", text.len(), &text[text.len().saturating_sub(20)..]);
+            assert_eq!(exit.recv_timeout(Duration::from_secs(5)).unwrap(), Some(3));
+        }
+    }
+
+    #[test]
+    fn a_process_left_behind_does_not_hold_the_terminal() {
+        let ptys = PtyManager::new();
+        // Quiet, and one that never stops printing.
+        for (id, left) in [("quiet", "sleep 20"), ("noisy", "timeout 20 yes")] {
+            let (output, _exit) = open(&ptys, id, &format!("trap '' HUP; {left} & echo ready; sleep 0.2"));
+            let text = all(&output);
+            assert!(text.windows(5).any(|w| w == b"ready"));
         }
     }
 }

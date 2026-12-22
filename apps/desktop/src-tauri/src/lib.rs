@@ -300,7 +300,9 @@ async fn remove_project(app: State<'_, App>, project_id: String) -> CmdResult<()
     st.projects.retain(|p| p.id != project_id);
     let tasks: Vec<String> = st.tasks.iter().map(|t| t.id.clone()).collect();
     st.links.retain(|l| tasks.contains(&l.from) && tasks.contains(&l.to));
-    app.save(&st)
+    app.save(&st)?;
+    bus::prune(&app, &st);
+    Ok(())
 }
 
 #[tauri::command]
@@ -735,6 +737,7 @@ async fn delete_task(app: State<'_, App>, task_id: String) -> CmdResult<()> {
         let leads = st.links.iter().filter(|l| l.to == task_id).map(|l| l.from.clone()).collect();
         st.links.retain(|l| l.from != task_id && l.to != task_id);
         app.save(&st)?;
+        bus::prune(&app, &st);
         leads
     };
     for lead in leads {
@@ -779,6 +782,7 @@ async fn link_remove(handle: AppHandle, app: State<'_, App>, id: String) -> CmdR
         let lead = st.links.iter().find(|l| l.id == id).map(|l| l.from.clone());
         st.links.retain(|l| l.id != id);
         app.save(&st)?;
+        bus::prune(&app, &st);
         lead
     };
     if let Some(lead) = lead {
@@ -1245,7 +1249,7 @@ fn open_in_browser(url: &str) -> CmdResult<()> {
 
 #[cfg(not(windows))]
 fn open_in_browser(url: &str) -> CmdResult<()> {
-    std::process::Command::new("xdg-open").arg(url).spawn().map(|_| ()).map_err(err)
+    raya_core::open::url(url).map_err(err)
 }
 
 #[cfg(test)]

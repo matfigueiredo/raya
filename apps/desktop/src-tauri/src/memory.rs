@@ -4,7 +4,7 @@
 //! On Windows each process counts its *private working set*, the same "Memory" column Task Manager shows;
 //! summing plain working sets would count memory the WebView2 processes share several times.
 
-use sysinfo::{Pid, ProcessesToUpdate, System};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 /// True when Raya runs from an MSIX package (the Microsoft Store build). The Store then
 /// handles updates, and the package's install folder is read-only.
@@ -27,7 +27,9 @@ pub fn packaged() -> bool {
 pub fn app_memory_bytes() -> u64 {
     let Ok(me) = sysinfo::get_current_pid() else { return 0 };
     let Ok(mut sys) = System::new() else { return 0 };
-    sys.refresh_processes(ProcessesToUpdate::All, true);
+    // Without tasks: on Linux it otherwise also lists every thread as a process, and each one
+    // would count the memory of its whole process again.
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_memory().without_tasks());
 
     let descends_from_me = |mut pid: Pid| -> bool {
         for _ in 0..16 {
@@ -85,4 +87,35 @@ fn private_bytes(pid: u32) -> Option<u64> {
 #[cfg(not(any(windows, target_os = "linux")))]
 fn private_bytes(_pid: u32) -> Option<u64> {
     None
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn threads_are_not_counted_as_processes() {
+        let (stop, wait) = std::sync::mpsc::channel::<()>();
+        let wait = std::sync::Arc::new(std::sync::Mutex::new(wait));
+        // Named like the web view's own threads, which used to be taken for its processes.
+        let threads: Vec<_> = (0..8)
+            .map(|i| {
+                let wait = wait.clone();
+                std::thread::Builder::new()
+                    .name(format!("WebKit-{i}"))
+                    .spawn(move || {
+                        let _ = wait.lock().unwrap().recv();
+                    })
+                    .unwrap()
+            })
+            .collect();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let me = private_bytes(std::process::id()).unwrap();
+        let counted = app_memory_bytes();
+        drop(stop);
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert!(counted < me * 2, "counted {counted}, this process uses {me}");
+    }
 }
