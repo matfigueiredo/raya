@@ -9,7 +9,7 @@
   import { Channel } from "@tauri-apps/api/core";
   import { Recorder, MAX_SECONDS } from "./lib/voice.svelte";
   import TerminalView from "./lib/Terminal.svelte";
-  import MarkdownView, { whileRenaming } from "./lib/MarkdownView.svelte";
+  import MarkdownView, { saveNotes, whileRenaming } from "./lib/MarkdownView.svelte";
   import NewTaskDialog from "./lib/NewTaskDialog.svelte";
   import AddProjectDialog from "./lib/AddProjectDialog.svelte";
   import DiffModal from "./lib/DiffModal.svelte";
@@ -211,6 +211,67 @@
     }
   }
 
+  // The notes left open come back when Raya opens again: which files, never their words (those
+  // are in the files). A note leaves the list when its tab is closed.
+  interface SavedNote {
+    projectId: string;
+    taskId: string | null;
+    name: string;
+    path: string;
+    fresh: boolean;
+    /** The tab that had the keyboard. */
+    active: boolean;
+  }
+  const NOTES_KEY = "raya.notes.v1";
+  /** False until the saved notes were read: an empty list must not be written over them. */
+  let notesBack = $state(false);
+  /** Notes whose folder could not be read this time (WSL not answering): kept for the next one. */
+  let notesAway = $state<SavedNote[]>([]);
+  $effect(() => {
+    if (!notesBack) return;
+    const open = tabs.flatMap((tb): SavedNote[] => (tb.md ? [{ projectId: tb.projectId, taskId: tb.taskId, ...tb.md, active: tb.id === activeTabId }] : []));
+    try {
+      localStorage.setItem(NOTES_KEY, JSON.stringify([...open, ...notesAway.filter((n) => !open.some((o) => o.path === n.path))]));
+    } catch {
+      /* storage off */
+    }
+  });
+  async function reopenNotes() {
+    let saved: SavedNote[] = [];
+    try {
+      const raw = JSON.parse(localStorage.getItem(NOTES_KEY) ?? "[]");
+      if (Array.isArray(raw)) saved = raw;
+    } catch {
+      /* ignore */
+    }
+    // Its project or its task was deleted: there is nowhere to open it.
+    saved = saved.filter((n) => projects.some((p) => p.id === n.projectId) && (!n.taskId || tasks.some((tk) => tk.id === n.taskId && tk.project_id === n.projectId)));
+    const folders = new Map<string, Promise<MdFile[] | null>>();
+    for (const n of saved) {
+      const key = `${n.projectId} ${n.taskId}`;
+      if (!folders.has(key)) folders.set(key, api.mdList(n.projectId, n.taskId).catch(() => null));
+    }
+    const away: SavedNote[] = [];
+    let show: Tab | undefined;
+    for (const n of saved) {
+      const files = await folders.get(`${n.projectId} ${n.taskId}`)!;
+      if (!files) {
+        away.push({ ...n, active: false });
+        continue;
+      }
+      const f = files.find((x) => x.name === n.name);
+      // Not there any more, or opened by hand while the folders were being read.
+      if (!f || tabs.some((tb) => tb.md?.path === f.path)) continue;
+      const id = nextTermId();
+      tabs.push({ id, kind: "md", taskId: n.taskId, projectId: n.projectId, title: f.name, alive: true, start: async () => {}, md: { name: f.name, path: f.path, fresh: !!n.fresh } });
+      if (mode === "canvas") ensureBox(id);
+      if (!show || n.active) show = tabs[tabs.length - 1];
+    }
+    notesAway = away;
+    notesBack = true;
+    // Where the person left off, unless they already went somewhere else.
+    if (show && mode !== "lanes" && !selectedTaskId && !tabs.some((tb) => tb.id === activeTabId && !tb.md)) selectTab(show);
+  }
   function toggleNewMenu(e: MouseEvent) {
     if (newMenu) {
       newMenu = null;
@@ -416,6 +477,15 @@
   let tabs = $state<Tab[]>([]);
   let activeTabId = $state<string | null>(null);
   let selectedTaskId = $state<string | null>(null);
+
+  // Closing the window with a note open waits for its last words to reach the file (they are
+  // saved a second after the last key). Never for long: the window has to close.
+  let noteOpen = $derived(tabs.some((tb) => tb.md));
+  $effect(() => {
+    if (!noteOpen || isPreview) return;
+    const un = win.onCloseRequested(() => Promise.race([saveNotes(), new Promise<void>((done) => setTimeout(done, 2000))]));
+    return () => void un.then((f) => f());
+  });
 
   // ---------- Tabs split in two ----------
   // The left and right pane's tabs. The active tab (the one with the keyboard) is always one of
@@ -1812,16 +1882,11 @@
     loadCanvas();
     initUpdater();
     // Raya hit an internal error last time: say so, with where the details are.
-    if (!isPreview)
-      Promise.all([api.crashReport(), api.closeReport()])
-        .then(([error, closed]) => {
-          if (error) say(t("crash.last", { e: error }), true);
-          else if (closed) say(t(closed.at ? "crash.closedAt" : "crash.closed", { at: closed.at ? new Date(closed.at).toLocaleString() : "", file: closed.report }), true);
-        })
-        .catch(() => {});
+    if (!isPreview) api.crashReport().then((r) => r && say(t("crash.last", { e: r }), true)).catch(() => {});
     load()
       .then(() => {
         projects.filter(hasGit).forEach((p) => checkBase(p, true));
+        reopenNotes();
         if (!isPreview || !tasks[0]) return;
         const view = new URLSearchParams(location.search).get("view");
         if (view === "welcome") return;

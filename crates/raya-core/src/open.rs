@@ -26,7 +26,7 @@ fn vscode_windows() -> Option<String> {
 
 /// Runs a command that hands the folder to a program and ends.
 fn launch(cmd: Command, what: &str) -> Result<()> {
-    let out = crate::journal::output("open folder", &mut hidden(cmd))?;
+    let out = hidden(cmd).output()?;
     if out.status.success() {
         return Ok(());
     }
@@ -54,7 +54,7 @@ pub fn vscode(loc: &Location, folder: &str) -> Result<()> {
             // No `code` in there (a distro that leaves the Windows PATH out, say): VS Code on
             // Windows is asked to connect to the distro.
             let Some(code) = vscode_windows() else {
-                let missing = exec::wsl_sh("find VS Code", distro, "command -v code", &[]).is_err();
+                let missing = exec::wsl_sh(distro, "command -v code", &[]).is_err();
                 return Err(if missing { anyhow!(VSCODE_MISSING) } else { inside });
             };
             let mut cmd = Command::new(code);
@@ -75,7 +75,7 @@ pub fn vscode(loc: &Location, folder: &str) -> Result<()> {
             let mut flatpak = Command::new("flatpak");
             flatpak.args(["info", "com.visualstudio.code"]);
             outside_appimage(&mut flatpak);
-            if !crate::journal::output("find VS Code", &mut flatpak).is_ok_and(|o| o.status.success()) {
+            if !flatpak.output().is_ok_and(|o| o.status.success()) {
                 return Err(anyhow!(VSCODE_MISSING));
             }
             let mut cmd = Command::new("flatpak");
@@ -127,8 +127,8 @@ pub fn url(url: &str) -> Result<()> {
 /// Starts a program that may stay open, without holding the caller: a thread of its own waits
 /// for it, or on Linux it would stay listed as a zombie after it ends.
 fn detach(mut cmd: Command) -> Result<()> {
-    let (mut child, entry) = crate::journal::spawn("open outside Raya", &mut cmd)?;
-    std::thread::spawn(move || entry.ended(child.wait().ok().and_then(|s| s.code())));
+    let mut child = cmd.spawn()?;
+    std::thread::spawn(move || child.wait());
     Ok(())
 }
 

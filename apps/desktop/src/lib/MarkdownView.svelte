@@ -2,6 +2,10 @@
   /** Each open note's "save now" and "hold saves", by its tab: renaming one saves its words
    *  first and keeps it from writing to the old name until the new one is in place. */
   const notes = new Map<string, { save: () => Promise<void>; hold: (on: boolean) => void }>();
+  /** Saves now what was typed in every open note. */
+  export async function saveNotes(): Promise<void> {
+    await Promise.all([...notes.values()].map((n) => n.save()));
+  }
   export async function whileRenaming<T>(tabId: string, rename: () => Promise<T>): Promise<T> {
     const n = notes.get(tabId);
     await n?.save();

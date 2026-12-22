@@ -9,7 +9,6 @@
 //! - It ends with Raya, however Raya ends: its stdin closes.
 
 use crate::exec::{decode_wsl_text, hidden, host_path, wsl_sh};
-use crate::journal;
 use crate::model::Location;
 use anyhow::{anyhow, Result};
 use raya_git_helper::{Answer, Ask, Fail, Reply, Request, NAME, PROTOCOL};
@@ -259,7 +258,7 @@ impl Helper {
 
 impl Line {
     fn open(mut cmd: Command, hello: Duration) -> Result<Arc<Line>> {
-        let (mut child, entry) = journal::spawn("git helper", cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()))?;
+        let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
         let (to, mut from, mut errors) = (child.stdin.take(), BufReader::new(child.stdout.take().unwrap()), child.stderr.take().unwrap());
         let line = Arc::new(Line { child: Mutex::new(child), to: Mutex::new(to), table: Mutex::default(), next: AtomicU64::new(1), born: Instant::now() });
         // The last thing it (or wsl.exe) complained about.
@@ -297,7 +296,6 @@ impl Line {
             };
             lock(&me.to).take();
             let code = me.collect();
-            entry.ended(code);
             let complaint = decode_wsl_text(&lock(&said)).trim().to_string();
             if !complaint.is_empty() {
                 why = complaint;
@@ -315,7 +313,7 @@ impl Line {
         match first.recv_timeout(hello) {
             Ok(()) => Ok(line),
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                line.kill("no answer in time");
+                line.kill();
                 Err(anyhow!("o WSL não respondeu a tempo"))
             }
             // Ended without a word: the reason comes a moment later.
@@ -361,17 +359,16 @@ impl Line {
                 Ok(None) => {}
             }
             if !killed && since.elapsed() > Duration::from_secs(2) {
-                self.kill("git helper did not leave");
+                self.kill();
                 killed = true;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
     }
 
-    fn kill(&self, why: &'static str) {
+    fn kill(&self) {
         let mut child = lock(&self.child);
         if let Ok(None) = child.try_wait() {
-            journal::killing(why, Some(child.id()));
             let _ = child.kill();
         }
     }
@@ -398,7 +395,6 @@ impl Line {
         table.flights.insert(id, Waiting { ask: ask.clone(), flight: flight.clone(), waiters: 1 });
         table.by_ask.insert(ask.clone(), id);
         drop(table);
-        journal::asking(ask.name());
         // A write that fails is the helper ending: the listener tells everyone who waits.
         self.write(&Request::Do { id, limit_ms: limit.as_millis() as u64, ask: ask.clone() });
         Some(ticket(id, flight))
@@ -442,7 +438,7 @@ impl Ticket {
             if left.is_zero() && !killed {
                 killed = true;
                 drop(answer);
-                self.line.kill("no answer in time");
+                self.line.kill();
                 answer = lock(&self.flight.answer);
                 continue;
             }
@@ -528,7 +524,7 @@ fn install(distro: &str) -> Result<String> {
     if std::fs::read(&file).is_ok_and(|now| now == programs.x86_64 || now == programs.aarch64) {
         return Ok(path);
     }
-    let machine = wsl_sh("processor type", distro, "uname -m", &[])?;
+    let machine = wsl_sh(distro, "uname -m", &[])?;
     let program = match machine.trim() {
         "x86_64" => programs.x86_64,
         "aarch64" => programs.aarch64,
@@ -538,6 +534,6 @@ fn install(distro: &str) -> Result<String> {
     // Beside it, then in its place in one step: another Raya's may be running from there.
     let new = format!("{NAME}.new-{}", std::process::id());
     std::fs::write(host_path(&host, &format!("bin/{new}")), program)?;
-    wsl_sh("install git helper", distro, r#"chmod 755 "$1" && mv -f "$1" "$2""#, &[&format!("{inside}/bin/{new}"), &path])?;
+    wsl_sh(distro, r#"chmod 755 "$1" && mv -f "$1" "$2""#, &[&format!("{inside}/bin/{new}"), &path])?;
     Ok(path)
 }
