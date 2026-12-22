@@ -95,3 +95,7 @@ jobs:
       - name: Type check
         working-directory: apps/desktop
         run: npm run check
+
+      - name: Test
+        working-directory: apps/desktop
+        run: npm test
