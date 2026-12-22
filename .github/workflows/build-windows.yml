@@ -54,6 +54,17 @@ jobs:
         working-directory: apps/desktop
         run: npx tauri build --bundles nsis --config src-tauri/tauri.ci.conf.json
 
+      # Raya must start on a Windows without Microsoft's Visual C++ package.
+      - name: Check that the program needs no Visual C++ runtime
+        shell: pwsh
+        run: |
+          $dlls = & "C:\Program Files\LLVM\bin\llvm-readobj.exe" --coff-imports target\release\raya-desktop.exe |
+            Select-String '^\s*Name: (.+)$' | ForEach-Object { $_.Matches[0].Groups[1].Value.Trim() } | Sort-Object -Unique
+          if (-not $dlls) { throw "could not read what raya-desktop.exe needs" }
+          $dlls
+          $missing = $dlls | Where-Object { $_ -match '^(msvcp|vcruntime|concrt|vcomp)\d*' }
+          if ($missing) { throw "raya-desktop.exe needs $($missing -join ', ')" }
+
       - name: Upload installer
         id: upload-unsigned
         uses: actions/upload-artifact@v4

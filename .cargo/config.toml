@@ -7,3 +7,11 @@ GGML_AVX = "ON"
 GGML_AVX2 = "ON"
 GGML_FMA = "ON"
 GGML_F16C = "ON"
+# On Windows, whisper.cpp uses the same built-in C++ runtime as the rest (see below).
+CMAKE_MSVC_RUNTIME_LIBRARY = "MultiThreaded"
+
+# The C++ runtime goes inside the program: without this, whisper.cpp makes Raya need
+# MSVCP140.dll, and it does not start on a Windows without Microsoft's Visual C++ package.
+# build-windows.yml checks it.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
