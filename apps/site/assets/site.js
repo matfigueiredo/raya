@@ -290,7 +290,7 @@ var STORE_FIRST = true;
     if (!g || !window.Path2D) return;
     var hero = document.querySelector('.hero');
     var intro = document.querySelector('.intro');
-    var W = 0, H = 0, deep = 0, k = 1, mx = -999, my = -999;
+    var W = 0, H = 0, deep = 0, k = 1;
     var rays = [
       { s: 'work', c: '95,240,224', y: .62, z: 1.25, o: .59 },
       { s: 'wait', c: '255,196,107', y: .9, z: 1, o: .34 },
@@ -311,9 +311,6 @@ var STORE_FIRST = true;
     };
     retag();
     var body = new Path2D('M32 12C42 17 53 24 59 33C50 35 41 39 32 47C23 39 14 35 5 33C11 24 22 17 32 12Z');
-    var dust = [];
-    for (var i = 0; i < 150; i++) dust.push([(i * .61803) % 1, (i * .3247) % 1, (i * .7549) % 1]);
-
     function dot(x, y, r) { g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.fill(); }
     function at(r, t) {
       var u = ((r.o + t * PACE + Math.sin(t * .3 + r.o * 40) * .01) % 1 + 1) % 1;
@@ -322,12 +319,6 @@ var STORE_FIRST = true;
 
     function draw(t) {
       g.clearRect(0, 0, W, H);
-      dust.forEach(function (d) {
-        // The plankton lights up near the pointer.
-        var x = d[0] * W, y = d[1] * H, near = Math.max(0, 1 - Math.hypot(x - mx, y - my) / 170);
-        g.fillStyle = 'rgba(95,240,224,' + (.1 + .14 * Math.pow(Math.sin(t * (.4 + d[2]) + d[2] * 30), 2) + near * .8) + ')';
-        dot(x, y, .8 + d[2] * 1.2 + near * 2);
-      });
       rays.forEach(function (r, i) {
         var n = W < 760 ? 70 : 150, step = 5.6 / (1.3 * W * PACE);
         for (var j = n; j > 0; j--) {
@@ -391,12 +382,6 @@ var STORE_FIRST = true;
       draw(clock);
     }
     size();
-    hero.addEventListener('pointermove', function (e) {
-      var b = canvas.getBoundingClientRect();
-      mx = e.clientX - b.left;
-      my = e.clientY - b.top;
-    });
-    hero.addEventListener('pointerleave', function () { mx = my = -999; });
     window.addEventListener('resize', size);
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(size);
     if ('ResizeObserver' in window) new ResizeObserver(size).observe(intro);
