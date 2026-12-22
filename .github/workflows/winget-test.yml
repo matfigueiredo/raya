@@ -22,8 +22,9 @@ jobs:
           winget settings --enable LocalManifestFiles
           $m = (Get-ChildItem packaging\winget\manifests\r\Raya\Raya -Directory).FullName
           "manifests: $m"
+          # -1978335192: valid, with warnings.
           winget validate $m
-          if ($LASTEXITCODE) { throw "validate: $LASTEXITCODE" }
+          if ($LASTEXITCODE -notin 0, -1978335192) { throw "validate: $LASTEXITCODE" }
           winget install --manifest $m --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
           if ($LASTEXITCODE) { throw "install: $LASTEXITCODE" }
           $key = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -eq 'Raya'
