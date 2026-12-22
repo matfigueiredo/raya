@@ -62,7 +62,7 @@ jobs:
           "Visual C++ files set aside: $gone of $($dlls.Count)"
           Open 'without Visual C++'
           Get-ChildItem C:\Windows\System32\*.dll.off | ForEach-Object { Rename-Item $_.FullName ($_.Name -replace '\.off$') }
-          winget uninstall --manifest $m --silent --disable-interactivity
+          winget uninstall --manifest $m --silent --accept-source-agreements --disable-interactivity
           if ($LASTEXITCODE) { throw "uninstall: $LASTEXITCODE" }
           Start-Sleep 5
           if (Test-Path $exe) { throw 'the program is still there' }
