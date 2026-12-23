@@ -12,7 +12,7 @@ jobs:
       - run: |
           sudo apt-get update -q >/dev/null; sudo apt-get install -yq ffmpeg >/dev/null
           pip install -q piper-tts
-          python -m piper.download_voices pt_BR-faber-medium pt_BR-cadu-medium pt_BR-jeff-medium en_US-lessac-medium
+          for i in 1 2 3 4; do python -m piper.download_voices pt_BR-faber-medium pt_BR-cadu-medium pt_BR-jeff-medium en_US-lessac-medium && break; sleep 5; done
           for v in faber cadu jeff; do python -m piper -m pt_BR-$v-medium -f pt_$v.wav -- "Crie um webhook de pagamento no backend, escreva os testes e depois abra um pull request para eu revisar."; done
           python -m piper -m en_US-lessac-medium -f en.wav -- "Fix the login page, run the tests and deploy the new version to production."
           for l in pt_faber pt_cadu pt_jeff en; do ffmpeg -v error -i $l.wav -ar 16000 -ac 1 -c:a pcm_s16le $l-16.wav; ffprobe -v error -show_entries format=duration -of csv=p=0 $l-16.wav; done
@@ -44,7 +44,7 @@ jobs:
         continue-on-error: true
         shell: bash
         run: |
-          curl -fsSL -o small.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin
+          curl -fsSL --retry 4 --retry-all-errors -o small.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin
           echo "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb  small.bin" | sha256sum -c
           (cd apps/desktop && npm ci --silent && npm run build >/dev/null)
           # Every check is written, passed or not, with the time each took.
