@@ -80,4 +80,15 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(titles, ["", "Nova tarefa 2"]);
     }
+
+    /// Settings saved before the spoken language existed keep what they had, and get "auto".
+    #[test]
+    fn older_settings_speak_auto() {
+        let dir = std::env::temp_dir().join(format!("raya-store-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("state.json"), serde_json::json!({ "settings": { "language": "pt" } }).to_string()).unwrap();
+        let settings = Store::new(&dir).load().settings;
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((settings.language.as_str(), settings.voice_language.as_str()), ("pt", "auto"));
+    }
 }
