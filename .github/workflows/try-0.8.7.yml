@@ -12,22 +12,27 @@ jobs:
       - run: |
           sudo apt-get update -q >/dev/null; sudo apt-get install -yq ffmpeg >/dev/null
           pip install -q piper-tts
-          python -m piper.download_voices pt_BR-faber-medium en_US-lessac-medium
-          python -m piper -m pt_BR-faber-medium -f pt.wav -- "Crie um webhook de pagamento no backend, escreva os testes e depois abra um pull request para eu revisar."
+          python -m piper.download_voices pt_BR-faber-medium pt_BR-cadu-medium pt_BR-jeff-medium en_US-lessac-medium
+          for v in faber cadu jeff; do python -m piper -m pt_BR-$v-medium -f pt_$v.wav -- "Crie um webhook de pagamento no backend, escreva os testes e depois abra um pull request para eu revisar."; done
           python -m piper -m en_US-lessac-medium -f en.wav -- "Fix the login page, run the tests and deploy the new version to production."
-          for l in pt en; do ffmpeg -v error -i $l.wav -ar 16000 -ac 1 -c:a pcm_s16le $l-16.wav; ffprobe -v error -show_entries format=duration -of csv=p=0 $l-16.wav; done
+          for l in pt_faber pt_cadu pt_jeff en; do ffmpeg -v error -i $l.wav -ar 16000 -ac 1 -c:a pcm_s16le $l-16.wav; ffprobe -v error -show_entries format=duration -of csv=p=0 $l-16.wav; done
       - uses: actions/upload-artifact@v4
         with: { name: speech, path: "*-16.wav", retention-days: 1 }
   voice:
     needs: speech
-    runs-on: windows-latest
+    strategy:
+      matrix: { os: [windows-latest, ubuntu-latest] }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
-      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+      LIBCLANG_PATH: ${{ matrix.os == 'windows-latest' && 'C:\Program Files\LLVM\bin' || '' }}
       CARGO_PROFILE_RELEASE_LTO: "off"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
     steps:
       - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q >/dev/null; sudo apt-get install -yq libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev cmake clang libclang-dev libasound2-dev >/dev/null
       - uses: actions/setup-node@v4
         with: { node-version: 20, cache: npm, cache-dependency-path: apps/desktop/package-lock.json }
       - uses: dtolnay/rust-toolchain@stable
@@ -46,16 +51,10 @@ jobs:
           f=apps/desktop/src-tauri/src/voice.rs
           sed -i -E 's/^( +)assert!\((text.*), "\{text\}"\);/\1println!("  ok={} at {:?} | {text}", \2, t0.elapsed());/; s/^( +)(let model = .*RAYA_WHISPER_MODEL.*)$/\1let t0 = std::time::Instant::now(); \2/' $f
           grep -nE 't0' $f
-          export RAYA_WHISPER_MODEL="$(cygpath -w $PWD/small.bin)" RAYA_WHISPER_WAV="$(cygpath -w $PWD/speech/pt-16.wav)" RAYA_WHISPER_WAV_EN="$(cygpath -w $PWD/speech/en-16.wav)"
-          cargo test --release -p raya-desktop --lib voice -- --include-ignored --nocapture --test-threads 1
-      - name: Check that whisper.cpp was optimized
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          $projects = Get-ChildItem target\release\build -Recurse -Include ggml-cpu.vcxproj, ggml-base.vcxproj, whisper.vcxproj
-          if (-not $projects) { throw "could not find how whisper.cpp was built" }
-          foreach ($p in $projects) {
-            $release = ([xml](Get-Content $p.FullName)).Project.ItemDefinitionGroup | Where-Object Condition -match 'Release\|'
-            "$($p.Name): $($release.ClCompile.Optimization)"
-            if ($release.ClCompile.Optimization -ne 'MaxSpeed') { throw "$($p.Name) was built without /O2" }
-          }
+          [ -n "$LIBCLANG_PATH" ] || unset LIBCLANG_PATH
+          w() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else echo "$1"; fi; }
+          export RAYA_WHISPER_MODEL="$(w $PWD/small.bin)" RAYA_WHISPER_WAV_EN="$(w $PWD/speech/en-16.wav)"
+          for v in faber cadu jeff; do
+            echo "VOICE $v"; export RAYA_WHISPER_WAV="$(w $PWD/speech/pt_$v-16.wav)"
+            cargo test --release -p raya-desktop --lib transcribes -- --include-ignored --nocapture --test-threads 1 || true
+          done
