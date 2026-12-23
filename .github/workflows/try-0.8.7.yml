@@ -12,7 +12,13 @@ jobs:
       - run: |
           sudo apt-get update -q >/dev/null; sudo apt-get install -yq ffmpeg >/dev/null
           pip install -q piper-tts
-          for i in 1 2 3 4; do python -m piper.download_voices pt_BR-faber-medium pt_BR-cadu-medium pt_BR-jeff-medium en_US-lessac-medium && break; sleep 5; done
+          # Hugging Face cuts long downloads short: each picks up where it stopped.
+          B=https://huggingface.co/rhasspy/piper-voices/resolve/main
+          get() { for i in $(seq 1 40); do curl -fsSL -C - -m 60 -o "$2" "$1" && return 0; sleep 2; done; echo "GAVE UP $2"; rm -f "$2"; }
+          for v in pt/pt_BR/faber pt/pt_BR/cadu pt/pt_BR/jeff en/en_US/lessac; do
+            f=$(echo $v | cut -d/ -f2)-${v##*/}-medium.onnx
+            (get $B/$v/medium/$f $f; get $B/$v/medium/$f.json $f.json; ls -l $f) &
+          done; wait
           for v in faber cadu jeff; do python -m piper -m pt_BR-$v-medium -f pt_$v.wav -- "Crie um webhook de pagamento no backend, escreva os testes e depois abra um pull request para eu revisar."; done
           python -m piper -m en_US-lessac-medium -f en.wav -- "Fix the login page, run the tests and deploy the new version to production."
           for l in pt_faber pt_cadu pt_jeff en; do ffmpeg -v error -i $l.wav -ar 16000 -ac 1 -c:a pcm_s16le $l-16.wav; ffprobe -v error -show_entries format=duration -of csv=p=0 $l-16.wav; done
