@@ -127,7 +127,7 @@
     voice.phase = "transcribing";
     try {
       const audio = await recorder.stop();
-      const text = await api.voiceTranscribe(audio, i18n.lang);
+      const text = await api.voiceTranscribe(audio, i18n.lang, settings.voice_language);
       if (!text.trim()) say(t("voice.nothing"));
       else if (voice.target && tabs.some((tb) => tb.id === voice.target)) {
         window.dispatchEvent(new CustomEvent("raya:paste", { detail: { id: voice.target, text } }));

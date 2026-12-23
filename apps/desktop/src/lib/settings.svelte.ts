@@ -14,9 +14,17 @@ export interface Settings {
   agent_hooks: boolean;
   /** The Claude plan's session and weekly usage in the status bar. */
   claude_usage: boolean;
+  /** The language spoken to the agents ("pt", "en", "es"); "auto": Whisper works it out, which takes a pass over the audio of its own. */
+  voice_language: string;
 }
 
 export const uiFonts = ["Inter", "Segoe UI Variable Text", "system"];
+/** Languages offered for speech, in their own names. */
+export const voiceLanguages: [string, string][] = [
+  ["pt", "Português"],
+  ["en", "English"],
+  ["es", "Español"],
+];
 export const termFonts = ["JetBrains Mono", "Cascadia Code", "Cascadia Mono", "Consolas"];
 
 export const settings = $state<Settings>({
@@ -30,6 +38,7 @@ export const settings = $state<Settings>({
   auto_update: true,
   agent_hooks: true,
   claude_usage: true,
+  voice_language: "auto",
 });
 
 export function uiFontStack(name: string): string {
