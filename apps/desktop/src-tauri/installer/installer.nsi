@@ -3,7 +3,8 @@
 ;   - no welcome, folder or finish wizard pages: it installs in the user's folder right away;
 ;   - the install page is a small dark window (logo, title, mint progress bar);
 ;   - a dark "Raya is ready" page with an "Open Raya" button;
-;   - a desktop shortcut is always made (the old finish page offered it, checked).
+;   - a desktop shortcut is always made (the old finish page offered it, checked);
+;   - a QuietUninstallString, so that a silent uninstall asks nothing.
 ; In-app updates (passive mode) show the same dark install page and close by themselves.
 ; When updating Tauri, compare its new template with installer.tauri-2.13.1.nsi.
 Target {{installer_target}}
@@ -772,6 +773,8 @@ Section Install
   WriteRegStr SHCTX "${UNINSTKEY}" "Publisher" "${MANUFACTURER}"
   WriteRegStr SHCTX "${UNINSTKEY}" "InstallLocation" "$\"$INSTDIR$\""
   WriteRegStr SHCTX "${UNINSTKEY}" "UninstallString" "$\"$INSTDIR\uninstall.exe$\""
+  ; For winget and other tools that uninstall without anyone there: no language or confirm window
+  WriteRegStr SHCTX "${UNINSTKEY}" "QuietUninstallString" "$\"$INSTDIR\uninstall.exe$\" /S"
   WriteRegDWORD SHCTX "${UNINSTKEY}" "NoModify" "1"
   WriteRegDWORD SHCTX "${UNINSTKEY}" "NoRepair" "1"
 

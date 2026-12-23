@@ -68,6 +68,18 @@ jobs:
           $missing = $dlls | Where-Object { $_ -match '^(msvcp|vcruntime|concrt|vcomp)\d*' }
           if ($missing) { throw "raya-desktop.exe needs $($missing -join ', ')" }
 
+      # Without it, voice works but takes minutes (see .cargo/whisper.cmake).
+      - name: Check that whisper.cpp was optimized
+        shell: pwsh
+        run: |
+          $projects = Get-ChildItem target\release\build -Recurse -Include ggml-cpu.vcxproj, ggml-base.vcxproj, whisper.vcxproj
+          if (-not $projects) { throw "could not find how whisper.cpp was built" }
+          foreach ($p in $projects) {
+            $release = ([xml](Get-Content $p.FullName)).Project.ItemDefinitionGroup | Where-Object Condition -match 'Release\|'
+            "$($p.Name): $($release.ClCompile.Optimization)"
+            if ($release.ClCompile.Optimization -ne 'MaxSpeed') { throw "$($p.Name) was built without /O2" }
+          }
+
       - name: Upload installer
         id: upload-unsigned
         uses: actions/upload-artifact@v4

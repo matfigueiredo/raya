@@ -320,6 +320,7 @@ mod tests {
         assert!(text.contains("webhook") && text.contains("pull request"), "{text}");
         // The language set by hand: the same words, without working it out first.
         let text = transcribe(&model, &speech, "en", chosen_language("pt")).unwrap();
+        println!("speech, language set: {text}");
         assert!(text.contains("webhook") && text.contains("pull request"), "{text}");
         let quiet: Vec<f32> = speech.iter().map(|x| x * 0.1).collect();
         assert!(!silent(&quiet));
