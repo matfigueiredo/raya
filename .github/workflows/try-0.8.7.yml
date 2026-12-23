@@ -24,6 +24,8 @@ jobs:
     timeout-minutes: 30
     env:
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -45,32 +47,15 @@ jobs:
           sed -i -E 's/^( +)assert!\((text.*), "\{text\}"\);/\1println!("  ok={} at {:?} | {text}", \2, t0.elapsed());/; s/^( +)(let model = .*RAYA_WHISPER_MODEL.*)$/\1let t0 = std::time::Instant::now(); \2/' $f
           grep -nE 't0' $f
           export RAYA_WHISPER_MODEL="$(cygpath -w $PWD/small.bin)" RAYA_WHISPER_WAV="$(cygpath -w $PWD/speech/pt-16.wav)" RAYA_WHISPER_WAV_EN="$(cygpath -w $PWD/speech/en-16.wav)"
-          cargo test --release -p raya-desktop voice -- --include-ignored --nocapture --test-threads 1
-  uninstall:
-    runs-on: windows-2025
-    timeout-minutes: 40
-    env:
-      LIBCLANG_PATH: C:\Program Files\LLVM\bin
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 20, cache: npm, cache-dependency-path: apps/desktop/package-lock.json }
-      - uses: dtolnay/rust-toolchain@stable
-        with: { targets: "x86_64-unknown-linux-musl,aarch64-unknown-linux-musl" }
-      - uses: Swatinem/rust-cache@v2
-      - name: Build, install and uninstall with winget
+          cargo test --release -p raya-desktop --lib voice -- --include-ignored --nocapture --test-threads 1
+      - name: Check that whisper.cpp was optimized
         continue-on-error: true
         shell: pwsh
         run: |
-          Push-Location apps/desktop; npm ci --silent; npx tauri build --bundles nsis --config src-tauri/tauri.ci.conf.json; Pop-Location
-          $setup = (Get-ChildItem target\release\bundle\nsis\*.exe).FullName
-          Start-Process $setup '/S' -Wait
-          $key = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Raya'
-          $key | Format-List DisplayVersion, UninstallString, QuietUninstallString
-          $exe = Join-Path $key.InstallLocation.Trim('"') 'raya-desktop.exe'
-          "installed: $(Test-Path $exe)"
-          winget source remove msstore --disable-interactivity
-          winget uninstall --product-code Raya --silent --accept-source-agreements --disable-interactivity
-          "winget uninstall: code $LASTEXITCODE"
-          foreach ($i in 1..15) { if (-not (Test-Path $exe)) { break }; Start-Sleep 1 }
-          "RESULT program gone: $(-not (Test-Path $exe)), key gone: $(-not (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Raya'))"
+          $projects = Get-ChildItem target\release\build -Recurse -Include ggml-cpu.vcxproj, ggml-base.vcxproj, whisper.vcxproj
+          if (-not $projects) { throw "could not find how whisper.cpp was built" }
+          foreach ($p in $projects) {
+            $release = ([xml](Get-Content $p.FullName)).Project.ItemDefinitionGroup | Where-Object Condition -match 'Release\|'
+            "$($p.Name): $($release.ClCompile.Optimization)"
+            if ($release.ClCompile.Optimization -ne 'MaxSpeed') { throw "$($p.Name) was built without /O2" }
+          }
