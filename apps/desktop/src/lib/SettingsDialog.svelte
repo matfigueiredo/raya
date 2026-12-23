@@ -1,7 +1,7 @@
 <script lang="ts">
   import Modal from "./Modal.svelte";
   import { api, agentLabel, errorText, type Agent } from "./api";
-  import { settings, saveSettings, applySettings, termFonts, uiFonts, termFontStack, type Settings } from "./settings.svelte";
+  import { settings, saveSettings, applySettings, termFonts, uiFonts, voiceLanguages, termFontStack, type Settings } from "./settings.svelte";
   import { t } from "./i18n.svelte";
   import { updater, checkForUpdate, installUpdate } from "./updater.svelte";
 
@@ -153,6 +153,16 @@
                 <span>{t(voiceModel.model === "light" ? "set.voiceLight" : "set.voiceBalanced", { mb: voiceModel.size_mb })}</span>
               </div>
               <button type="button" class="btn" onclick={removeVoice}>{t("set.voiceRemove")}</button>
+            </div>
+            <div class="updates">
+              <div>
+                <strong id="t-spoken">{t("set.voiceLanguage")}</strong>
+                <span>{t("set.voiceLanguageHint")}</span>
+              </div>
+              <select class="field spoken" aria-labelledby="t-spoken" bind:value={draft.voice_language}>
+                <option value="auto">{t("set.voiceLanguageAuto")}</option>
+                {#each voiceLanguages as [id, name] (id)}<option value={id}>{name}</option>{/each}
+              </select>
             </div>
           {/if}
           <div class="updates">
@@ -306,6 +316,10 @@
   }
   .updates .btn {
     height: 34px;
+    flex-shrink: 0;
+  }
+  .updates .spoken {
+    width: 150px;
     flex-shrink: 0;
   }
   .err {

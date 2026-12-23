@@ -284,6 +284,8 @@ pub struct Settings {
     pub agent_hooks: bool,
     /// Show how much of the Claude plan's session and weekly limits is used, in the status bar.
     pub claude_usage: bool,
+    /// The language spoken to the agents ("pt", "en", "es"), or "auto" for Whisper to work it out.
+    pub voice_language: String,
 }
 
 impl Default for Settings {
@@ -299,6 +301,7 @@ impl Default for Settings {
             auto_update: true,
             agent_hooks: true,
             claude_usage: true,
+            voice_language: "auto".into(),
         }
     }
 }

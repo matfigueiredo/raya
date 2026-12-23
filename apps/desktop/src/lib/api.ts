@@ -289,8 +289,8 @@ export const api = {
   voiceDownload: (model: "balanced" | "light", onEvent: Channel<{ got: number; total: number }>) => invoke<void>("voice_download", { model, onEvent }),
   voiceRemove: () => invoke<void>("voice_remove"),
   /** Audio (32-bit float, mono, 16 kHz) to text. */
-  voiceTranscribe: (samples: Float32Array, lang: string) =>
-    invoke<string>("voice_transcribe", new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength), { headers: { "x-lang": lang } }),
+  voiceTranscribe: (samples: Float32Array, lang: string, spoken: string) =>
+    invoke<string>("voice_transcribe", new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength), { headers: { "x-lang": lang, "x-spoken": spoken } }),
   /** Markdown notes in a task's folder (or the project's): a new one is `<base>.md`, or `<base>-2.md`... */
   mdCreate: (projectId: string, taskId: string | null, base: string) => invoke<MdFile>("md_create", { projectId, taskId, base }),
   mdList: (projectId: string, taskId: string | null) => invoke<MdFile[]>("md_list", { projectId, taskId }),

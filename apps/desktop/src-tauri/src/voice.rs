@@ -168,11 +168,13 @@ pub fn voice_remove(app: AppHandle) -> Result<(), String> {
 }
 
 /// Turns a recording into text. The body is the audio: 32-bit floats, mono, 16 kHz; the
-/// header `x-lang` is the window's language, used only if the spoken one cannot be told.
+/// header `x-lang` is the window's language, used only if the spoken one cannot be told;
+/// `x-spoken` is the language chosen in the settings, or "auto".
 #[tauri::command]
 pub async fn voice_transcribe(app: AppHandle, request: Request<'_>) -> Result<String, String> {
     let InvokeBody::Raw(bytes) = request.body() else { return Err("VOICE_FAILED".into()) };
     let lang = request.headers().get("x-lang").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let chosen = request.headers().get("x-spoken").and_then(|v| v.to_str().ok()).and_then(chosen_language);
     if !cpu_ok() {
         return Err("VOICE_CPU".into());
     }
@@ -183,7 +185,7 @@ pub async fn voice_transcribe(app: AppHandle, request: Request<'_>) -> Result<St
     if samples.len() < 8_000 || silent(&samples) {
         return Ok(String::new());
     }
-    tauri::async_runtime::spawn_blocking(move || transcribe(&path, &samples, &lang)).await.map_err(|_| "VOICE_FAILED".to_string())?.map_err(|_| "VOICE_FAILED".into())
+    tauri::async_runtime::spawn_blocking(move || transcribe(&path, &samples, &lang, chosen)).await.map_err(|_| "VOICE_FAILED".to_string())?.map_err(|_| "VOICE_FAILED".into())
 }
 
 /// Whether the loudest stretch of the recording is still below what a voice makes, even a
@@ -196,15 +198,27 @@ fn silent(samples: &[f32]) -> bool {
     loudest < 0.004
 }
 
-pub(crate) fn transcribe(model: &std::path::Path, samples: &[f32], lang: &str) -> Result<String, String> {
+/// The language set for speech, as Whisper names it; None for "auto" or one it does not know.
+fn chosen_language(setting: &str) -> Option<&'static str> {
+    whisper_rs::get_lang_id(setting).and_then(whisper_rs::get_lang_str)
+}
+
+pub(crate) fn transcribe(model: &std::path::Path, samples: &[f32], lang: &str, chosen: Option<&str>) -> Result<String, String> {
     let path = model.to_str().ok_or("caminho do modelo inválido")?;
     let ctx = WhisperContext::new_with_params(path, WhisperContextParameters::default()).map_err(|e| format!("não deu para abrir o modelo de voz: {e}"))?;
     let mut state = ctx.create_state().map_err(|e| e.to_string())?;
     let threads = std::thread::available_parallelism().map(|n| n.get().min(8)).unwrap_or(4);
-    // The language is the one spoken, not the window's: Whisper hears it in the first
-    // 30 seconds. The window's language is only what is left if that fails.
-    state.pcm_to_mel(samples, threads).map_err(|e| e.to_string())?;
-    let spoken = state.lang_detect(0, threads).ok().and_then(|(id, _)| whisper_rs::get_lang_str(id)).unwrap_or(lang);
+    let spoken = match chosen {
+        // Set by the person: telling it apart would cost one more pass over the audio, about
+        // half the time of a short recording.
+        Some(l) => l,
+        // The language is the one spoken, not the window's: Whisper hears it in the first
+        // 30 seconds. The window's language is only what is left if that fails.
+        None => {
+            state.pcm_to_mel(samples, threads).map_err(|e| e.to_string())?;
+            state.lang_detect(0, threads).ok().and_then(|(id, _)| whisper_rs::get_lang_str(id)).unwrap_or(lang)
+        }
+    };
     let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
     let hint = match spoken {
         "pt" => "Pedido a um agente de programação: endpoint, webhook, backend, frontend, deploy, commit, branch, pull request, merge, testes, API.",
@@ -280,6 +294,16 @@ mod tests {
         assert_eq!(clean("parêntese sem fim (assim"), "parêntese sem fim (assim");
     }
 
+    #[test]
+    fn spoken_language_setting() {
+        assert_eq!(chosen_language("pt"), Some("pt"));
+        assert_eq!(chosen_language("en"), Some("en"));
+        assert_eq!(chosen_language("es"), Some("es"));
+        assert_eq!(chosen_language("auto"), None);
+        assert_eq!(chosen_language(""), None);
+        assert_eq!(chosen_language("xx"), None);
+    }
+
     /// With a model and a recording at hand (`RAYA_WHISPER_MODEL`, `RAYA_WHISPER_WAV`: 16-bit
     /// mono 16 kHz), the same path the app takes: the speech, the speech ten times quieter,
     /// and silence.
@@ -291,19 +315,22 @@ mod tests {
         let at = bytes.windows(4).position(|w| w == b"data").unwrap() + 8;
         let speech: Vec<f32> = bytes[at..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
         // Portuguese spoken with the window in English stays Portuguese.
-        let text = transcribe(&model, &speech, "en").unwrap();
+        let text = transcribe(&model, &speech, "en", None).unwrap();
         println!("speech: {text}");
+        assert!(text.contains("webhook") && text.contains("pull request"), "{text}");
+        // The language set by hand: the same words, without working it out first.
+        let text = transcribe(&model, &speech, "en", chosen_language("pt")).unwrap();
         assert!(text.contains("webhook") && text.contains("pull request"), "{text}");
         let quiet: Vec<f32> = speech.iter().map(|x| x * 0.1).collect();
         assert!(!silent(&quiet));
-        let text = transcribe(&model, &quiet, "pt").unwrap();
+        let text = transcribe(&model, &quiet, "pt", None).unwrap();
         println!("quiet: {text}");
         assert!(text.contains("pagamento"), "{text}");
         if let Ok(wav) = std::env::var("RAYA_WHISPER_WAV_EN") {
             let bytes = std::fs::read(wav).unwrap();
             let at = bytes.windows(4).position(|w| w == b"data").unwrap() + 8;
             let english: Vec<f32> = bytes[at..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
-            let text = transcribe(&model, &english, "pt").unwrap();
+            let text = transcribe(&model, &english, "pt", None).unwrap();
             println!("english: {text}");
             assert!(text.to_lowercase().contains("deploy") && !text.contains("ção"), "{text}");
         }
