@@ -2,8 +2,8 @@
    the HTML carries the English one for visitors without JavaScript. */
 var STRINGS = {
   "en": {
-    "meta.title": "Raya: run several coding agents at once on Windows, WSL and Linux",
-    "meta.description": "Raya is a light, free desktop app for running several coding agents at once on Windows, WSL and Linux. Each task gets its own git worktree, branch and terminal.",
+    "meta.title": "Raya: a light, fast app for running several coding agents at once",
+    "meta.description": "Raya is a light, fast and free desktop app, built in Rust, for running several coding agents at once on Windows, WSL and Linux. macOS is coming soon.",
     "nav.skip": "Skip to content",
     "nav.label": "Main",
     "lang.label": "Language",
@@ -12,6 +12,7 @@ var STRINGS = {
     "cta.download": "Download for Windows",
     "cta.download.store": "Get it from Microsoft Store",
     "cta.downloadLinux": "Download for Linux",
+    "cta.mac": "Coming soon to macOS",
     "dl.note": "If Windows asks you to confirm the direct installer, click “More info”, then “Run anyway”.",
     "dl.cmd": "Or in the terminal:",
     "dl.copy": "Copy",
@@ -27,8 +28,8 @@ var STRINGS = {
     "st.p2": "Raya tells you, even from the background.",
     "st.t3": "Done",
     "st.p3": "Read the diff, merge, or open the PR on GitHub or Azure DevOps.",
-    "why.title": "Made for people who don’t use a Mac.",
-    "why.p1": "On macOS, running several agents side by side is already normal. Raya brings that to Windows and WSL, and was made for them from day one.",
+    "why.title": "Windows, WSL and Linux. Soon, macOS.",
+    "why.p1": "It is the same app on all of them, with each system’s own real terminal.",
     "why.p2": "Projects inside WSL run at full speed, next to the ones on Windows, in the same window.",
     "why.p3": "Works with Claude Code, Codex, Antigravity, OpenCode and GitHub Copilot. There is no account to create, and your logins stay in each program.",
     "how.title": "From task to merge.",
@@ -43,21 +44,21 @@ var STRINGS = {
     "how.d1": "raya/pix-payment",
     "how.d3": "raya/fix-login",
     "how.d4": "+121 −18, 3 files",
-    "light.title": "Light enough to stay open all day.",
+    "light.title": "Light, instant, built in Rust.",
+    "light.p": "The core is Rust, with no Electron. Raya opens, responds and stays out of the way, so your computer’s power goes to the agents.",
     "light.a": "to download on Windows",
-    "light.b": "of memory when idle, because the core is written in Rust",
-    "light.c0": "Free",
-    "light.c": "and open source: the code is <a href=\"https://github.com/matfigueiredo/raya\" target=\"_blank\" rel=\"noopener\">on GitHub</a>",
+    "light.b": "of memory when idle",
+    "light.c": "of one processor core when idle",
     "end.p": "Raya updates itself when a new version is out.",
     "foot.privacy": "Privacy",
     "foot.by": "Made by <a href=\"https://www.linkedin.com/in/matheus-figueiredo1207\" target=\"_blank\" rel=\"noopener\">Matheus Figueiredo</a>",
     "nav.app": "The app",
     "hero.title": "While one agent works, send out three more.",
-    "hero.sub": "Raya runs Claude Code, Codex and others side by side on Windows and WSL, and calls you when one of them needs you.",
-    "hero.subLinux": "Raya runs Claude Code, Codex and others side by side on Linux, and calls you when one of them needs you.",
-    "dl.direct": "Free and open source. Also on the <a href=\"https://apps.microsoft.com/detail/9NC7S6DTB6CP\">Microsoft Store</a> and for <a href=\"?os=linux\" data-os-pick=\"linux\">Linux</a>.",
-    "dl.direct.store": "Free and open source. Also as a <a href=\"/download/Raya-setup.exe\" download>direct installer</a> and for <a href=\"?os=linux\" data-os-pick=\"linux\">Linux</a>.",
-    "dl.linuxMeta": "Free and open source. This is the .deb; there is also an <a href=\"/download/raya.x86_64.rpm\" download>.rpm</a>, an <a href=\"/download/Raya.AppImage\" download>AppImage</a> and the <a href=\"?os=windows\" data-os-pick=\"windows\">Windows version</a>.",
+    "hero.sub": "Raya runs Claude Code, Codex and others side by side in a light, fast app built in Rust, and calls you when one of them needs you.",
+    "dl.direct": "Free and open source. Also on the <a href=\"https://apps.microsoft.com/detail/9NC7S6DTB6CP\">Microsoft Store</a> and for <a href=\"?os=linux\" data-os-pick=\"linux\">Linux</a>. macOS is coming soon.",
+    "dl.direct.store": "Free and open source. Also as a <a href=\"/download/Raya-setup.exe\" download>direct installer</a> and for <a href=\"?os=linux\" data-os-pick=\"linux\">Linux</a>. macOS is coming soon.",
+    "dl.linuxMeta": "Free and open source. This is the .deb; there is also an <a href=\"/download/raya.x86_64.rpm\" download>.rpm</a>, an <a href=\"/download/Raya.AppImage\" download>AppImage</a> and the <a href=\"?os=windows\" data-os-pick=\"windows\">Windows version</a>. macOS is coming soon.",
+    "dl.macMeta": "Free and open source. Already out for <a href=\"?os=windows\" data-os-pick=\"windows\">Windows</a> and <a href=\"?os=linux\" data-os-pick=\"linux\">Linux</a>.",
     "ray.n0": "Pix at checkout",
     "ray.n1": "Fix the login",
     "ray.n2": "API types",
@@ -75,8 +76,8 @@ var STRINGS = {
     "end.title": "Send out the first one."
   },
   "pt": {
-    "meta.title": "Raya: vários agentes de código ao mesmo tempo no Windows, WSL e Linux",
-    "meta.description": "Raya é um app leve e grátis para rodar vários agentes de código ao mesmo tempo no Windows, WSL e Linux. Cada tarefa tem sua própria worktree, branch e terminal.",
+    "meta.title": "Raya: um app leve e rápido para rodar vários agentes de código ao mesmo tempo",
+    "meta.description": "Raya é um app leve, rápido e grátis, feito em Rust, para rodar vários agentes de código ao mesmo tempo no Windows, WSL e Linux. Em breve para macOS.",
     "nav.skip": "Pular para o conteúdo",
     "nav.label": "Principal",
     "lang.label": "Idioma",
@@ -85,6 +86,7 @@ var STRINGS = {
     "cta.download": "Baixar para Windows",
     "cta.download.store": "Baixar na Microsoft Store",
     "cta.downloadLinux": "Baixar para Linux",
+    "cta.mac": "Em breve para macOS",
     "dl.note": "Se o Windows pedir confirmação no instalador direto, clique em “Mais informações” e depois em “Executar assim mesmo”.",
     "dl.cmd": "Ou pelo terminal:",
     "dl.copy": "Copiar",
@@ -100,8 +102,8 @@ var STRINGS = {
     "st.p2": "A Raya avisa, mesmo em segundo plano.",
     "st.t3": "Pronto",
     "st.p3": "Leia o diff, faça o merge ou abra o PR no GitHub ou no Azure DevOps.",
-    "why.title": "Feita para quem não usa Mac.",
-    "why.p1": "No macOS, rodar vários agentes lado a lado já é normal. A Raya traz isso para o Windows e o WSL, e foi feita para eles desde o primeiro dia.",
+    "why.title": "Windows, WSL e Linux. Em breve, macOS.",
+    "why.p1": "É o mesmo app em todos eles, com o terminal de verdade de cada sistema.",
     "why.p2": "Projetos dentro do WSL rodam na velocidade máxima, ao lado dos que estão no Windows, na mesma janela.",
     "why.p3": "Funciona com Claude Code, Codex, Antigravity, OpenCode e GitHub Copilot. Sem conta para criar, e seus logins continuam em cada programa.",
     "how.title": "Da tarefa ao merge.",
@@ -116,21 +118,21 @@ var STRINGS = {
     "how.d1": "raya/pagamento-pix",
     "how.d3": "raya/corrigir-login",
     "how.d4": "+121 −18, 3 arquivos",
-    "light.title": "Leve o bastante para ficar aberta o dia todo.",
+    "light.title": "Leve, instantânea, feita em Rust.",
+    "light.p": "O núcleo é em Rust, sem Electron. A Raya abre, responde e sai da frente, para a força do computador ficar com os agentes.",
     "light.a": "para baixar no Windows",
-    "light.b": "de memória parada, porque o núcleo é em Rust",
-    "light.c0": "Grátis",
-    "light.c": "e de código aberto: está tudo <a href=\"https://github.com/matfigueiredo/raya\" target=\"_blank\" rel=\"noopener\">no GitHub</a>",
+    "light.b": "de memória parada",
+    "light.c": "de um núcleo do processador, parada",
     "end.p": "A Raya se atualiza sozinha quando sai versão nova.",
     "foot.privacy": "Privacidade",
     "foot.by": "Feito por <a href=\"https://www.linkedin.com/in/matheus-figueiredo1207\" target=\"_blank\" rel=\"noopener\">Matheus Figueiredo</a>",
     "nav.app": "O app",
     "hero.title": "Enquanto um agente trabalha, solte mais três.",
-    "hero.sub": "A Raya roda Claude Code, Codex e outros lado a lado no Windows e no WSL, e te chama quando algum precisa de você.",
-    "hero.subLinux": "A Raya roda Claude Code, Codex e outros lado a lado no Linux, e te chama quando algum precisa de você.",
-    "dl.direct": "Grátis e de código aberto. Também na <a href=\"https://apps.microsoft.com/detail/9NC7S6DTB6CP\">Microsoft Store</a> e para <a href=\"?os=linux\" data-os-pick=\"linux\">Linux</a>.",
-    "dl.direct.store": "Grátis e de código aberto. Também com <a href=\"/download/Raya-setup.exe\" download>instalador direto</a> e para <a href=\"?os=linux\" data-os-pick=\"linux\">Linux</a>.",
-    "dl.linuxMeta": "Grátis e de código aberto. Este é o .deb; também tem <a href=\"/download/raya.x86_64.rpm\" download>.rpm</a>, <a href=\"/download/Raya.AppImage\" download>AppImage</a> e a <a href=\"?os=windows\" data-os-pick=\"windows\">versão para Windows</a>.",
+    "hero.sub": "A Raya roda Claude Code, Codex e outros lado a lado em um app leve e rápido, feito em Rust, e te chama quando algum precisa de você.",
+    "dl.direct": "Grátis e de código aberto. Também na <a href=\"https://apps.microsoft.com/detail/9NC7S6DTB6CP\">Microsoft Store</a> e para <a href=\"?os=linux\" data-os-pick=\"linux\">Linux</a>. Em breve para macOS.",
+    "dl.direct.store": "Grátis e de código aberto. Também com <a href=\"/download/Raya-setup.exe\" download>instalador direto</a> e para <a href=\"?os=linux\" data-os-pick=\"linux\">Linux</a>. Em breve para macOS.",
+    "dl.linuxMeta": "Grátis e de código aberto. Este é o .deb; também tem <a href=\"/download/raya.x86_64.rpm\" download>.rpm</a>, <a href=\"/download/Raya.AppImage\" download>AppImage</a> e a <a href=\"?os=windows\" data-os-pick=\"windows\">versão para Windows</a>. Em breve para macOS.",
+    "dl.macMeta": "Grátis e de código aberto. Já disponível para <a href=\"?os=windows\" data-os-pick=\"windows\">Windows</a> e <a href=\"?os=linux\" data-os-pick=\"linux\">Linux</a>.",
     "ray.n0": "Pix no checkout",
     "ray.n1": "Corrigir o login",
     "ray.n2": "Tipos da API",
@@ -177,11 +179,13 @@ var STORE_FIRST = false;
       (langs.some(function (l) { return /^pt\b/i.test(l); }) ? 'pt' : 'en');
   }
 
-  /* Linux visitors get the Linux download; everyone else, phones included, the Windows one. */
+  /* Linux visitors get the Linux download, Mac ones the "coming soon" notice; everyone else,
+     phones included, the Windows download. An iPad says it is a Mac, but a Mac has no touch screen. */
   function pickOs() {
     var p = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
     var ua = navigator.userAgent || '';
-    return param('os', ['linux', 'windows']) ||
+    if (/mac/i.test(p) && !(navigator.maxTouchPoints > 1)) p = 'macos';
+    return param('os', ['linux', 'windows', 'macos']) || (p === 'macos' ? p : null) ||
       (!/android|cros/i.test(ua) && (/linux/i.test(p) || /linux|x11/i.test(ua)) ? 'linux' : 'windows');
   }
 
@@ -194,7 +198,7 @@ var STORE_FIRST = false;
     root.lang = lang === 'pt' ? 'pt-BR' : 'en';
     root.setAttribute('data-os', os);
     all('[data-i18n]').forEach(function (el) {
-      var v = text((os === 'linux' && el.getAttribute('data-i18n-linux')) || el.getAttribute('data-i18n'));
+      var v = text(el.getAttribute('data-i18n'));
       if (v == null) return;
       if (el.tagName === 'TITLE') document.title = v;
       else el.innerHTML = v;

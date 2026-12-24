@@ -12,7 +12,7 @@ python -m http.server 8080
 # abra http://localhost:8080
 ```
 
-`?lang=pt` ou `?lang=en` força o idioma; `?os=linux` ou `?os=windows` força o sistema.
+`?lang=pt` ou `?lang=en` força o idioma; `?os=linux`, `?os=windows` ou `?os=macos` força o sistema. Quem entra de um Mac vê o aviso "Em breve para macOS" no lugar do download.
 
 ## Textos e idiomas
 
