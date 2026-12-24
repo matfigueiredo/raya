@@ -1,0 +1,22 @@
+# useraya.io, published by Dokploy on every push to master that changes apps/site.
+# The domain and its certificate are set in Dokploy (Domains tab, port 80).
+services:
+  site:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    expose:
+      - "80"
+    # Put there by each release, outside git. Without them the downloads and the app's
+    # updater stop, so a missing folder fails the deploy instead of being created empty.
+    volumes:
+      - { type: bind, source: /srv/raya-site/download, target: /usr/share/nginx/html/download, read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: /srv/raya-site/updates, target: /usr/share/nginx/html/updates, read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: /srv/raya-site/models, target: /usr/share/nginx/html/models, read_only: true, bind: { create_host_path: false } }
+    networks:
+      - dokploy-network
+
+networks:
+  dokploy-network:
+    external: true

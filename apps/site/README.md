@@ -30,4 +30,15 @@ O idioma segue esta ordem: `?lang=`, escolha salva no `localStorage` (botão EN 
 
 ## Publicar
 
-Copie `assets/` primeiro e o `index.html` por último. Mudou `site.css` ou `site.js` sem lançar versão nova? Troque o `?v=` deles no `index.html`; o `scripts/release.ps1` faz isso a cada versão.
+Suba a mudança na `master`: o Dokploy do servidor monta o site com `deploy/compose.yml` e o coloca no ar. A página fica alguns segundos fora durante a troca.
+
+Mudou `site.css` ou `site.js` sem lançar versão nova? Troque o `?v=` deles no `index.html`; o `scripts/release.ps1` faz isso a cada versão.
+
+`/download/`, `/updates/` e `/models/` não estão no repositório. Eles ficam no servidor, em `/srv/raya-site`, e o container só os lê: cada lançamento continua enviando os pacotes para lá.
+
+### No Dokploy
+
+Serviço do tipo Compose, ligado a este repositório:
+
+- Branch `master`, Compose Path `apps/site/deploy/compose.yml`, Auto Deploy ligado, Watch Paths `apps/site/**`.
+- Domains: `useraya.io` e `www.useraya.io`, serviço `site`, porta 80, HTTPS com Let's Encrypt.
