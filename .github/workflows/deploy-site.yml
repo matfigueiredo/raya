@@ -1,0 +1,71 @@
+name: Publish the site
+
+# Publishes apps/site at useraya.io when it changes on master, and on demand.
+# Only the pages and assets: installers and the update feed go up with a release.
+# Setup (secrets and the key on the server): apps/site/README.md, "Publicar".
+
+on:
+  push:
+    branches: ["master"]
+    paths:
+      - apps/site/**
+      - "!apps/site/README.md"
+      - "!apps/site/preview/**"
+      - .github/workflows/deploy-site.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time, and never cut in half.
+concurrency:
+  group: deploy-site
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Send the files
+        env:
+          HOST: ${{ secrets.SITE_SSH_HOST }}
+          PORT: ${{ secrets.SITE_SSH_PORT }}
+          KEY: ${{ secrets.SITE_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.SITE_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          for name in HOST KEY KNOWN_HOSTS; do
+            [ -n "${!name}" ] || { echo "::error::The secret SITE_SSH_$name is missing (see apps/site/README.md)"; exit 1; }
+          done
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s\n' "$KEY" > "$dir/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
+          tar -czf - -C apps/site assets index.html privacy.html code-signing.html install.sh |
+            ssh -i "$dir/key" -p "${PORT:-22}" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" "$HOST"
+
+      - name: Check useraya.io
+        run: |
+          set -euo pipefail
+          cd apps/site
+          css=$(grep -o 'assets/site\.css?v=[^"]*' index.html)
+          js=$(grep -o 'assets/site\.js?v=[^"]*' index.html)
+          ok() {
+            local page
+            page=$(curl -fsS --max-time 20 https://useraya.io/) || return 1
+            [[ $page == *"$css"* && $page == *"$js"* ]] || return 1
+            curl -fsS --max-time 20 "https://useraya.io/$css" | cmp -s - assets/site.css || return 1
+            curl -fsS --max-time 20 "https://useraya.io/$js" | cmp -s - assets/site.js
+          }
+          for _ in 1 2 3 4 5 6; do
+            if ok; then echo "useraya.io serves this version"; exit 0; fi
+            sleep 10
+          done
+          echo "::error::The files were sent, but useraya.io does not serve them. If site.css or site.js changed, change their ?v= in index.html."
+          exit 1
