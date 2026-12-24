@@ -114,6 +114,7 @@ section { padding-block: clamp(64px, 8.5vw, 124px); }
 .two p + p { margin-top: 18px; }
 
 .light { background: var(--mid); }
+.light .w > p { max-width: 36em; margin-top: 20px; font-size: 20px; }
 .light dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px 48px; margin-top: 48px; }
 .light dt { color: var(--glow); font-size: clamp(48px, 6.4vw, 88px); font-weight: 350; line-height: 1; letter-spacing: -.04em; white-space: nowrap; }
 .light dd { max-width: 17em; margin-top: 12px; font-size: 19px; }
