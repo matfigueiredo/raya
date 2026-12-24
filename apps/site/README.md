@@ -30,21 +30,15 @@ O idioma segue esta ordem: `?lang=`, escolha salva no `localStorage` (botão EN 
 
 ## Publicar
 
-Suba a mudança na `master`: o workflow `Publish the site` (`.github/workflows/deploy-site.yml`) envia as páginas e a pasta `assets/` para o servidor e confere o useraya.io. Também dá para rodar pela aba Actions. Ele não toca em `/download/` nem em `/updates/` e não apaga nada.
+Suba a mudança na `master`: o Dokploy do servidor monta o site com `deploy/compose.yml` e o coloca no ar. A página fica alguns segundos fora durante a troca.
 
 Mudou `site.css` ou `site.js` sem lançar versão nova? Troque o `?v=` deles no `index.html`; o `scripts/release.ps1` faz isso a cada versão.
 
-### Configurar (uma vez)
+`/download/`, `/updates/` e `/models/` não estão no repositório. Eles ficam no servidor, em `/srv/raya-site`, e o container só os lê: cada lançamento continua enviando os pacotes para lá.
 
-1. Copie `deploy/receive.sh` para `/usr/local/bin/raya-site-receive` no servidor, com permissão 755. Mudou esse arquivo? Copie de novo: o workflow não o atualiza.
-2. Crie uma chave só para isso (`ssh-keygen -t ed25519 -N "" -f raya-site-deploy`) e ponha a parte pública no `authorized_keys` do servidor, presa a esse script:
+### No Dokploy
 
-   ```
-   restrict,command="/usr/local/bin/raya-site-receive" ssh-ed25519 AAAA... raya-site-deploy
-   ```
+Serviço do tipo Compose, ligado a este repositório:
 
-3. Cadastre os segredos em Settings > Secrets and variables > Actions:
-   - `SITE_SSH_KEY`: a chave privada, inteira. Depois apague o arquivo.
-   - `SITE_SSH_HOST`: `usuario@ip` do servidor (o IP, porque o domínio passa pelo Cloudflare).
-   - `SITE_SSH_KNOWN_HOSTS`: a linha do servidor, já conferida, do seu `known_hosts`.
-   - `SITE_SSH_PORT`: só se a porta não for a 22.
+- Branch `master`, Compose Path `apps/site/deploy/compose.yml`, Auto Deploy ligado, Watch Paths `apps/site/**`.
+- Domains: `useraya.io` e `www.useraya.io`, serviço `site`, porta 80, HTTPS com Let's Encrypt.
