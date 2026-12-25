@@ -1,30 +1,33 @@
 <script lang="ts">
   // The Raias (lanes) board: one project's tasks in columns. Loaded only when the view opens.
   import { onMount, tick } from "svelte";
-  import { agentLabel, baseName, hasGit, isMulti, locationLabel, type Column, type Project, type Status, type Task } from "../api";
-  import { t, listOf, taskName } from "../i18n.svelte";
+  import { agentLabel, baseName, hasGit, type Column, type Project, type Status, type Task } from "../api";
+  import { t, taskName } from "../i18n.svelte";
   import { tip } from "../tip";
   import { clock, since, useClock } from "./clock.svelte";
 
   interface Props {
     project: Project;
-    projects: Project[];
     tasks: Task[];
     statuses: Record<string, Status>;
     /** Task id → new commits on the base branch that the task does not have yet. */
     behind?: Record<string, number>;
-    selectedId: string | null;
-    onProject: (id: string) => void;
+    /** What is being written on the board. The app keeps it, so leaving the board loses nothing. */
+    text: string;
+    /** The microphone, which writes in the same field. */
+    talk: { phase: "idle" | "offer" | "downloading" | "recording" | "transcribing"; seconds: number; percent: number };
+    onTalk: () => void;
+    onAsk: () => void;
+    onTerminal: () => void;
     onOpen: (task: Task) => void;
     onMove: (task: Task, columnId: string) => void;
     onStart: (task: Task) => void;
     onStartNow: (task: Task) => void;
     onAddDraft: () => void;
-    onNewTask: () => void;
     onEditColumns: () => void;
     onStopWaiting?: (task: Task) => void;
   }
-  let { project, projects, tasks, statuses, behind = {}, selectedId, onProject, onOpen, onMove, onStart, onStartNow, onAddDraft, onNewTask, onEditColumns, onStopWaiting }: Props = $props();
+  let { project, tasks, statuses, behind = {}, text = $bindable(), talk, onTalk, onAsk, onTerminal, onOpen, onMove, onStart, onStartNow, onAddDraft, onEditColumns, onStopWaiting }: Props = $props();
   /** How many cards wait for each task. */
   let waiters = $derived.by(() => {
     const n: Record<string, number> = {};
@@ -57,7 +60,6 @@
     for (const id in out) out[id].sort((a, b) => (b.column_since ?? 0) - (a.column_since ?? 0));
     return out;
   });
-  let running = $derived(mine.filter((tk) => statuses[tk.id] === "working").length);
   let workingCol = $derived(columns.find((c) => c.rule === "working")?.id ?? null);
 
   const statusOf = (tk: Task): Status => statuses[tk.id] ?? "idle";
@@ -216,44 +218,66 @@
 <svelte:window onpointerdown={outside} onresize={() => closeMenu()} />
 
 <div class="board" class:dragging={!!drag}>
-  <div class="head">
-    <label class="proj">
-      <span>{t("raias.project")}</span>
-      <select value={project.id} onchange={(e) => onProject((e.currentTarget as HTMLSelectElement).value)}>
-        {#each projects as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-      </select>
-    </label>
-    <span class="chip" class:wsl={project.location.kind === "wsl"}>{hasGit(project) ? locationLabel(project.location) : t("side.noGit")}</span>
-    {#if isMulti(project)}
-      <span class="repos-ico" use:tip={t("side.reposTip", { list: listOf(project.repos!.map((r) => r.dir)) })} aria-label={t("side.reposTip", { list: listOf(project.repos!.map((r) => r.dir)) })}>
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5z" /><path d="m2 13 10 5 10-5" /><path d="m2 18 10 5 10-5" /></svg>
-        {project.repos!.length}
-      </span>
-    {/if}
-    <span class="count">{mine.length === 1 ? t("raias.count1", { k: running }) : t("raias.count", { n: mine.length, k: running })}</span>
-    <div class="head-actions">
-      <button class="btn" onclick={onEditColumns}>{t("raias.editColumns")}</button>
-      <button class="btn primary" onclick={onNewTask}>+ {t("side.newTask")}</button>
+  <form
+    class="ask"
+    onsubmit={(e) => {
+      e.preventDefault();
+      if (text.trim()) onAsk();
+    }}
+  >
+    <label for="ask">{t("ask.what")}</label>
+    <textarea
+      id="ask"
+      rows="2"
+      bind:value={text}
+      placeholder={t("ask.placeholder")}
+      onkeydown={(e) => {
+        // Shift+Enter is a new line; an Enter that confirms an accent is not a send.
+        if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+        e.preventDefault();
+        if (text.trim()) onAsk();
+      }}></textarea>
+    <div class="ask-row">
+      <button type="button" class="btn voice-btn talk" class:rec={talk.phase === "recording"} disabled={talk.phase === "transcribing" || talk.phase === "downloading"} aria-pressed={talk.phase === "recording"} use:tip={`${talk.phase === "recording" ? t("voice.stop") : t("ask.talkTip")} · Ctrl+Shift+Space`} onclick={onTalk}>
+        {#if talk.phase === "recording"}
+          <span class="rec-dot" aria-hidden="true"></span>{t("ask.stop")}<span class="mono">{Math.floor(talk.seconds / 60)}:{String(talk.seconds % 60).padStart(2, "0")}</span>
+        {:else if talk.phase === "transcribing"}
+          {t("voice.transcribing")}
+        {:else if talk.phase === "downloading"}
+          {talk.percent}%
+        {:else}
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>
+          {t("voice.talk")}
+        {/if}
+      </button>
+      <button type="button" class="btn" use:tip={`${t("ask.terminalTip")} · Ctrl+Shift+T`} onclick={onTerminal}><span class="mono" aria-hidden="true">&gt;_</span>{t("ask.terminal")}</button>
+      <button type="submit" class="btn primary go" disabled={!text.trim()}>{t("ask.go")}</button>
     </div>
+  </form>
+
+  <div class="head">
+    <h1>{t("board.tasks")}</h1>
+    <button class="btn ghost" onclick={onEditColumns}>{t("raias.editColumns")}</button>
   </div>
 
   <div class="cols">
     {#each columns as col (col.id)}
       {@const cards = byColumn[col.id] ?? []}
       <section class="col" class:over={drag?.over === col.id} data-col={col.id} aria-labelledby="col-{col.id}">
-        <h2 id="col-{col.id}"><span class="cdot" style="background:{col.color}"></span>{colName(col)}<span class="n">{cards.length}</span></h2>
-        <p class="rule">{t(`raias.ruleDesc.${col.rule ?? "manual"}` as never)}</p>
+        <h2 id="col-{col.id}" use:tip={t(`raias.ruleDesc.${col.rule ?? "manual"}` as never)}><span class="cdot" style="background:{col.color}"></span>{colName(col)}<span class="n">{cards.length}</span></h2>
         <ol onscroll={() => closeMenu()}>
           {#each cards as tk (tk.id)}
             {@const st = statusOf(tk)}
             {@const pr = prText(tk)}
             <li data-card={tk.id} class:ghosted={drag?.id === tk.id}>
-              <button class="card" class:draft={!!tk.draft} class:sel={tk.id === selectedId} aria-current={tk.id === selectedId} onpointerdown={(e) => pointerDown(e, tk)} onclick={() => click(tk)} onkeydown={(e) => cardKey(e, tk)}>
+              <button class="card" class:draft={!!tk.draft} onpointerdown={(e) => pointerDown(e, tk)} onclick={() => click(tk)} onkeydown={(e) => cardKey(e, tk)}>
                 <span class="title">{taskName(tk)}</span>
-                {#if tk.in_project && hasGit(project) && !tk.draft && tk.branch}
+                {#if tk.draft}
+                  <!-- A task only written down has no branch, agent or status to tell. -->
+                {:else if tk.in_project && hasGit(project) && tk.branch}
                   <span class="branch mono" title={t("raias.inFolder")}><svg class="here" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-label={t("raias.inFolder")}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>{tk.branch}</span>
                 {:else}
-                  <span class="branch mono">{tk.draft ? t("raias.noBranch") : !hasGit(project) || (tk.in_project && !tk.branch) ? t("raias.inFolder") : tk.branch}</span>
+                  <span class="branch mono">{!hasGit(project) || (tk.in_project && !tk.branch) ? t("raias.inFolder") : tk.branch}</span>
                 {/if}
                 {#if tk.after}
                   <span class="tchip wait" use:tip={t("raias.waitsFor", { task: titleOf(tk.after.task) })}>
@@ -266,7 +290,7 @@
                     <span>{baseName(project, t("base.word"))} +{behind[tk.id]}</span>
                   </span>
                 {/if}
-                <span class="st"><span class="dot {tk.draft ? 'idle' : st}"></span>{agentLabel[tk.agent]} · {tk.draft ? (tk.after ? t("raias.autoStart") : t("raias.notStarted")) : t(`status.${st}`)}</span>
+                {#if !tk.draft}<span class="st" class:waits={st === "waiting"}><span class="dot {st}"></span>{agentLabel[tk.agent]} · {t(`status.${st}`)}</span>{/if}
                 <span class="foot"><span>{ago(tk)}</span>{#if waiters[tk.id]}<span class="pr waiting">{waiters[tk.id] === 1 ? t("raias.waiting1") : t("raias.waitingN", { n: waiters[tk.id] })}</span>{:else if pr}<span class="pr {tk.pr?.state}">{pr}</span>{/if}</span>
               </button>
               <button class="more" aria-label={t("raias.moveTo")} use:tip={t("raias.moveTo")} aria-haspopup="menu" aria-expanded={menuFor === tk.id} onclick={(e) => toggleMenu(e, tk)}>⋯</button>
@@ -293,7 +317,7 @@
   </div>
 
   {#if drag}
-    <div class="ghost" style="width:{drag.w}px;transform:translate({drag.x - drag.dx}px,{drag.y - drag.dy}px)" aria-hidden="true">{drag.title}</div>
+    <div class="dragged" style="width:{drag.w}px;transform:translate({drag.x - drag.dx}px,{drag.y - drag.dy}px)" aria-hidden="true">{drag.title}</div>
   {/if}
   <div class="sr" aria-live="polite">{live}</div>
 </div>
@@ -317,51 +341,75 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    flex-wrap: wrap;
+    justify-content: space-between;
   }
-  .proj {
+  h1 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .ask {
     display: flex;
-    align-items: center;
+    flex-direction: column;
     gap: 8px;
-    color: var(--muted);
-    font-size: 12px;
+    width: 100%;
+    max-width: 760px;
+    margin: 0 auto;
   }
-  .proj select {
-    padding: 5px 26px 5px 10px;
+  .ask label {
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .ask textarea {
+    padding: 10px 12px;
     border: 1px solid var(--line-2);
-    border-radius: 8px;
+    border-radius: 10px;
     background: var(--raised);
     color: var(--text);
     font: inherit;
     font-size: 14px;
-    font-weight: 600;
+    line-height: 1.5;
+    resize: none;
+    /* Grows with the text, up to a few lines; then it scrolls. */
+    field-sizing: content;
+    min-height: 64px;
+    max-height: 160px;
   }
-  .chip {
-    padding: 2px 8px;
-    border-radius: 6px;
-    background: var(--blue-bg);
-    color: var(--blue-text);
-    font-size: 11px;
-    font-weight: 600;
+  .ask textarea:focus-visible {
+    outline: none;
+    border-color: var(--mint);
   }
-  .chip.wsl {
-    background: var(--mint-bg);
-    color: var(--mint);
-  }
-  .count {
-    color: var(--muted);
-    font-size: 12.5px;
-  }
-  .head-actions {
-    margin-left: auto;
+  .ask-row {
     display: flex;
     gap: 8px;
+  }
+  .ask-row .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+  }
+  /* The widest of its labels fits, so recording does not push the buttons beside it. */
+  .ask-row .talk {
+    min-width: 122px;
+  }
+  .ask-row .rec {
+    color: #ffb4b4;
+  }
+  .rec-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #ff5d5d;
+  }
+  .go {
+    margin-left: auto;
   }
   .cols {
     flex: 1;
     min-height: 0;
     display: flex;
-    gap: 10px;
+    gap: 14px;
     overflow-x: auto;
   }
   .col {
@@ -370,16 +418,13 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 10px;
-    border: 1px solid var(--line);
+    padding: 4px;
     border-radius: 12px;
-    background: var(--panel);
     min-height: 0;
-    transition: border-color 120ms var(--ease), background-color 120ms var(--ease);
+    transition: background-color 120ms var(--ease);
   }
   .col.over {
-    border-color: #3a5a48;
-    background: #121a16;
+    background: var(--raised);
   }
   h2 {
     display: flex;
@@ -400,13 +445,6 @@
     color: var(--muted);
     font-weight: 500;
     font-size: 12px;
-  }
-  .rule {
-    margin: 0;
-    padding: 0 4px 4px;
-    color: var(--muted);
-    font-size: 11px;
-    line-height: 1.4;
   }
   ol {
     list-style: none;
@@ -441,9 +479,6 @@
   .card:hover {
     border-color: #4a5260;
   }
-  .card.sel {
-    border-color: var(--mint);
-  }
   .card.draft {
     border-style: dashed;
     background: transparent;
@@ -471,6 +506,9 @@
     align-items: center;
     gap: 6px;
     font-size: 11.5px;
+  }
+  .st.waits {
+    color: var(--amber);
   }
   .foot {
     display: flex;
@@ -595,7 +633,6 @@
     padding: 14px 6px;
     color: #6b7380;
     font-size: 12px;
-    text-align: center;
   }
   .add {
     padding: 8px;
@@ -612,7 +649,7 @@
     color: var(--text);
     border-color: #4a5260;
   }
-  .ghost {
+  .dragged {
     position: fixed;
     left: 0;
     top: 0;
@@ -633,12 +670,5 @@
     height: 1px;
     overflow: hidden;
     clip: rect(0 0 0 0);
-  }
-  .repos-ico {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    color: var(--muted);
-    font-size: 12px;
   }
 </style>

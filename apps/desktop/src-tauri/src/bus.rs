@@ -545,7 +545,7 @@ fn handle_request(
     let h = |id: &str| handles.get(id).cloned().unwrap_or_default();
     let linked_list = || {
         if targets.is_empty() {
-            "none (the user links agents on the Raya canvas)".to_string()
+            "none (the user links agents in Raya)".to_string()
         } else {
             targets.iter().map(|t| format!("@{}", h(&t.id))).collect::<Vec<_>>().join(", ")
         }

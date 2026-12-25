@@ -560,7 +560,7 @@
   .md :global(blockquote) {
     margin: 12px 0;
     padding: 4px 14px;
-    border-left: 3px solid var(--mint);
+    border-left: 1px solid var(--line-2);
     color: var(--muted);
   }
   .md :global(a) {

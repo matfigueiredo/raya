@@ -50,7 +50,7 @@ pub struct Project {
     /// False for a plain folder: tasks run in the folder itself, with no worktree, branch or diff.
     #[serde(default = "yes")]
     pub git: bool,
-    /// The project's lanes (Raias): columns the task cards move through.
+    /// The project's board: columns the task cards move through.
     #[serde(default)]
     pub board: Board,
     /// A folder without git of its own that groups repositories one level down (front, back…):
@@ -314,7 +314,7 @@ pub struct AppState {
     pub tasks: Vec<Task>,
     #[serde(default)]
     pub settings: Settings,
-    /// Agent links on the canvas: the `from` task (the lead) can message the `to` task.
+    /// Agent links: the `from` task (the lead) can message the `to` task.
     #[serde(default)]
     pub links: Vec<Link>,
     /// The user's brake: while true, no message goes through any link.

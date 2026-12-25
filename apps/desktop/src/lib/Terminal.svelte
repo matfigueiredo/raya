@@ -14,14 +14,12 @@
 
   interface Props {
     termId: string;
-    /** Visible and sized (in tabs mode: the active tab; in canvas mode: always). */
+    /** Visible and sized (the active tab, or both halves of a split). */
     visible: boolean;
     /** Takes keyboard focus when it becomes visible. */
     focus?: boolean;
     /** Starts the process once the terminal knows its size. */
     start: (cols: number, rows: number, channel: Channel<unknown>) => Promise<void>;
-    /** Canvas zoom: the font grows and shrinks with the pane, so text stays sharp and selectable. */
-    scale?: number;
     /** Enter was typed here (a command was run). */
     onSubmit?: () => void;
     /** The process could not start. */
@@ -32,7 +30,7 @@
      *  ("" when it could not). Without it, images are not pasted. */
     saveImage?: (bytes: Uint8Array, ext: string) => Promise<string>;
   }
-  let { termId, visible, focus = false, start, scale = 1, onSubmit, onFailed, refocus = 0, saveImage }: Props = $props();
+  let { termId, visible, focus = false, start, onSubmit, onFailed, refocus = 0, saveImage }: Props = $props();
 
   /** An image from the clipboard: agents take an image by its path, so it is saved and the
    *  path is what gets pasted. */
@@ -50,7 +48,6 @@
       if (type) return pasteImage(await item.getType(type));
     }
   }
-  const fontSize = (base: number, z: number) => Math.max(4, Math.round(base * z * 4) / 4);
 
   let host: HTMLDivElement;
 
@@ -93,7 +90,7 @@
     }
   });
 
-  // The keyboard can move between terminals that stay on screen (a split view, the canvas):
+  // The keyboard can move between terminals that stay on screen (a split view):
   // only focus then, without fitting the grid again.
   $effect(() => {
     void refocus;
@@ -104,11 +101,10 @@
     }
   });
 
-  // Font settings and canvas zoom apply live: the font follows the zoom right away, and the
-  // grid is fitted to the pane once the zoom settles (at most one resize per zoom gesture).
+  // Font settings apply live, then the grid is fitted to the pane.
   $effect(() => {
     const family = termFontStack(settings.term_font);
-    const size = fontSize(settings.term_font_size, scale);
+    const size = settings.term_font_size;
     if (!term) return;
     if (term.options.fontFamily !== family) term.options.fontFamily = family;
     if (term.options.fontSize !== size) term.options.fontSize = size;
@@ -118,7 +114,7 @@
   onMount(() => {
     term = new Terminal({
       fontFamily: termFontStack(settings.term_font),
-      fontSize: fontSize(settings.term_font_size, scale),
+      fontSize: settings.term_font_size,
       lineHeight: 1.2,
       cursorBlink: true,
       scrollback: 5000,

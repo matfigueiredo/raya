@@ -84,7 +84,7 @@ After a report, only what the user does can change the state without a new repor
 `waiting`, or pressing Enter after `done`, followed by sustained output, means working again. A plain terminal has
 no reports, so its state is a guess from activity, and **a guess never moves a card**.
 
-## Lanes (the board)
+## The board
 
 Each project has a board (`Project.board`): ordered columns with a name, a color and an optional rule
 (`note`, `working`, `waiting`, `done`). The logic is pure Rust in `crates/raya-core/src/board.rs`.
@@ -95,8 +95,8 @@ Each project has a board (`Project.board`): ordered columns with a name, a color
   creates them and launches the agent.
 - Pull request state comes from `gh`, fetched only while a board shows it.
 
-The three views (Lanes, Tabs, Canvas) share one set of terminals. Switching views repositions them with CSS and
-never remounts them, because unmounting would end the terminal process.
+The board and the tabs share one set of terminals. Going to the board hides them with CSS and never remounts them,
+because unmounting would end the terminal process.
 
 ## Repository layout
 

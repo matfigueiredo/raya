@@ -120,7 +120,7 @@ exit 0\n";
 /// The `raya` command the lead agent runs. POSIX sh: works in WSL and in Git Bash on Windows
 /// (which is what Claude Code uses there). It only writes a request file and waits for the reply.
 pub const CLI_SH: &str = r#"#!/bin/sh
-# raya: message the agents linked to this one on the Raya canvas.
+# raya: message the agents linked to this one in Raya.
 usage() {
   cat <<'EOF'
 usage:
@@ -278,7 +278,7 @@ pub fn lead_notice(targets: &[(String, String)]) -> String {
     )
 }
 
-/// Rough token count used for the counters on the canvas (about 4 characters per token).
+/// Rough token count used for the link counters (about 4 characters per token).
 pub fn approx_tokens(text: &str) -> u64 {
     (text.chars().count() as u64).div_ceil(4)
 }

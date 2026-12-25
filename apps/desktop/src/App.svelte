@@ -15,7 +15,7 @@
   import DiffModal from "./lib/DiffModal.svelte";
   import SettingsDialog from "./lib/SettingsDialog.svelte";
   import CommandPalette, { type PaletteItem } from "./lib/CommandPalette.svelte";
-  import { api, agentLabel, baseName, errorText, hasGit, isMulti, locationLabel, shellPath, type ClaudeUsage, type Column, type FileChange, type LinkLogEntry, type LinkView, type MdFile, type Project, type Status, type Task } from "./lib/api";
+  import { api, agentLabel, baseName, errorText, hasGit, isMulti, locationLabel, shellPath, type ClaudeUsage, type Column, type FileChange, type LinkView, type MdFile, type Project, type Status, type Task } from "./lib/api";
   import { settings } from "./lib/settings.svelte";
   import { isPreview } from "./lib/env";
   import { i18n, t, listOf, taskName } from "./lib/i18n.svelte";
@@ -35,27 +35,6 @@
     /** A Markdown note instead of a terminal: its file, and whether this tab made it. */
     md?: { name: string; path: string; fresh: boolean };
   }
-  interface Box {
-    x: number;
-    y: number;
-    w: number;
-    h: number;
-  }
-  interface Note extends Box {
-    id: string;
-    text: string;
-  }
-  interface Preview extends Box {
-    id: string;
-    url: string;
-    /** The task's own port, shown as a hint when nothing answers. */
-    taskPort: number;
-    nonce: number;
-    state: "checking" | "up" | "down";
-    editing: boolean;
-    draft: string;
-  }
-
   const win = getCurrentWindow();
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const d = (ms: number) => (reduce ? 0 : ms);
@@ -70,12 +49,6 @@
   let handles = $state<Record<string, string>>({});
   let linksPaused = $state(false);
   /** A link being pulled from a pane's dot, in layer pixels. */
-  let linkDrag = $state<{ from: string; sx: number; sy: number; x: number; y: number } | null>(null);
-  /** The link whose log is open. */
-  let linkOpen = $state<{ id: string; log: LinkLogEntry[] | null } | null>(null);
-  /** Messages travelling along a link (animation only). */
-  let flights = $state<{ key: number; d: string; dir: "to" | "from" }[]>([]);
-  let flightKey = 0;
   let collapsed = $state<Record<string, boolean>>({});
 
   // ---------- Voice: speech to text in the terminal ----------
@@ -91,11 +64,13 @@
     target: null,
   });
   const recorder = new Recorder();
+  /** Said on the board: the words go to its field, not to a terminal. */
+  const ASK = "@board";
   let voicePop = $state({ top: 96, right: 16 });
   async function toggleVoice() {
     if (voice.phase === "recording") return stopVoice();
     if (voice.phase !== "idle") return;
-    if (!activeTabId) return say(t("voice.noTerminal"), true);
+    if (mode === "tabs" && !activeTabId) return say(t("voice.noTerminal"), true);
     try {
       const st = await api.voiceState();
       if (!st.cpu_ok) return say(t("voice.cpu"), true);
@@ -112,7 +87,7 @@
     startVoice();
   }
   async function startVoice() {
-    voice.target = activeTabId;
+    voice.target = mode === "board" ? ASK : activeTabId;
     try {
       await recorder.start(() => stopVoice());
       voice.phase = "recording";
@@ -129,6 +104,7 @@
       const audio = await recorder.stop();
       const text = await api.voiceTranscribe(audio, i18n.lang, settings.voice_language);
       if (!text.trim()) say(t("voice.nothing"));
+      else if (voice.target === ASK) boardText = boardText.trim() ? `${boardText.trimEnd()} ${text.trim()}` : text.trim();
       else if (voice.target && tabs.some((tb) => tb.id === voice.target)) {
         window.dispatchEvent(new CustomEvent("raya:paste", { detail: { id: voice.target, text } }));
       } else say(t("voice.noTerminal"), true);
@@ -205,7 +181,6 @@
       const id = nextTermId();
       tabs.push({ id, kind: "md", taskId, projectId: project.id, title: f.name, alive: true, start: async () => {}, md: { name: f.name, path: f.path, fresh: !file } });
       setActive(id);
-      if (mode === "canvas") ensureBox(id);
     } catch (e) {
       noteError(e);
     }
@@ -264,13 +239,12 @@
       if (!f || tabs.some((tb) => tb.md?.path === f.path)) continue;
       const id = nextTermId();
       tabs.push({ id, kind: "md", taskId: n.taskId, projectId: n.projectId, title: f.name, alive: true, start: async () => {}, md: { name: f.name, path: f.path, fresh: !!n.fresh } });
-      if (mode === "canvas") ensureBox(id);
       if (!show || n.active) show = tabs[tabs.length - 1];
     }
     notesAway = away;
     notesBack = true;
     // Where the person left off, unless they already went somewhere else.
-    if (show && mode !== "lanes" && !selectedTaskId && !tabs.some((tb) => tb.id === activeTabId && !tb.md)) selectTab(show);
+    if (show && mode === "tabs" && !selectedTaskId && !tabs.some((tb) => tb.id === activeTabId && !tb.md)) selectTab(show);
   }
   function toggleNewMenu(e: MouseEvent) {
     if (newMenu) {
@@ -334,7 +308,7 @@
   }
   // It belongs to what is on screen: another task, view or a hidden panel closes it.
   $effect(() => {
-    void [selectedTaskId, mode, panelOpen, drawerOpen];
+    void [selectedTaskId, mode, panelOpen];
     untrack(() => (panelMenu = null));
   });
 
@@ -502,7 +476,7 @@
   /** The half that had the keyboard when the view left Tabs: a tab picked meanwhile goes there. */
   let pairSide: 0 | 1 = 0;
   /** Shows a tab: in the split Tabs view, it takes the place of the half that has the keyboard.
-   *  In Raias and the canvas the split is left as the person set it up. */
+   *  On the board the split is left as the person set it up. */
   function setActive(id: string | null) {
     // Another project's tab: this project's view (tab and split) is kept for when it comes back,
     // and that project's own split returns if the tab is one of its halves.
@@ -538,12 +512,16 @@
   /** "draft": jot a task down in Backlog; "start": start a jotted-down task. */
   let newTaskVariant = $state<"new" | "draft" | "start">("new");
   let draftToStart = $state<Task | null>(null);
-  function newTask(project: Project | null, variant: "new" | "draft" | "start" = "new", draft: Task | null = null) {
+  /** What was written (or said) on the board, handed to the dialog. */
+  let newTaskText = $state("");
+  let boardText = $state("");
+  function newTask(project: Project | null, variant: "new" | "draft" | "start" = "new", draft: Task | null = null, text = "") {
     if (!project) {
       addingProject = true;
       return;
     }
     newTaskVariant = variant;
+    newTaskText = text;
     draftToStart = draft;
     newTaskFor = project;
   }
@@ -589,47 +567,18 @@
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   let termCounter = 0;
 
-  // ---------- View mode: tabs (the default), Raias (lanes) or the free canvas ----------
-  type Mode = "lanes" | "tabs" | "canvas";
-  const MODES: Mode[] = ["tabs", "lanes", "canvas"];
+  // ---------- Where you are: a project's board, or its terminals ----------
+  type Mode = "board" | "tabs";
   const MODE_KEY = "raya.mode";
   function loadMode(): Mode {
     const m = localStorage.getItem(MODE_KEY);
-    return m === "tabs" || m === "canvas" || m === "lanes" ? m : "tabs";
+    // Before the board was home there were three views: "lanes" is the board, the canvas is gone.
+    return m === "tabs" ? "tabs" : "board";
   }
   let mode = $state<Mode>(loadMode());
-  /** Raias: the right panel with the open task's terminal. */
-  let drawerOpen = $state(false);
-  const DRAWER_KEY = "raya.drawerW";
-  let drawerW = $state(Number(localStorage.getItem(DRAWER_KEY)) || 440);
-  let winW = $state(innerWidth);
-  /** The panel never takes the whole window: the board keeps at least 380 px. */
-  let drawerWc = $derived(Math.max(320, Math.min(drawerW, winW - 380)));
   let boardProjectId = $state<string | null>(null);
   let editColumnsFor = $state<Project | null>(null);
 
-  // ---------- Canvas state ----------
-  let switching = $state(false);
-  let boxes = $state<Record<string, Box>>({});
-  let notes = $state<Note[]>([]);
-  let previews = $state<Preview[]>([]);
-  let pan = $state({ x: 0, y: 0 });
-  let order = $state<string[]>([]);
-  let dragging = $state(false);
-  let stageH = $state(600);
-  /** Canvas zoom. Boxes keep their size in canvas units; the screen shows them × zoom. */
-  let zoom = $state(1);
-  const ZOOM_MIN = 0.4;
-  const ZOOM_MAX = 1.6;
-  /** Alignment guides shown while dragging on the canvas (layer coordinates). */
-  let guides = $state<{ x: number | null; y: number | null }>({ x: null, y: null });
-  /** Size and place before a double-click maximized a box. */
-  const beforeMax: Record<string, Box> = {};
-  let openPorts = $state<number[] | null>(null);
-  /** Width of the canvas area (the window minus the sidebar; the right panel is hidden in canvas mode). */
-  const canvasW = () => Math.max(480, innerWidth - (sideOpen ? sideW : 0));
-
-  let en = $derived(i18n.lang === "en");
   let selectedTask = $derived(tasks.find((tk) => tk.id === selectedTaskId) ?? null);
   /** The project in view when no task is selected: the last one a task or a terminal was picked
    *  in (deleting the selected task must not jump to another project's terminals). */
@@ -672,17 +621,15 @@
   });
   // Agents at work right now: an open terminal alone (idle, or waiting for you) is not one.
   let runningAgents = $derived(new Set(tabs.filter((tb) => tb.kind === "agent" && tb.alive && tb.taskId && statusOf(tb.taskId) === "working").map((tb) => tb.taskId)).size);
-  let laneWorking = $derived(tasks.filter((tk) => statuses[tk.id] === "working").length);
   let laneWaiting = $derived(tasks.filter((tk) => statuses[tk.id] === "waiting").length);
   let waitingCount = $derived(laneWaiting);
   let boardProject = $derived(projects.find((p) => p.id === boardProjectId) ?? selectedProject ?? projects[0] ?? null);
-  let drawerTask = $derived(
-    mode === "lanes" && drawerOpen && selectedTask && !selectedTask.draft && selectedTask.project_id === boardProject?.id && tabs.find((tb) => tb.id === activeTabId)?.taskId === selectedTask.id
-      ? selectedTask
-      : null,
-  );
+  /** The project in front of you: the board's, or the one whose terminals are open. */
+  let hereProject = $derived(mode === "board" ? boardProject : selectedProject);
+  /** With no project yet there is no board to show: the welcome screen takes its place. */
+  let onBoard = $derived(mode === "board" && !!boardProject);
   /** The changes list is only kept fresh while something on screen shows it. */
-  let changesShown = $derived((mode === "tabs" && panelOpen) || !!drawerTask);
+  let changesShown = $derived(mode === "tabs" && panelOpen);
   let wslDistro = $derived(distros[0] ?? null);
   let totals = $derived(
     changes.reduce((acc, c) => ({ added: acc.added + (c.added ?? 0), removed: acc.removed + (c.removed ?? 0) }), {
@@ -733,63 +680,6 @@
     return `term-${Date.now().toString(36)}-${termCounter}`;
   }
 
-  // ---------- Canvas layout ----------
-  const CANVAS_KEY = "raya.canvas.v1";
-  function saveCanvas() {
-    try {
-      localStorage.setItem(CANVAS_KEY, JSON.stringify({ notes, pan, zoom }));
-    } catch {
-      /* storage off */
-    }
-  }
-  function loadCanvas() {
-    try {
-      const raw = localStorage.getItem(CANVAS_KEY);
-      if (!raw) return;
-      const data = JSON.parse(raw);
-      notes = Array.isArray(data.notes) ? data.notes : [];
-      pan = data.pan ?? { x: 0, y: 0 };
-      zoom = typeof data.zoom === "number" ? Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, data.zoom)) : 1;
-    } catch {
-      /* ignore */
-    }
-  }
-
-  function freeSpot(w: number, h: number): Box {
-    const taken = [...Object.values(boxes), ...notes, ...previews];
-    const cols = Math.max(1, Math.floor((canvasW() / zoom - 32) / (w + 28)));
-    const ox = (32 - pan.x) / zoom;
-    const oy = (32 - pan.y) / zoom;
-    for (let i = 0; i < 60; i++) {
-      const x = ox + (i % cols) * (w + 28);
-      const y = oy + Math.floor(i / cols) * (h + 28);
-      const hit = taken.some((b) => x < b.x + b.w && x + w > b.x && y < b.y + b.h && y + h > b.y);
-      if (!hit) return { x, y, w, h };
-    }
-    return { x: (40 - pan.x) / zoom, y: (40 - pan.y) / zoom, w, h };
-  }
-
-  function ensureBox(id: string) {
-    if (!boxes[id]) boxes[id] = freeSpot(520, 340);
-    bringToFront(id);
-  }
-
-  function bringToFront(id: string) {
-    if (order[order.length - 1] === id) return;
-    order = [...order.filter((o) => o !== id), id];
-  }
-
-  function z(id: string) {
-    const i = order.indexOf(id);
-    return i < 0 ? 1 : i + 2;
-  }
-
-  function animateLayout() {
-    if (reduce) return;
-    switching = true;
-    setTimeout(() => (switching = false), 420);
-  }
-
   function setMode(next: Mode) {
     if (next === mode) return;
     if (mode === "tabs" && pair) pairSide = pair[1] === activeTabId ? 1 : 0;
@@ -798,14 +688,17 @@
       if (!activeTabId) activeTabId = pair[pairSide];
       else if (!pair.includes(activeTabId)) pair = pairSide === 0 ? [activeTabId, pair[1]] : [pair[0], activeTabId];
     }
-    if (next === "canvas") tabs.forEach((tb) => ensureBox(tb.id));
-    if (next !== "lanes") animateLayout();
     mode = next;
     try {
       localStorage.setItem(MODE_KEY, next);
     } catch {}
   }
-  const cycleMode = () => setMode(MODES[(MODES.indexOf(mode) + 1) % MODES.length]);
+  const switchMode = () => (mode === "tabs" ? showBoard(selectedProject) : setMode("tabs"));
+  /** The project's board: where everything in it starts, and what its name leads back to. */
+  function showBoard(project: Project | null) {
+    if (project) boardProjectId = project.id;
+    setMode("board");
+  }
 
   /** A project without git that has become a repository: it gets git from now on. */
   const refreshingGit = new Set<string>();
@@ -886,7 +779,6 @@
     }
   }
   let syncing = $state("");
-  let drBaseH = $state(0);
   async function syncBase(task: Task, ask: boolean) {
     const base = baseName(projects.find((p) => p.id === task.project_id), t("base.word"));
     syncing = task.id;
@@ -916,7 +808,7 @@
     }
   }
 
-  // ---------- Raias ----------
+  // ---------- Board ----------
   function replaceTask(next: Task) {
     const i = tasks.findIndex((tk) => tk.id === next.id);
     if (i >= 0) tasks[i] = next;
@@ -926,8 +818,6 @@
   function openFromBoard(task: Task) {
     boardProjectId = task.project_id;
     openTask(task);
-    // A card that has not started opens its start dialog, not the panel of the task before it.
-    if (!task.draft) drawerOpen = true;
   }
   async function moveCard(task: Task, columnId: string) {
     const before = { column: task.column, column_since: task.column_since, pinned: task.pinned };
@@ -962,357 +852,20 @@
     await load();
   }
   function prRefresh() {
-    if (mode === "lanes" && hasGit(boardProject) && !isPreview) api.prStatus(boardProject.id).catch(() => {});
+    if (mode === "board" && hasGit(boardProject) && !isPreview) api.prStatus(boardProject.id).catch(() => {});
   }
   $effect(() => {
     void boardProject?.id;
-    if (mode === "lanes") prRefresh();
+    if (mode === "board") prRefresh();
   });
-  function resizeDrawer(e: PointerEvent) {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    const start = e.clientX;
-    const w0 = drawerWc;
-    const move = (ev: PointerEvent) => (drawerW = Math.round(Math.min(innerWidth - 380, Math.max(320, w0 + start - ev.clientX))));
-    const up = () => {
-      removeEventListener("pointermove", move);
-      removeEventListener("pointerup", up);
-      try {
-        localStorage.setItem(DRAWER_KEY, String(drawerW));
-      } catch {}
-    };
-    addEventListener("pointermove", move);
-    addEventListener("pointerup", up);
-  }
-
-  /** The sliding pill under the selected mode: measured, since the three buttons differ in width. */
-  let modeEls = $state<Record<string, HTMLButtonElement | undefined>>({});
-  let pill = $state({ x: 0, w: 0, ready: false });
-  function measurePill() {
-    const el = modeEls[mode];
-    if (!el) return;
-    pill.x = el.offsetLeft - 3;
-    pill.w = el.offsetWidth;
-    if (!pill.ready) requestAnimationFrame(() => (pill.ready = true));
-  }
-  $effect(() => {
-    void mode;
-    void i18n.lang;
-    void laneWorking;
-    void laneWaiting;
-    tick().then(measurePill);
-  });
-  function watchModes(node: HTMLElement) {
-    const ro = new ResizeObserver(() => measurePill());
-    ro.observe(node);
-    return { destroy: () => ro.disconnect() };
-  }
-
   function boxStyle(id: string): string {
     // Tabs split in two: each half takes its side of the divider (a 1 px line between them).
     if (mode === "tabs" && pair) {
       const p = +(splitRatio * 100).toFixed(3);
       if (id === pair[0]) return `width:calc(${p}% - 0.5px)`;
       if (id === pair[1]) return `left:calc(${p}% + 0.5px);width:calc(${100 - p}% - 0.5px)`;
-      return "";
     }
-    // Canvas geometry applies in the canvas only: in Raias the pane fills the side panel.
-    if (mode !== "canvas") return "";
-    const b = boxes[id];
-    if (!b) return "";
-    return scaled(b) + `;z-index:${z(id)}`;
-  }
-
-  /** A canvas box's place on screen at the current zoom. */
-  function scaled(b: Box): string {
-    return `left:${b.x * zoom}px;top:${b.y * zoom}px;width:${b.w * zoom}px;height:${b.h * zoom}px`;
-  }
-
-  /** Zooms keeping the canvas point under (cx, cy) (stage coordinates) in place. */
-  function zoomTo(next: number, cx = canvasW() / 2, cy = stageH / 2) {
-    // Not rounded: small wheel and pinch steps must add up.
-    const z2 = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, next));
-    if (Math.abs(z2 - zoom) < 0.0005) return;
-    const px = (cx - pan.x) / zoom;
-    const py = (cy - pan.y) / zoom;
-    zoom = z2;
-    pan = { x: Math.round(cx - px * z2), y: Math.round(cy - py * z2) };
-    saveCanvas();
-  }
-
-  /** Ctrl + wheel zooms around the cursor; the wheel alone over empty canvas pans it. */
-  function canvasWheel(node: HTMLElement) {
-    const onWheel = (e: WheelEvent) => {
-      if (mode !== "canvas") return;
-      if (e.ctrlKey) {
-        // Capture phase + stop: a terminal under the cursor would scroll (or send arrow keys) instead.
-        e.preventDefault();
-        e.stopPropagation();
-        const r = node.getBoundingClientRect();
-        zoomTo(zoom * Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
-        return;
-      }
-      const el = e.target as HTMLElement;
-      if (!el.classList.contains("stage") && !el.classList.contains("layer")) return;
-      e.preventDefault();
-      pan = { x: pan.x - e.deltaX, y: pan.y - e.deltaY };
-      saveCanvas();
-    };
-    node.addEventListener("wheel", onWheel, { passive: false, capture: true });
-    return { destroy: () => node.removeEventListener("wheel", onWheel, { capture: true }) };
-  }
-
-  /** Drag to move or resize (from the bottom-right corner) any box on the canvas. */
-  function startDrag(e: PointerEvent, id: string, get: () => Box, set: (b: Box) => void, edge: "move" | "se" = "move") {
-    if (e.button !== 0 || mode !== "canvas") return;
-    e.preventDefault();
-    e.stopPropagation();
-    bringToFront(id);
-    // Geometry only: notes and previews carry other fields that may change during the drag.
-    const g = get();
-    const start: Box = { x: g.x, y: g.y, w: g.w, h: g.h };
-    const sx = e.clientX;
-    const sy = e.clientY;
-    dragging = true;
-    let moved = false;
-    const others = canvasBoxes().filter((o) => o.id !== id);
-    const move = (ev: PointerEvent) => {
-      // A click (or the two clicks of a double-click) is not a drag.
-      if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return;
-      if (!moved) {
-        moved = true;
-        delete beforeMax[id];
-      }
-      const dx = (ev.clientX - sx) / zoom;
-      const dy = (ev.clientY - sy) / zoom;
-      const free = ev.altKey; // Alt: move freely, no snapping
-      if (edge === "move") {
-        let x = start.x + dx;
-        let y = start.y + dy;
-        const fx = free ? null : snapTo(x, start.w, others.flatMap((o) => [o.x, o.x + o.w, o.x + o.w + GAP, o.x - GAP]));
-        const fy = free ? null : snapTo(y, start.h, others.flatMap((o) => [o.y, o.y + o.h, o.y + o.h + GAP, o.y - GAP]));
-        if (fx) x = fx.pos;
-        if (fy) y = fy.pos;
-        guides = { x: fx?.line ?? null, y: fy?.line ?? null };
-        set({ ...start, x, y });
-      } else {
-        let w = Math.max(260, start.w + dx);
-        let h = Math.max(160, start.h + dy);
-        const fx = free ? null : snapTo(start.x + w, 0, others.flatMap((o) => [o.x, o.x + o.w, o.x - GAP]));
-        const fy = free ? null : snapTo(start.y + h, 0, others.flatMap((o) => [o.y, o.y + o.h, o.y - GAP]));
-        if (fx && fx.pos - start.x >= 260) w = fx.pos - start.x;
-        if (fy && fy.pos - start.y >= 160) h = fy.pos - start.y;
-        guides = { x: fx?.line ?? null, y: fy?.line ?? null };
-        set({ ...start, w, h });
-      }
-    };
-    const up = () => {
-      dragging = false;
-      guides = { x: null, y: null };
-      removeEventListener("pointermove", move);
-      removeEventListener("pointerup", up);
-      saveCanvas();
-    };
-    addEventListener("pointermove", move);
-    addEventListener("pointerup", up);
-  }
-
-  const SNAP = 8;
-  const GAP = 16;
-  /** Snaps a box edge (start at `pos`, `size` long) to the nearest line within SNAP px, start or end. */
-  function snapTo(pos: number, size: number, lines: number[]) {
-    let best: { d: number; pos: number; line: number } | null = null;
-    for (const line of lines) {
-      for (const p of size ? [line, line - size] : [line]) {
-        const dist = Math.abs(pos - p);
-        if (dist <= SNAP / zoom && (!best || dist < best.d)) best = { d: dist, pos: p, line };
-      }
-    }
-    return best;
-  }
-
-  /** Every box on the canvas, with its id. */
-  function canvasBoxes(): (Box & { id: string })[] {
-    return [
-      ...tabs.filter((tb) => boxes[tb.id]).map((tb) => ({ id: tb.id, ...boxes[tb.id] })),
-      ...notes.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: n.h })),
-      ...previews.map((p) => ({ id: p.id, x: p.x, y: p.y, w: p.w, h: p.h })),
-    ];
-  }
-
-  /** Double-click a header: fill the visible canvas; again: back to where it was. */
-  function toggleMax(id: string, get: () => Box, set: (b: Box) => void) {
-    if (mode !== "canvas") return;
-    bringToFront(id);
-    animateLayout();
-    if (beforeMax[id]) {
-      set(beforeMax[id]);
-      delete beforeMax[id];
-    } else {
-      const g = get();
-      beforeMax[id] = { x: g.x, y: g.y, w: g.w, h: g.h };
-      set({ x: (16 - pan.x) / zoom, y: (16 - pan.y) / zoom, w: (canvasW() - 32) / zoom, h: Math.max(200, stageH - 96) / zoom });
-    }
-    saveCanvas();
-  }
-
-  /** Ctrl+0: bring every box into view. */
-  function showAll() {
-    const all = canvasBoxes();
-    if (!all.length) return;
-    const minX = Math.min(...all.map((b) => b.x));
-    const minY = Math.min(...all.map((b) => b.y));
-    const width = Math.max(...all.map((b) => b.x + b.w)) - minX;
-    const height = Math.max(...all.map((b) => b.y + b.h)) - minY;
-    // Fit everything (never above 100%), leaving room for the toolbar at the bottom.
-    const z2 = Math.max(ZOOM_MIN, Math.min(1, (canvasW() - 64) / width, (stageH - 120) / height));
-    animateLayout();
-    zoom = Math.round(z2 * 100) / 100;
-    pan = { x: Math.round((canvasW() - width * zoom) / 2 - minX * zoom), y: Math.round(32 - minY * zoom) };
-    saveCanvas();
-  }
-
-  function startPan(e: PointerEvent) {
-    if (mode !== "canvas" || e.button !== 0) return;
-    linkOpen = null;
-    const el = e.target as HTMLElement;
-    if (!el.classList.contains("stage") && !el.classList.contains("layer")) return;
-    const s = { ...pan };
-    const sx = e.clientX;
-    const sy = e.clientY;
-    dragging = true;
-    const move = (ev: PointerEvent) => (pan = { x: s.x + ev.clientX - sx, y: s.y + ev.clientY - sy });
-    const up = () => {
-      dragging = false;
-      removeEventListener("pointermove", move);
-      removeEventListener("pointerup", up);
-      saveCanvas();
-    };
-    addEventListener("pointermove", move);
-    addEventListener("pointerup", up);
-  }
-
-  function addNote() {
-    const b = freeSpot(260, 200);
-    const id = `note-${Date.now().toString(36)}`;
-    notes.push({ id, text: "", ...b });
-    bringToFront(id);
-    saveCanvas();
-  }
-
-  function addPreview() {
-    const task = (selectedTask && !selectedTask.draft ? selectedTask : null) ?? tasks.find((tk) => !tk.draft);
-    if (!task) return;
-    const b = freeSpot(460, 340);
-    const id = `prev-${Date.now().toString(36)}`;
-    const url = `http://localhost:${task.port}/`;
-    previews.push({ id, url, taskPort: task.port, nonce: 0, state: "checking", editing: false, draft: "", ...b });
-    bringToFront(id);
-    checkPreview(id);
-  }
-
-  /** "3000", ":3000/x", "localhost:3000" or a full URL → a full URL. */
-  function normalizeUrl(input: string): string | null {
-    let s = input.trim();
-    if (!s) return null;
-    if (/^\d+(\/.*)?$/.test(s)) s = `localhost:${s}`;
-    else if (s.startsWith(":")) s = `localhost${s}`;
-    if (!/^https?:\/\//i.test(s)) s = `http://${s}`;
-    try {
-      return new URL(s).toString();
-    } catch {
-      return null;
-    }
-  }
-
-  function localPort(url: string): number | null {
-    try {
-      const u = new URL(url);
-      if (!["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)) return null;
-      return Number(u.port || (u.protocol === "https:" ? 443 : 80));
-    } catch {
-      return null;
-    }
-  }
-
-  /** Address as shown and edited: plain http is implied, https stays visible so an edit keeps it. */
-  const shortUrl = (url: string) => url.replace(/^http:\/\//, "").replace(/\/$/, "");
-
-  /** Loads the page only when something answers; otherwise says so and keeps trying every 3 s. */
-  const pvTimers: Record<string, ReturnType<typeof setTimeout>> = {};
-  function retryPreview(id: string) {
-    clearTimeout(pvTimers[id]);
-    pvTimers[id] = setTimeout(() => checkPreview(id), 3000);
-  }
-  async function checkPreview(id: string) {
-    clearTimeout(pvTimers[id]);
-    delete pvTimers[id];
-    const pv = previews.find((p) => p.id === id);
-    if (!pv) return;
-    if (mode !== "canvas") return retryPreview(id); // previews are hidden in tabs mode
-    const port = localPort(pv.url);
-    if (isPreview || port === null) {
-      pv.state = "up";
-      return;
-    }
-    const url = pv.url;
-    if (pv.state !== "down") pv.state = "checking";
-    const open = await api.portOpen(port).catch(() => false);
-    const now = previews.find((p) => p.id === id);
-    if (!now || now.url !== url) return;
-    if (open) {
-      if (now.state !== "up") now.nonce += 1;
-      now.state = "up";
-    } else {
-      now.state = "down";
-      retryPreview(id);
-    }
-  }
-
-  async function editPreviewUrl(pv: Preview) {
-    pv.draft = shortUrl(pv.url);
-    pv.editing = true;
-    openPorts = null;
-    openPorts = isPreview ? [3000, 3101, 5173] : await api.listeningPorts().catch(() => []);
-  }
-
-  function setPreviewUrl(pv: Preview, input: string) {
-    const url = normalizeUrl(input);
-    pv.editing = false;
-    if (!url) return;
-    pv.url = url;
-    pv.state = "checking";
-    pv.nonce += 1;
-    checkPreview(pv.id);
-  }
-
-  /** `autofocus` does nothing when another element (the clicked button) still has focus. */
-  function focusNow(node: HTMLInputElement) {
-    node.focus();
-    node.select();
-  }
-
-  function reloadPreview(pv: Preview) {
-    pv.nonce += 1;
-    checkPreview(pv.id);
-  }
-
-  function arrange() {
-    const ids = tabs.map((tb) => tb.id);
-    const count = ids.length + notes.length + previews.length;
-    // Fit the grid to the visible canvas: as many columns as fit at 420 px or wider.
-    const room = canvasW() / zoom - 64;
-    const cols = Math.max(1, Math.min(count, Math.floor((room + 24) / (420 + 24))));
-    const w = Math.floor((room - (cols - 1) * 24) / cols);
-    const h = Math.round(Math.min(380, Math.max(260, w * 0.62)));
-    const at = (i: number) => ({ x: 32 + (i % cols) * (w + 24), y: 32 + Math.floor(i / cols) * (h + 24) });
-    ids.forEach((id, i) => (boxes[id] = { ...at(i), w, h }));
-    let i = ids.length;
-    for (const n of notes) Object.assign(n, at(i++), { w, h });
-    for (const p of previews) Object.assign(p, at(i++), { w, h });
-    pan = { x: 0, y: 0 };
-    animateLayout();
-    saveCanvas();
+    return "";
   }
 
   // ---------- Tasks and tabs ----------
@@ -1320,12 +873,14 @@
   function openTask(task: Task, background = false) {
     // A jotted-down task has no terminal yet: opening it means starting it.
     if (task.draft) return newTask(projects.find((p) => p.id === task.project_id) ?? null, "start", task);
-    if (!background) selectedTaskId = task.id;
+    if (!background) {
+      selectedTaskId = task.id;
+      setMode("tabs");
+    }
     const existing = tabs.find((tb) => tb.kind === "agent" && tb.taskId === task.id && tb.alive);
     if (existing) {
       if (background) return;
       setActive(existing.id);
-      if (mode === "canvas") bringToFront(existing.id);
       return;
     }
     const id = nextTermId();
@@ -1343,7 +898,6 @@
     });
     if (background) return;
     setActive(id);
-    if (mode === "canvas") ensureBox(id);
   }
 
   /** `beside`: the new terminal opens in the right half of a split, next to the active tab. */
@@ -1370,10 +924,20 @@
       pair = [activeTabId, id];
       activeTabId = id;
     } else setActive(id);
-    if (mode === "canvas") ensureBox(id);
+  }
+
+  /** A plain terminal, from anywhere: on the board, in that project's own folder. */
+  function newShell() {
+    if (mode === "board" && boardProject) {
+      selectedTaskId = null;
+      viewProjectId = boardProject.id;
+      setMode("tabs");
+    }
+    openShell();
   }
 
   function selectTab(tab: Tab) {
+    setMode("tabs");
     setActive(tab.id);
     if (tab.taskId) selectedTaskId = tab.taskId;
     else if (selectedProject?.id !== tab.projectId) {
@@ -1381,7 +945,6 @@
       selectedTaskId = null;
       viewProjectId = tab.projectId;
     }
-    if (mode === "canvas") bringToFront(tab.id);
     // Something run in another terminal of the same task may have changed its files.
     if (changesShown) refreshChanges();
     focusTick++;
@@ -1507,7 +1070,6 @@
     if (i < 0) return;
     const pid = tabs[i].projectId;
     tabs.splice(i, 1);
-    delete boxes[id];
     // Closing one half of the split gives the whole view to the other half.
     let other: string | null = null;
     if (pair?.includes(id)) {
@@ -1518,12 +1080,9 @@
       // The next tab of the same project: the strip does not jump to another project.
       const near = tabs.slice(i).find((tb) => tb.projectId === pid) ?? tabs.slice(0, i).reverse().find((tb) => tb.projectId === pid);
       const next = (other && tabs.find((tb) => tb.id === other)) || near;
-      // Raias: closing the terminal closes the panel (it must not jump to another task's), and
-      // no other terminal takes the keyboard behind the board.
-      if (mode === "lanes") {
-        activeTabId = null;
-        drawerOpen = false;
-      } else {
+      // On the board no other terminal takes the keyboard behind it.
+      if (mode === "board") activeTabId = null;
+      else {
         activeTabId = next?.id ?? null;
         if (next?.taskId) selectedTaskId = next.taskId;
       }
@@ -1678,81 +1237,19 @@
   const isLead = (taskId: string | null) => !!taskId && links.some((l) => l.from === taskId);
   const isLinked = (taskId: string | null) => !!taskId && links.some((l) => l.from === taskId || l.to === taskId);
   const at = (taskId: string) => `@${handles[taskId] ?? "?"}`;
-
-  /** The open agent pane of a task on the canvas. */
-  function agentTab(taskId: string) {
-    return tabs.find((tb) => tb.kind === "agent" && tb.taskId === taskId && tb.alive && boxes[tb.id]);
-  }
-
-  /** A curve from the lead's side to the other agent's side, in layer pixels (zoom applied). */
-  function linkGeom(l: LinkView) {
-    const a = agentTab(l.from);
-    const b = agentTab(l.to);
-    if (!a || !b) return null;
-    const A = boxes[a.id];
-    const B = boxes[b.id];
-    const right = A.x + A.w / 2 <= B.x + B.w / 2;
-    const sx = (right ? A.x + A.w : A.x) * zoom;
-    const sy = (A.y + A.h / 2) * zoom;
-    const ex = (right ? B.x : B.x + B.w) * zoom;
-    const ey = (B.y + B.h / 2) * zoom;
-    const c = Math.max(40, Math.abs(ex - sx) / 2) * (right ? 1 : -1);
-    return { d: `M ${sx} ${sy} C ${sx + c} ${sy}, ${ex - c} ${ey}, ${ex} ${ey}`, mx: (sx + ex) / 2, my: (sy + ey) / 2 };
-  }
-
-  /** Pull a link out of a pane's dot and drop it on another agent. */
-  function startLink(e: PointerEvent, taskId: string, tabId: string) {
-    if (e.button !== 0 || mode !== "canvas") return;
-    e.preventDefault();
-    e.stopPropagation();
-    const stage = (e.currentTarget as HTMLElement).closest(".stage") as HTMLElement;
-    const r = stage.getBoundingClientRect();
-    const b = boxes[tabId];
-    const toLayer = (ev: PointerEvent) => ({ x: ev.clientX - r.left - pan.x, y: ev.clientY - r.top - pan.y });
-    linkDrag = { from: taskId, sx: (b.x + b.w) * zoom, sy: (b.y + b.h / 2) * zoom, ...toLayer(e) };
-    const move = (ev: PointerEvent) => linkDrag && Object.assign(linkDrag, toLayer(ev));
-    const up = async (ev: PointerEvent) => {
-      removeEventListener("pointermove", move);
-      removeEventListener("pointerup", up);
-      linkDrag = null;
-      const under = document.elementFromPoint(ev.clientX, ev.clientY);
-      const hit = under?.closest<HTMLElement>("[data-task]");
-      const to = hit?.dataset.task;
-      if (!to || to === taskId) {
-        if (to === taskId) return;
-        // A plain terminal (even one where an agent was started by hand) is not a task.
-        say(under?.closest(".pane") ? t("link.notATask") : t("link.dropOnAgent"), true);
+  /** The task whose links to other agents are open. */
+  let linksOf = $state<Task | null>(null);
+  async function toggleLink(from: Task, to: Task) {
+    const old = links.find((l) => l.from === from.id && l.to === to.id);
+    try {
+      if (old) {
+        await api.linkRemove(old.id);
+        links = links.filter((l) => l.id !== old.id);
         return;
       }
-      try {
-        const p = await api.linkCreate(taskId, to);
-        links = p.links;
-        handles = p.handles;
-        say(t("link.created", { a: at(taskId), b: at(to) }));
-      } catch (err) {
-        say(errorText(err), true);
-      }
-    };
-    addEventListener("pointermove", move);
-    addEventListener("pointerup", up);
-  }
-
-  async function refreshLinkLog(id: string) {
-    const log = await api.linkLog(id).catch(() => []);
-    if (linkOpen?.id === id) linkOpen.log = log;
-  }
-
-  function openLinkLog(id: string) {
-    if (linkOpen?.id === id) return (linkOpen = null);
-    linkOpen = { id, log: null };
-    refreshLinkLog(id);
-  }
-
-  async function removeLink(id: string) {
-    linkOpen = null;
-    try {
-      await api.linkRemove(id);
-      links = links.filter((l) => l.id !== id);
+      const p = await api.linkCreate(from.id, to.id);
+      links = p.links;
+      handles = p.handles;
     } catch (err) {
       say(errorText(err), true);
     }
@@ -1769,7 +1266,6 @@
     }
   }
 
-  const linkLabel = (l: LinkView) => (l.msgs ? t("link.count", { n: l.msgs, tokens: l.tokens }) : t("link.idle"));
 
   let paletteItems = $derived.by<PaletteItem[]>(() => {
     const items: PaletteItem[] = [];
@@ -1782,33 +1278,24 @@
         label: taskName(task),
         hint: `${project?.name ?? ""} · ${agentLabel[task.agent]} · ${task.draft ? t("raias.notStarted") : t(`status.${st}`)}`,
         dot: st,
-        run: () => (mode === "lanes" ? openFromBoard(task) : openTask(task)),
+        run: () => openTask(task),
       });
     }
     const act = (id: string, label: string, run: () => void, kbd?: string) =>
       items.push({ id: `act-${id}`, group: t("pal.actions"), label, kbd, run });
-    act("new-task", t("side.newTask"), () => newTask(mode === "lanes" ? boardProject : selectedProject), "Ctrl+Shift+N");
-    // In Raias a terminal opens beside the task whose panel is open (as the shortcut does).
-    if (mode !== "lanes" || drawerTask) act("terminal", t("pal.newTerminal"), () => openShell(), "Ctrl+Shift+T");
-    if (mode !== "lanes" || drawerTask) act("note", t("pal.newNote"), () => openNote(), "Ctrl+Shift+M");
+    act("new-task", t("side.newTask"), () => newTask(hereProject), "Ctrl+Shift+N");
+    act("terminal", t("pal.newTerminal"), newShell, "Ctrl+Shift+T");
+    if (mode === "tabs") act("note", t("pal.newNote"), () => openNote(), "Ctrl+Shift+M");
     act("add-project", t("side.addProject"), () => (addingProject = true));
-    const toMode: Record<Mode, string> = { lanes: t("pal.toLanes"), tabs: t("pal.toTabs"), canvas: t("pal.toCanvas") };
-    for (const m of MODES) if (m !== mode) act(`mode-${m}`, toMode[m], () => setMode(m));
-    if (mode === "lanes") {
+    act("where", mode === "tabs" ? t("pal.toBoard") : t("pal.toTerminals"), switchMode, "Ctrl+Shift+L");
+    if (mode === "board") {
       act("draft", t("raias.addDraft"), () => newTask(boardProject, "draft"));
       if (boardProject) act("columns", t("raias.editColumns"), () => (editColumnsFor = boardProject));
     } else {
-      act("sidebar", sideOpen ? t("side.hide") : t("side.show"), toggleSide, "Ctrl+Shift+B");
       act("panel", panelOpen ? t("panel.hide") : t("panel.show"), togglePanel, "Ctrl+Shift+J");
     }
+    act("sidebar", sideOpen ? t("side.hide") : t("side.show"), toggleSide, "Ctrl+Shift+B");
     if (mode === "tabs" && activeTabId) act("split", pair ? t("tabs.unsplit") : t("tabs.split"), toggleSplit, "Ctrl+Shift+D");
-    if (mode === "canvas") {
-      act("note", t("cv.newNote"), addNote);
-      act("preview", t("cv.newPreview"), addPreview);
-      act("show-all", t("cv.showAll"), showAll, "Ctrl+0");
-      act("zoom-100", t("cv.zoom100"), () => zoomTo(1));
-      act("arrange", t("cv.arrange"), arrange);
-    }
     act("settings", t("side.settings"), () => (showSettings = true), "Ctrl+,");
     act("updates", t("pal.checkUpdates"), () => {
       showSettings = true;
@@ -1826,11 +1313,7 @@
     return items;
   });
 
-  /** While Ctrl is down, preview pages stop taking the mouse so Ctrl+wheel zooms over them too. */
-  let ctrlHeld = $state(false);
-
   function onKey(e: KeyboardEvent) {
-    ctrlHeld = e.ctrlKey;
     const inTerminal = !!(e.target as HTMLElement | null)?.closest?.(".xterm");
     // The page loading again would end every terminal: F5 and Ctrl+R do nothing here (inside
     // a terminal they go to the shell as usual).
@@ -1852,26 +1335,23 @@
       // Inside a terminal Ctrl+K belongs to the shell (kill-line); Ctrl+Shift+K works everywhere.
       if ((e.target as HTMLElement | null)?.closest?.(".xterm")) return;
       showPalette = !showPalette;
-    } else if (e.ctrlKey && !e.shiftKey && e.key === "0" && mode === "canvas") {
-      showAll();
     } else if (e.ctrlKey && !e.shiftKey && e.key === ",") {
       showSettings = true;
     } else if (e.ctrlKey && e.shiftKey) {
       const k = e.key.toLowerCase();
       if (k === "n") {
-        if (!newTaskFor) newTask(mode === "lanes" ? boardProject : selectedProject);
+        if (!newTaskFor) newTask(hereProject);
       } else if (k === "t") {
-        // In Raias a shell opens beside the task whose panel is open; with no panel there is nowhere to show it.
-        if (mode !== "lanes" || drawerTask) openShell();
+        newShell();
       } else if (k === "m") {
-        if (mode !== "lanes" || drawerTask) openNote();
-      } else if (k === "w" && activeTabId && (mode !== "lanes" || drawerTask)) closeTab(activeTabId);
+        if (mode === "tabs") openNote();
+      } else if (k === "w" && activeTabId && mode === "tabs") closeTab(activeTabId);
       else if (k === "d" && mode === "tabs") toggleSplit();
       else if (k === " " && !e.repeat) toggleVoice();
-      else if (k === "l") cycleMode();
+      else if (k === "l") switchMode();
       else if (k === "k") showPalette = !showPalette;
-      else if (k === "b" && mode !== "lanes") toggleSide();
-      else if (k === "j") mode === "lanes" ? (drawerOpen = !drawerOpen) : togglePanel();
+      else if (k === "b") toggleSide();
+      else if (k === "j" && mode === "tabs") togglePanel();
       else return;
     } else return;
     e.preventDefault();
@@ -1879,7 +1359,6 @@
   }
 
   onMount(() => {
-    loadCanvas();
     initUpdater();
     // Raya hit an internal error last time: say so, with where the details are.
     if (!isPreview) api.crashReport().then((r) => r && say(t("crash.last", { e: r }), true)).catch(() => {});
@@ -1889,31 +1368,20 @@
         reopenNotes();
         if (!isPreview || !tasks[0]) return;
         const view = new URLSearchParams(location.search).get("view");
-        if (view === "welcome") return;
+        if (view === "welcome") return setMode("tabs");
         if (view?.startsWith("raias")) {
-          setMode("lanes");
-          if (view === "raias") openFromBoard(tasks[0]);
-          if (view === "raias-en") (i18n.lang = "en"), openFromBoard(tasks[0]);
+          setMode("board");
           if (view === "raias-cols") editColumnsFor = projects[0];
           if (view === "raias-draft") newTask(projects[0], "draft");
           if (view === "raias-new") newTask(projects[0], "new");
           return;
         }
-        if (view === "multi-new") return setMode("tabs"), newTask(projects[0]);
-        if (view !== "canvas") setMode("tabs");
+        if (view === "multi-new") return newTask(projects[0]);
         openTask(tasks[0]);
         if (view === "split" && tasks[1]) {
           openTask(tasks[1], true);
           // After the sample output is written, as a real split happens on terminals already running.
           setTimeout(toggleSplit, 300);
-        }
-        if (view === "canvas") {
-          openTask(tasks[1]);
-          openShell();
-          notes = [{ id: "n1", text: i18n.lang === "en" ? "Plan\n- payment webhook\n- tests\n- review before merging" : "Plano\n- webhook de pagamento\n- testes\n- revisar antes do merge", x: 0, y: 0, w: 250, h: 190 }];
-          previews = [{ id: "p1", url: "http://localhost:3101/", taskPort: 3101, nonce: 0, state: "up", editing: false, draft: "", x: 0, y: 0, w: 420, h: 300 }];
-          setMode("canvas");
-          arrange();
         }
       })
       .catch((e) => say(errorText(e), true));
@@ -1949,15 +1417,6 @@
     listen<{ links: LinkView[]; handles: Record<string, string> }>("links-changed", (ev) => {
       links = ev.payload.links;
       handles = ev.payload.handles;
-      if (linkOpen) refreshLinkLog(linkOpen.id);
-    }).then((u) => un.push(u));
-    listen<{ link_id: string; dir: "to" | "from" }>("link-flow", (ev) => {
-      const l = links.find((x) => x.id === ev.payload.link_id);
-      const g = l && linkGeom(l);
-      if (!g || reduce || mode !== "canvas") return;
-      const key = ++flightKey;
-      flights = [...flights, { key, d: g.d, dir: ev.payload.dir }];
-      setTimeout(() => (flights = flights.filter((f) => f.key !== key)), 1200);
     }).then((u) => un.push(u));
     listen<{ id: string; code: number | null }>("pty-exit", (ev) => {
       const tab = tabs.find((tb) => tb.id === ev.payload.id);
@@ -2055,13 +1514,13 @@
   let focusTick = $state(0);
   let overlayWas = false;
   $effect(() => {
-    const open = showPalette || showSettings || addingProject || !!newTaskFor || !!diffView;
+    const open = showPalette || showSettings || addingProject || !!newTaskFor || !!diffView || !!linksOf;
     if (overlayWas && !open) untrack(() => focusTick++);
     overlayWas = open;
   });
 </script>
 
-<svelte:window bind:innerWidth={winW} onkeydowncapture={onKey} onkeyup={(e) => (ctrlHeld = e.ctrlKey)} onblur={() => (ctrlHeld = false)} />
+<svelte:window onkeydowncapture={onKey} />
 
 {#snippet logo(size: number)}
   <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
@@ -2119,42 +1578,29 @@
 
 <div class="shell">
   <header class="titlebar" data-tauri-drag-region>
-    <button class="icon-btn side-toggle" disabled={mode === "lanes"} aria-label={sideOpen ? t("side.hide") : t("side.show")} aria-pressed={!sideOpen} use:tip={`${sideOpen ? t("side.hide") : t("side.show")} · Ctrl+Shift+B`} onclick={toggleSide}>
+    <button class="icon-btn side-toggle" aria-label={sideOpen ? t("side.hide") : t("side.show")} aria-pressed={!sideOpen} use:tip={`${sideOpen ? t("side.hide") : t("side.show")} · Ctrl+Shift+B`} onclick={toggleSide}>
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
         <rect x="3" y="4" width="18" height="16" rx="3" />
         <path d="M9 4v16" />
         <path class="side-fill" class:on={sideOpen} d="M4.5 6.5h3v11h-3z" fill="currentColor" stroke="none" />
       </svg>
     </button>
-    <div class="brand" data-tauri-drag-region>{@render logo(20)}Raya</div>
-    <div class="modes" role="group" aria-label={t("mode.label")} use:watchModes>
-      <span class="pill" class:lanes={mode === "lanes"} class:ready={pill.ready} style="transform:translateX({pill.x}px);width:{pill.w}px" aria-hidden="true"></span>
-      <button class:on={mode === "tabs"} aria-pressed={mode === "tabs"} bind:this={modeEls.tabs} onclick={() => setMode("tabs")} use:tip={`${t("mode.tabs")} · Ctrl+Shift+L`}>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h18v11H3z" /><path d="M3 9V5h7l2 4" /></svg>
-        {t("mode.tabs")}
-      </button>
-      <button class="lanes" class:on={mode === "lanes"} aria-pressed={mode === "lanes"} bind:this={modeEls.lanes} onclick={() => setMode("lanes")} use:tip={`${t("mode.lanes")} · Ctrl+Shift+L`}>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="4" height="16" rx="1.2" /><rect x="10" y="4" width="4" height="11" rx="1.2" /><rect x="17" y="4" width="4" height="7" rx="1.2" /></svg>
-        {t("mode.lanes")}
-        {#if laneWorking}<span class="cnt ok" aria-hidden="true">{laneWorking}</span>{/if}
-        {#if laneWaiting}<span class="cnt warn" aria-hidden="true">{laneWaiting}</span>{/if}
-        {#if laneWorking || laneWaiting}<span class="sr">{t("mode.lanesCounts", { w: laneWorking, a: laneWaiting })}</span>{/if}
-      </button>
-      <button class:on={mode === "canvas"} aria-pressed={mode === "canvas"} bind:this={modeEls.canvas} onclick={() => setMode("canvas")} use:tip={`${t("mode.canvas")} · Ctrl+Shift+L`}>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="6" rx="1.2" /><rect x="14" y="7" width="7" height="6" rx="1.2" /><rect x="7" y="14" width="7" height="6" rx="1.2" /></svg>
-        {t("mode.canvas")}
-      </button>
-    </div>
+    <nav class="where" aria-label={t("where.label")} data-tauri-drag-region>
+      <button class="brand" onclick={() => showBoard(hereProject)}>{@render logo(20)}Raya</button>
+      {#if hereProject}
+        <button class="crumb" aria-current={mode === "board" ? "page" : undefined} use:tip={mode === "tabs" ? `${t("where.toBoard")} · Ctrl+Shift+L` : ""} onclick={() => showBoard(hereProject)}>{hereProject.name}</button>
+        {#if mode === "tabs"}
+          <span class="crumb-sep" aria-hidden="true">/</span>
+          <span class="crumb" aria-current="page">{selectedTask ? taskName(selectedTask) : t("where.terminals")}</span>
+        {/if}
+      {/if}
+    </nav>
     <button class="search-pill" onclick={() => (showPalette = true)} aria-label={t("pal.placeholder")}>
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4-4" /></svg>
       <span>{t("pal.placeholder")}</span>
       <kbd>Ctrl K</kbd>
     </button>
-    <div class="drag" data-tauri-drag-region>
-      {#if selectedTask}
-        <span class="crumb" data-tauri-drag-region>{selectedProject?.name} / <strong>{taskName(selectedTask)}</strong></span>
-      {/if}
-    </div>
+    <div class="drag" data-tauri-drag-region></div>
     {#if mode === "tabs"}
       <button class="icon-btn side-toggle panel-toggle" aria-label={panelOpen ? t("panel.hide") : t("panel.show")} aria-pressed={!panelOpen} use:tip={`${panelOpen ? t("panel.hide") : t("panel.show")} · Ctrl+Shift+J`} onclick={togglePanel} transition:fade={{ duration: d(120) }}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
@@ -2186,7 +1632,7 @@
   </header>
 
   <div class="body" class:side-resizing={sideResizing}>
-    <nav class="sidebar" class:closed={!sideOpen || mode === "lanes"} style:--side-w="{sideW}px" aria-label={t("side.projects")} inert={!sideOpen || mode === "lanes"}>
+    <nav class="sidebar" class:closed={!sideOpen} style:--side-w="{sideW}px" aria-label={t("side.projects")} inert={!sideOpen}>
       <div class="side-head">
         <span>{t("side.projects")}</span>
         <div class="side-head-btns">
@@ -2234,8 +1680,10 @@
           {@const counts = projectCounts[project.id]}
           <div class="project">
             <div class="project-row">
-              <button class="project-toggle" aria-expanded={!isCollapsed(project.id)} onclick={() => setCollapsed(project.id, !isCollapsed(project.id))}>
+              <button class="icon-btn small fold" aria-expanded={!isCollapsed(project.id)} aria-label="{isCollapsed(project.id) ? t('side.expand') : t('side.collapse')}: {project.name}" onclick={() => setCollapsed(project.id, !isCollapsed(project.id))}>
                 <svg class:closed={isCollapsed(project.id)} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+              </button>
+              <button class="project-open" class:on={mode === "board" && project.id === boardProject?.id} aria-current={mode === "board" && project.id === boardProject?.id ? "page" : undefined} onclick={() => showBoard(project)}>
                 <span class="pname">{project.name}</span>
                 {#if isMulti(project)}
                   <span class="repos-ico" use:tip={t("side.reposTip", { list: listOf(project.repos!.map((r) => r.dir)) })} aria-label={t("side.reposTip", { list: listOf(project.repos!.map((r) => r.dir)) })}>
@@ -2264,7 +1712,7 @@
               <div class="tasks" transition:fly={{ y: -4, duration: d(160) }}>
                 {#each projectTasks as task (task.id)}
                   {@const st = statusOf(task.id)}
-                  <div class="task" class:selected={task.id === selectedTaskId} in:fly={{ x: -8, duration: d(200), easing: cubicOut }}>
+                  <div class="task" class:selected={mode === "tabs" && task.id === selectedTaskId} in:fly={{ x: -8, duration: d(200), easing: cubicOut }}>
                     {#if renaming?.id === task.id}
                     <div class="task-main">
                       <span class="dot {st}"></span>
@@ -2285,7 +1733,7 @@
                         }}
                         onblur={() => renaming?.id === task.id && renameTask(task, renaming.value)}
                       />
-                      <span class="task-sub">{agentLabel[task.agent]} · {task.draft ? t("raias.notStarted") : t(`status.${st}`)}</span>
+                      <span class="task-sub" class:waits={!task.draft && st === "waiting"}>{agentLabel[task.agent]} · {task.draft ? t("raias.notStarted") : t(`status.${st}`)}</span>
                       </span>
                     </div>
                     {:else}
@@ -2300,9 +1748,8 @@
                       <span class="task-text">
                         <span class="task-title">
                           {taskName(task)}
-                          {#if st === "waiting"}<span class="badge">{t("status.waiting")}</span>{/if}
                         </span>
-                        <span class="task-sub">{agentLabel[task.agent]} · {task.draft ? t("raias.notStarted") : t(`status.${st}`)}</span>
+                        <span class="task-sub" class:waits={!task.draft && st === "waiting"}>{agentLabel[task.agent]} · {task.draft ? t("raias.notStarted") : t(`status.${st}`)}</span>
                       </span>
                     </button>
                     {/if}
@@ -2321,7 +1768,7 @@
                 <!-- Terminals opened in the project folder itself, not in a task: listed here so
                      they can be reached from any other project. -->
                 {#each sideFilter === "all" ? tabs.filter((tb) => tb.projectId === project.id && !tb.taskId) : [] as tb (tb.id)}
-                  <div class="task" class:selected={!selectedTaskId && tb.id === activeTabId}>
+                  <div class="task" class:selected={mode === "tabs" && !selectedTaskId && tb.id === activeTabId}>
                     <button class="task-main" onclick={() => selectTab(tb)}>
                       <span class="mono prompt-ico side-prompt">&gt;_</span>
                       <span class="task-text">
@@ -2339,14 +1786,14 @@
       </div>
 
       <div class="side-foot">
-        <button class="new-task" disabled={!selectedProject} onclick={() => newTask(selectedProject)}>
+        <button class="new-task" disabled={!hereProject} onclick={() => newTask(hereProject)}>
           {@render plus(14)}
           {t("side.newTask")}
           <span class="keys"><kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>N</kbd></span>
         </button>
       </div>
     </nav>
-    {#if sideOpen && mode !== "lanes"}
+    {#if sideOpen}
       <div
         class="side-grip"
         role="separator"
@@ -2363,73 +1810,30 @@
       ></div>
     {/if}
 
-    <main class="center" class:lanes={mode === "lanes"} style="--dw:{drawerWc}px">
-      {#if mode === "lanes"}
-        <div class="lanes-area" style="right:{drawerTask ? drawerWc : 0}px">
-          {#if boardProject}
-            {#await import("./lib/raias/Board.svelte") then { default: Board }}
-              <Board
-                project={boardProject}
-                {projects}
-                {tasks}
-                {statuses}
-                {behind}
-                selectedId={drawerTask?.id ?? null}
-                onProject={(id) => {
-                  boardProjectId = id;
-                  drawerOpen = false;
-                }}
-                onOpen={openFromBoard}
-                onMove={moveCard}
-                onStart={(tk) => newTask(boardProject, "start", tk)}
-                onStartNow={startNow}
-                onAddDraft={() => newTask(boardProject, "draft")}
-                onNewTask={() => newTask(boardProject)}
-                onEditColumns={() => (editColumnsFor = boardProject)}
-                onStopWaiting={stopWaiting}
-              />
-            {/await}
-          {:else}
-            <div class="lanes-empty">
-              <p>{t("lanes.empty")}</p>
-              <button class="btn primary" onclick={() => (addingProject = true)}>{t("side.addProject")}</button>
-            </div>
-          {/if}
+    <main class="center" class:lanes={onBoard}>
+      {#if onBoard && boardProject}
+        <div class="lanes-area">
+          {#await import("./lib/raias/Board.svelte") then { default: Board }}
+            <Board
+              project={boardProject}
+              {tasks}
+              {statuses}
+              {behind}
+              bind:text={boardText}
+              talk={{ phase: voice.phase, seconds: recorder.seconds, percent: voice.total ? Math.round((voice.got / voice.total) * 100) : 0 }}
+              onTalk={toggleVoice}
+              onAsk={() => newTask(boardProject, "new", null, boardText)}
+              onTerminal={newShell}
+              onOpen={openFromBoard}
+              onMove={moveCard}
+              onStart={(tk) => newTask(boardProject, "start", tk)}
+              onStartNow={startNow}
+              onAddDraft={() => newTask(boardProject, "draft")}
+              onEditColumns={() => (editColumnsFor = boardProject)}
+              onStopWaiting={stopWaiting}
+            />
+          {/await}
         </div>
-        {#if drawerTask}
-          {@const col = boardProject?.board?.columns.find((c) => c.id === drawerTask.column)}
-          <aside class="drawer" aria-label={taskName(drawerTask)} transition:fly={{ x: 24, duration: d(200), easing: cubicOut }}>
-            <div class="dr-grip" role="separator" aria-orientation="vertical" onpointerdown={resizeDrawer}></div>
-            <div class="dr-head">
-              <div class="dr-title">
-                <h2>{taskName(drawerTask)}</h2>
-                <button class="icon-btn" aria-label={t("lanes.close")} use:tip={`${t("lanes.close")} · Ctrl+Shift+J`} onclick={() => (drawerOpen = false)}>{@render xIcon()}</button>
-              </div>
-              <div class="dr-meta mono">
-                {#if drawerTask.branch}<span class="dr-branch">{drawerTask.branch}</span>{/if}
-                <span>{agentLabel[drawerTask.agent]}</span>
-                <span>{t(`status.${statusOf(drawerTask.id)}`)}</span>
-              </div>
-              {#if boardProject?.board?.columns?.length}
-                <label class="dr-col">
-                  {t("lanes.column")}
-                  {#if col}<span class="cdot" style="background:{col.color}"></span>{/if}
-                  <select value={drawerTask.column} onchange={(e) => moveCard(drawerTask, (e.currentTarget as HTMLSelectElement).value)}>
-                    {#each boardProject.board.columns as c (c.id)}<option value={c.id}>{c.name || t(`raias.col.${c.id}` as never)}</option>{/each}
-                  </select>
-                </label>
-              {/if}
-            </div>
-            <div class="dr-term"></div>
-            {#if behind[drawerTask.id]}<div class="dr-base" bind:offsetHeight={drBaseH}>{@render baseBanner(drawerTask)}</div>{/if}
-            <div class="dr-foot">
-              <button class="btn ghost" onclick={() => showDiff()} disabled={!hasGit(boardProject)}>
-                {t("lanes.viewDiff")}{#if changes.length}&nbsp;<span class="add mono">+{totals.added}</span>&nbsp;<span class="del mono">−{totals.removed}</span>{/if}
-              </button>
-              <button class="btn" onclick={() => setMode("tabs")}>{t("lanes.openInTabs")}</button>
-            </div>
-          </aside>
-        {/if}
       {/if}
       {#if mode === "tabs"}
         <div class="tabstrip" role="tablist">
@@ -2522,22 +1926,11 @@
 
       <div
         class="stage"
-        style:--drb="{drawerTask && behind[drawerTask.id] ? drBaseH : 0}px"
-        class:is-canvas={mode === "canvas"}
-        class:is-lanes={mode === "lanes"}
+        class:is-board={onBoard}
         class:is-split={mode === "tabs" && !!pair}
         class:split-dragging={splitDragging && mode === "tabs" && !!pair}
-        class:drawer-open={!!drawerTask}
-        class:switching
-        class:dragging
-        class:ctrl={ctrlHeld}
-        role="presentation"
-        onpointerdown={startPan}
-        bind:clientHeight={stageH}
-        use:canvasWheel
-        style={mode === "canvas" ? `background-position:${pan.x}px ${pan.y}px;background-size:${22 * zoom}px ${22 * zoom}px;--z:${zoom}` : ""}
       >
-        <div class="layer" style={mode === "canvas" ? `transform:translate(${pan.x}px,${pan.y}px)` : ""}>
+        <div class="layer">
           {#each tabs as tab (tab.id)}
             {@const st = tab.taskId ? statusOf(tab.taskId) : null}
             <div
@@ -2545,20 +1938,19 @@
               data-tab={tab.id}
               class:active={shown(tab.id)}
               class:focused={mode === "tabs" && !!pair && tab.id === activeTabId}
-              class:on-top={mode === "canvas" && order[order.length - 1] === tab.id}
               style={boxStyle(tab.id)}
               role="presentation"
               data-task={tab.kind === "agent" && tab.taskId ? tab.taskId : undefined}
-              onpointerdown={() => (mode === "canvas" ? selectTab(tab) : focusHalf(tab))}
+              onpointerdown={() => focusHalf(tab)}
               onfocusin={() => focusHalf(tab)}
             >
-              <div class="card-head" role="presentation" onpointerdown={(e) => startDrag(e, tab.id, () => boxes[tab.id], (b) => (boxes[tab.id] = b))} ondblclick={() => toggleMax(tab.id, () => boxes[tab.id], (b) => (boxes[tab.id] = b))}>
+              <div class="card-head">
                 {#if tab.kind === "agent"}<span class="dot {st}"></span>{:else if tab.kind === "md"}<span class="mono md-ico">MD</span>{:else}<span class="mono prompt-ico">&gt;_</span>{/if}
                 <span class="card-title">{tabTitle(tab)}</span>
                 {#if tab.kind === "agent" && isLinked(tab.taskId)}<span class="who mono">{at(tab.taskId ?? "")}</span>{/if}
                 {#if tab.kind === "agent" && isLead(tab.taskId)}<span class="lead-badge">{t("link.lead")}</span>{/if}
                 {#if st && tab.kind === "agent"}<span class="card-sub">{t(`status.${st}`)}</span>{/if}
-                <button class="tab-x" aria-label={t("tabs.close")} onpointerdown={(e) => e.stopPropagation()} onclick={() => closeTab(tab.id)}>{@render xIcon()}</button>
+                <button class="tab-x" aria-label={t("tabs.close")} onclick={() => closeTab(tab.id)}>{@render xIcon()}</button>
               </div>
               <div class="pane-body">
                 {#if tab.kind === "md" && tab.md}
@@ -2569,18 +1961,17 @@
                     name={tab.md.name}
                     path={tab.md.path}
                     fresh={tab.md.fresh}
-                    visible={mode === "canvas" || (mode === "tabs" ? shown(tab.id) : tab.id === activeTabId && !!drawerTask)}
-                    focus={tab.id === activeTabId && (mode !== "lanes" || !!drawerTask)}
+                    visible={mode === "tabs" && shown(tab.id)}
+                    focus={tab.id === activeTabId && mode === "tabs"}
                     refocus={focusTick}
                     onError={noteError}
                   />
                 {:else}
                 <TerminalView
                   termId={tab.id}
-                  visible={mode === "canvas" || (mode === "tabs" ? shown(tab.id) : tab.id === activeTabId && !!drawerTask)}
-                  focus={tab.id === activeTabId && !renaming && (mode !== "lanes" || !!drawerTask)}
+                  visible={mode === "tabs" && shown(tab.id)}
+                  focus={tab.id === activeTabId && !renaming && mode === "tabs"}
                   start={tab.start}
-                  scale={mode === "canvas" ? zoom : 1}
                   onSubmit={() => ranCommand(tab)}
                   refocus={focusTick}
                   saveImage={(bytes, ext) =>
@@ -2591,7 +1982,6 @@
                 />
                 {/if}
               </div>
-              <div class="resize" role="presentation" onpointerdown={(e) => startDrag(e, tab.id, () => boxes[tab.id], (b) => (boxes[tab.id] = b), "se")}></div>
             </div>
           {/each}
 
@@ -2613,144 +2003,6 @@
             ></div>
           {/if}
 
-          {#if mode === "canvas"}
-            {#each notes as note (note.id)}
-              <div class="note" style="{scaled(note)};z-index:{z(note.id)};--z:{zoom}" in:fly={{ y: 10, duration: d(220), easing: cubicOut }}>
-                <div class="note-head" role="presentation" onpointerdown={(e) => startDrag(e, note.id, () => note, (b) => Object.assign(note, b))} ondblclick={() => toggleMax(note.id, () => note, (b) => Object.assign(note, b))}>
-                  <span>{en ? "NOTE" : "NOTA"}</span>
-                  <button class="tab-x" aria-label={t("tabs.close")} onpointerdown={(e) => e.stopPropagation()} onclick={() => ((notes = notes.filter((n) => n.id !== note.id)), saveCanvas())}>{@render xIcon()}</button>
-                </div>
-                <textarea bind:value={note.text} oninput={saveCanvas} onpointerdown={() => bringToFront(note.id)} placeholder="…"></textarea>
-                <div class="resize" role="presentation" onpointerdown={(e) => startDrag(e, note.id, () => note, (b) => Object.assign(note, b), "se")}></div>
-              </div>
-            {/each}
-
-            {#each previews as pv (pv.id)}
-              <div class="pv" style="{scaled(pv)};z-index:{z(pv.id)}" in:fly={{ y: 10, duration: d(220), easing: cubicOut }}>
-                <div class="card-head" role="presentation" onpointerdown={(e) => startDrag(e, pv.id, () => pv, (b) => Object.assign(pv, b))} ondblclick={(e) => !(e.target as HTMLElement).closest(".url, .url-input") && toggleMax(pv.id, () => pv, (b) => Object.assign(pv, b))}>
-                  {#if pv.editing}
-                    <input
-                      class="url-input mono"
-                      bind:value={pv.draft}
-                      use:focusNow
-                      spellcheck="false"
-                      aria-label={t("cv.address")}
-                      onpointerdown={(e) => e.stopPropagation()}
-                      onkeydown={(e) => {
-                        if (e.key === "Enter") setPreviewUrl(pv, pv.draft);
-                        else if (e.key === "Escape") pv.editing = false;
-                      }}
-                      onblur={() => (pv.editing = false)}
-                    />
-                  {:else}
-                    <button class="url mono" use:tip={t("cv.editAddress")} onpointerdown={(e) => e.stopPropagation()} onclick={() => editPreviewUrl(pv)}>{shortUrl(pv.url)}</button>
-                  {/if}
-                  <button class="tab-x" aria-label={t("cv.reload")} use:tip={t("cv.reload")} onpointerdown={(e) => e.stopPropagation()} onclick={() => reloadPreview(pv)}>
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5" /></svg>
-                  </button>
-                  <button class="tab-x" aria-label={t("tabs.close")} onpointerdown={(e) => e.stopPropagation()} onclick={() => (previews = previews.filter((p) => p.id !== pv.id))}>{@render xIcon()}</button>
-                </div>
-                {#if pv.editing}
-                  <div class="ports" role="presentation" onpointerdown={(e) => e.preventDefault()}>
-                    {#if openPorts === null}
-                      <span class="ports-note">{t("cv.lookingPorts")}</span>
-                    {:else if openPorts.length === 0}
-                      <span class="ports-note">{t("cv.noPorts")}</span>
-                    {:else}
-                      <span class="ports-note">{t("cv.openPorts")}</span>
-                      {#each openPorts as port (port)}
-                        <button class="port-chip mono" class:mine={port === pv.taskPort} onclick={() => setPreviewUrl(pv, String(port))}>{port}</button>
-                      {/each}
-                    {/if}
-                  </div>
-                {/if}
-                {#if pv.state === "down"}
-                  <div class="pv-empty">
-                    <strong>{t("cv.nothingAt", { url: shortUrl(pv.url) })}</strong>
-                    <p>{t("cv.nothingHint", { port: pv.taskPort })}</p>
-                    <div class="pv-empty-actions">
-                      <button class="btn" onclick={() => editPreviewUrl(pv)}>{t("cv.otherAddress")}</button>
-                      <span class="pv-wait"><span class="spin" aria-hidden="true"></span>{t("cv.retrying")}</span>
-                    </div>
-                  </div>
-                {:else if pv.state === "checking"}
-                  <div class="pv-empty"><span class="spin" aria-hidden="true"></span></div>
-                {:else}
-                  {#key pv.nonce}
-                    {#if isPreview}
-                      <div class="pv-fake"><b>{en ? "Order #1042" : "Pedido #1042"}</b><span>{en ? "Payment confirmed" : "Pagamento confirmado"}</span><i></i></div>
-                    {:else}
-                      <div class="pv-frame">
-                        <iframe title={shortUrl(pv.url)} src={pv.url} sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads" style="width:{100 / zoom}%;height:{100 / zoom}%;transform:scale({zoom})"></iframe>
-                      </div>
-                    {/if}
-                  {/key}
-                {/if}
-                <div class="resize" role="presentation" onpointerdown={(e) => startDrag(e, pv.id, () => pv, (b) => Object.assign(pv, b), "se")}></div>
-              </div>
-            {/each}
-
-            <svg class="links" aria-hidden="true">
-              {#each links as l (l.id)}
-                {@const g = linkGeom(l)}
-                {#if g}<path d={g.d} class:paused={linksPaused} class:on={linkOpen?.id === l.id} />{/if}
-              {/each}
-              {#if linkDrag}<path class="pulling" d="M {linkDrag.sx} {linkDrag.sy} L {linkDrag.x} {linkDrag.y}" />{/if}
-            </svg>
-            {#each flights as f (f.key)}
-              <div class="flight" class:back={f.dir === "from"} style="offset-path: path('{f.d}')"></div>
-            {/each}
-            {#each tabs as tab (tab.id)}
-              {#if tab.kind === "agent" && tab.taskId && tab.alive && boxes[tab.id]}
-                {@const b = boxes[tab.id]}
-                <button
-                  class="port"
-                  class:on={isLinked(tab.taskId)}
-                  style="left:{(b.x + b.w) * zoom - 7}px;top:{(b.y + b.h / 2) * zoom - 7}px;z-index:{z(tab.id) + 1}"
-                  aria-label={t("link.port")}
-                  use:tip={t("link.port")}
-                  onpointerdown={(e) => startLink(e, tab.taskId ?? "", tab.id)}
-                ></button>
-              {/if}
-            {/each}
-            {#each links as l (l.id)}
-              {@const g = linkGeom(l)}
-              {#if g}
-                <button class="link-chip mono" class:on={linkOpen?.id === l.id} style="left:{g.mx}px;top:{g.my - 26}px" onpointerdown={(e) => e.stopPropagation()} onclick={() => openLinkLog(l.id)}>
-                  {at(l.to)} · {linkLabel(l)}
-                </button>
-                {#if linkOpen?.id === l.id}
-                  <div class="link-pop" style="left:{g.mx}px;top:{g.my + 22}px" role="dialog" aria-label={t("link.title")} onpointerdown={(e) => e.stopPropagation()}>
-                    <div class="lp-head">
-                      <strong>{at(l.from)} → {at(l.to)}</strong>
-                      <span>{linkLabel(l)}</span>
-                    </div>
-                    <div class="lp-list">
-                      {#if linkOpen.log === null}
-                        <span class="lp-empty"><span class="spin" aria-hidden="true"></span></span>
-                      {:else if linkOpen.log.length === 0}
-                        <p class="lp-empty">{t("link.empty", { lead: at(l.from) })}</p>
-                      {:else}
-                        {#each linkOpen.log as m, i (i)}
-                          <div class="lp-msg">
-                            <i>{m.dir === "to" ? `${at(l.from)} → ${at(l.to)}` : `${at(l.to)} → ${at(l.from)}`} · ~{m.tokens} tokens</i>
-                            <p class="mono">{m.text}</p>
-                          </div>
-                        {/each}
-                      {/if}
-                    </div>
-                    <div class="lp-actions">
-                      <button class="btn ghost" onclick={() => (linkOpen = null)}>{t("common.close")}</button>
-                      <button class="btn" onclick={() => removeLink(l.id)}>{t("link.remove")}</button>
-                    </div>
-                  </div>
-                {/if}
-              {/if}
-            {/each}
-
-            {#if guides.x !== null}<div class="guide gx" style="left:{guides.x * zoom}px;top:{-pan.y}px"></div>{/if}
-            {#if guides.y !== null}<div class="guide gy" style="top:{guides.y * zoom}px;left:{-pan.x}px"></div>{/if}
-          {/if}
         </div>
 
         {#if mode === "tabs" && tabs.length > 0 && stripTabs.length === 0 && selectedProject}
@@ -2767,7 +2019,7 @@
             </div>
           </div>
         {/if}
-        {#if tabs.length === 0 && mode !== "lanes"}
+        {#if tabs.length === 0 && !onBoard}
           <div class="welcome" in:fade={{ duration: d(200) }}>
             <div class="welcome-logo">{@render logo(44)}</div>
             <h1>{t("welcome.title")}</h1>
@@ -2805,27 +2057,12 @@
               <span class="sc-title">{t("welcome.shortcuts")}</span>
               <span class="sc"><span class="keys"><kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>N</kbd></span>{t("keys.newTask")}</span>
               <span class="sc"><span class="keys"><kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>T</kbd></span>{t("keys.terminal")}</span>
-              <span class="sc"><span class="keys"><kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>L</kbd></span>{t("mode.lanes")} / {t("mode.tabs")} / {t("mode.canvas")}</span>
+              <span class="sc"><span class="keys"><kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>L</kbd></span>{t("keys.board")}</span>
               <span class="sc"><span class="keys"><kbd>Ctrl</kbd><kbd>,</kbd></span>{t("side.settings")}</span>
             </div>
           </div>
         {/if}
 
-        {#if mode === "canvas"}
-          <div class="toolbar" role="toolbar" transition:fly={{ y: 16, duration: d(220), easing: cubicOut }}>
-            <button onclick={() => openShell()}>{@render plus(13)} Terminal</button>
-            <button onclick={addNote}>{@render plus(13)} {en ? "Note" : "Nota"}</button>
-            <button onclick={addPreview} disabled={!tasks.length}>{@render plus(13)} {en ? "Preview" : "Prévia"}</button>
-            <span class="sep"></span>
-            {#if links.length}
-              <button class="pause-links" onmousedown={(e) => e.preventDefault()} class:on={linksPaused} onclick={togglePauseLinks} use:tip={t("link.pauseHint")}>{linksPaused ? `▶ ${t("link.resume")}` : `⏸ ${t("link.pause")}`}</button>
-              <span class="sep"></span>
-            {/if}
-            <button class="zoom-btn" onmousedown={(e) => e.preventDefault()} aria-label={t("cv.zoomOut")} use:tip={`${t("cv.zoomOut")} · Ctrl+${t("cv.wheel")}`} onclick={() => zoomTo(zoom / 1.2)} disabled={zoom <= ZOOM_MIN}>−</button>
-            <button class="zoom-val mono" onmousedown={(e) => e.preventDefault()} use:tip={`${t("cv.showAll")} · Ctrl+0`} onclick={showAll}>{Math.round(zoom * 100)}%</button>
-            <button class="zoom-btn" onmousedown={(e) => e.preventDefault()} aria-label={t("cv.zoomIn")} use:tip={`${t("cv.zoomIn")} · Ctrl+${t("cv.wheel")}`} onclick={() => zoomTo(zoom * 1.2)} disabled={zoom >= ZOOM_MAX}>+</button>
-          </div>
-        {/if}
       </div>
     </main>
 
@@ -2964,7 +2201,7 @@
 
   {#if toast}
     {#key toast.n}
-      <div class="toast" class:bad={toast.bad} class:over-toolbar={mode === "canvas"} role="status" in:fly={{ y: 12, duration: d(220), easing: cubicOut }} out:fade={{ duration: d(150) }}>{toast.text}</div>
+      <div class="toast" class:bad={toast.bad} role="status" in:fly={{ y: 12, duration: d(220), easing: cubicOut }} out:fade={{ duration: d(150) }}>{toast.text}</div>
     {/key}
   {/if}
 </div>
@@ -2973,6 +2210,7 @@
   <NewTaskDialog
     project={newTaskFor}
     variant={newTaskVariant}
+    text={newTaskText}
     draftTask={draftToStart}
     hereTask={taskName(tasks.find((tk) => tk.project_id === newTaskFor!.id && tk.in_project && !tk.draft && hasGit(newTaskFor))) || null}
     waitable={tasks.filter((tk) => tk.project_id === newTaskFor!.id && !tk.draft && !tk.in_project && tk.branch && tk.branch !== newTaskFor!.base_branch && tk.pr?.state !== "merged")}
@@ -2980,13 +2218,27 @@
     onCreated={(task) => {
       const variant = newTaskVariant;
       newTaskFor = null;
+      if (newTaskText) boardText = "";
       const tk = replaceTask(task);
       if (variant === "draft") return say(t("msg.draftSaved"));
       if (task.draft) return say(t("base.waitSaved", { task: taskName(tasks.find((x) => x.id === task.after?.task)), base: projects.find((p) => p.id === task.project_id)?.base_branch ?? "main" }));
-      if (mode === "lanes") openFromBoard(tk);
-      else openTask(tk);
+      openTask(tk);
     }}
   />
+{/if}
+{#if linksOf}
+  {@const lead = linksOf}
+  {#await import("./lib/LinksDialog.svelte") then { default: LinksDialog }}
+    <LinksDialog
+      task={lead}
+      others={tasks.filter((tk) => tk.id !== lead.id && !tk.draft && tk.agent !== "shell")}
+      {links}
+      paused={linksPaused}
+      onToggle={(to) => toggleLink(lead, to)}
+      onPause={togglePauseLinks}
+      onClose={() => (linksOf = null)}
+    />
+  {/await}
 {/if}
 {#if editColumnsFor}
   {@const proj = editColumnsFor}
@@ -3045,6 +2297,9 @@
     {#if !taskMenu.task.draft}
       <button type="button" role="menuitem" onclick={() => pick((task) => openIn("folder", task))}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>{t("panel.openFolder")}</button>
       <button type="button" role="menuitem" onclick={() => pick((task) => openIn("code", task))}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>{t("panel.vscode")}</button>
+      {#if taskMenu.task.agent !== "shell"}
+        <button type="button" role="menuitem" onclick={() => pick((task) => (linksOf = task))}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1" /></svg>{t("link.menu")}</button>
+      {/if}
       <div class="menu-sep"></div>
       <button type="button" role="menuitem" onclick={() => pick((task, at) => (renaming = { id: at, value: taskName(task) }))}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4" /></svg>{t("side.rename")}</button>
     {/if}
@@ -3101,84 +2356,47 @@
     border-bottom: 1px solid var(--line);
     background: var(--panel);
   }
-  .brand {
+  .where {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .where button {
+    border: 0;
+    background: transparent;
+    font: inherit;
+    cursor: pointer;
+  }
+  .where .brand {
     display: flex;
     align-items: center;
     gap: 9px;
+    padding: 4px 6px;
+    color: var(--text);
     font-weight: 650;
     font-size: 14px;
     letter-spacing: -0.01em;
   }
-  .modes {
-    position: relative;
-    display: flex;
-    padding: 3px;
-    border: 1px solid #2a2f37;
-    border-radius: 9px;
-    background: #16191e;
-  }
-  .modes .pill {
-    position: absolute;
-    top: 3px;
-    bottom: 3px;
-    left: 3px;
+  .where .crumb {
+    padding: 4px 6px;
     border-radius: 6px;
-    background: #2a2f37;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
-  }
-  .modes .pill.ready {
-    transition:
-      transform 280ms var(--spring),
-      width 280ms var(--spring),
-      background-color 200ms var(--ease);
-  }
-  /* Raias is the main view: only it gets the accent. */
-  .modes .pill.lanes {
-    background: var(--mint-bg);
-    box-shadow: inset 0 0 0 1px #2f4a3c;
-  }
-  .modes button {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 26px;
-    padding: 0 12px;
-    border: 0;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--muted);
-    font-size: 12px;
-    font-weight: 500;
+    color: var(--text-2);
+    font-size: 13px;
     white-space: nowrap;
-    transition: color 200ms var(--ease);
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-  .modes button.on {
+  .where button.crumb:hover {
+    background: var(--raised);
     color: var(--text);
   }
-  .modes button.lanes.on {
-    color: var(--mint);
+  .where .crumb[aria-current] {
+    color: var(--text);
     font-weight: 600;
   }
-  .cnt {
-    min-width: 16px;
-    height: 16px;
-    padding: 0 5px;
-    box-sizing: border-box;
-    border-radius: 8px;
-    font-size: 10.5px;
-    font-weight: 600;
-    line-height: 16px;
-    text-align: center;
-  }
-  .cnt.ok {
-    background: var(--mint-bg);
-    color: var(--mint);
-  }
-  .cnt.warn {
-    background: var(--amber);
-    color: var(--amber-ink);
-    font-weight: 700;
+  .crumb-sep {
+    color: var(--muted);
   }
   .sr {
     position: absolute;
@@ -3188,146 +2406,17 @@
     clip: rect(0 0 0 0);
   }
 
-  /* ---------- Raias ---------- */
+  /* ---------- Board ---------- */
   .center.lanes {
     position: relative;
     background: var(--bg);
   }
   .lanes-area {
     position: absolute;
-    top: 0;
-    left: 0;
-    bottom: 0;
+    inset: 0;
   }
-  .lanes-empty {
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 14px;
-    color: var(--muted);
-  }
-  .drawer {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    width: var(--dw);
-    display: flex;
-    flex-direction: column;
-    border-left: 1px solid var(--line);
-    background: var(--panel);
-    z-index: 2;
-  }
-  .dr-grip {
-    position: absolute;
-    left: -3px;
-    top: 0;
-    bottom: 0;
-    width: 9px;
-    cursor: col-resize;
-    z-index: 4;
-  }
-  .dr-head {
-    height: 118px;
-    box-sizing: border-box;
-    flex-shrink: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 14px 14px 12px;
-    border-bottom: 1px solid var(--line);
-  }
-  .dr-title {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-  }
-  .dr-title h2 {
-    flex: 1;
-    margin: 0;
-    font-size: 14px;
-    font-weight: 600;
-    line-height: 1.35;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .dr-meta {
-    display: flex;
-    gap: 10px;
-    min-width: 0;
-    font-size: 11.5px;
-    color: var(--muted);
-    overflow: hidden;
-    white-space: nowrap;
-  }
-  .dr-meta > span {
-    flex-shrink: 0;
-  }
-  .dr-meta > .dr-branch {
-    flex-shrink: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .dr-col {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 12px;
-    color: var(--muted);
-  }
-  .dr-col select {
-    flex: 1;
-    padding: 4px 8px;
-    border: 1px solid var(--line-2);
-    border-radius: 7px;
-    background: var(--raised);
-    color: var(--text);
-    font: inherit;
-    font-size: 12.5px;
-  }
-  .cdot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    flex-shrink: 0;
-  }
-  .dr-term {
-    flex: 1;
-  }
-  .dr-foot {
-    height: 58px;
-    box-sizing: border-box;
-    flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 0 12px;
-    border-top: 1px solid var(--line);
-  }
-  .dr-foot .btn {
-    flex: 1;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  /* The task's own terminal, moved into the panel by layout only (never remounted). */
-  .stage.is-lanes {
-    position: absolute;
-    top: 118px;
-    /* Above the drawer's foot, and above the base-branch notice when there is one. */
-    bottom: calc(58px + var(--drb, 0px));
-    right: 0;
-    width: calc(var(--dw) - 7px);
-    flex: none;
-    z-index: 3;
-    background: var(--term);
-  }
-  .stage.is-lanes:not(.drawer-open),
-  .stage.is-lanes .pane:not(.active) {
+  /* The terminals keep running behind the board. */
+  .stage.is-board {
     display: none;
   }
   .drag {
@@ -3336,17 +2425,6 @@
     display: flex;
     align-items: center;
     min-width: 0;
-  }
-  .crumb {
-    color: var(--muted);
-    font-size: 12px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .crumb strong {
-    color: var(--text);
-    font-weight: 500;
   }
   .gear {
     width: 32px;
@@ -3447,9 +2525,6 @@
   .side-toggle {
     margin-right: -6px;
     color: var(--muted);
-  }
-  .side-toggle:disabled {
-    opacity: 0.3;
   }
   .side-fill {
     opacity: 0;
@@ -3800,28 +2875,31 @@
     gap: 6px;
     padding-right: 2px;
   }
-  .project-toggle {
+  .project-open {
     flex: 1;
     min-width: 0;
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 8px;
+    padding: 8px 6px;
     border: 0;
     border-radius: 8px;
     background: transparent;
     text-align: left;
     transition: background-color 120ms var(--ease);
   }
-  .project-toggle:hover {
+  .project-open:hover {
     background: var(--raised);
   }
-  .project-toggle > svg {
+  .project-open.on {
+    background: var(--raised);
+  }
+  .fold > svg {
     color: var(--muted);
     transition: transform 200ms var(--ease);
     flex-shrink: 0;
   }
-  .project-toggle > svg.closed {
+  .fold > svg.closed {
     transform: rotate(-90deg);
   }
   .pname {
@@ -3926,20 +3004,12 @@
     color: var(--text);
     outline: none;
   }
-  .badge {
-    display: inline-block;
-    margin-left: 4px;
-    padding: 1px 6px;
-    border-radius: 10px;
-    background: var(--amber);
-    color: var(--amber-ink);
-    font-size: 10px;
-    font-weight: 600;
-    vertical-align: 1px;
-  }
   .task-sub {
     font-size: 12px;
     color: var(--muted);
+  }
+  .task-sub.waits {
+    color: var(--amber);
   }
   .task-del {
     margin: 6px 4px 0 0;
@@ -4257,28 +3327,16 @@
     color: var(--text);
   }
 
-  /* ---------- Stage: tabs and canvas share the same terminal panes ---------- */
+  /* ---------- Stage: the terminal panes ---------- */
   .stage {
     position: relative;
     flex: 1;
     min-height: 0;
     overflow: hidden;
   }
-  .stage.is-canvas {
-    background-color: #0a0c0f;
-    background-image: radial-gradient(#242931 1px, transparent 1px);
-    background-size: 22px 22px;
-    cursor: grab;
-  }
-  .stage.is-canvas.dragging {
-    cursor: grabbing;
-  }
   .layer {
     position: absolute;
     inset: 0;
-  }
-  .stage.is-canvas .layer {
-    will-change: transform;
   }
   .pane {
     position: absolute;
@@ -4295,32 +3353,6 @@
   .pane.active {
     visibility: visible;
     opacity: 1;
-  }
-  .stage.is-canvas .pane {
-    visibility: visible;
-    opacity: 1;
-    border: 1px solid var(--line-2);
-    border-radius: 12px;
-    overflow: hidden;
-    cursor: default;
-    box-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.8);
-  }
-  .stage.is-canvas .pane.on-top {
-    border-color: #3a5a48;
-    box-shadow:
-      0 0 0 3px #13201a,
-      0 18px 40px -16px rgba(0, 0, 0, 0.8);
-  }
-  .stage.switching .pane,
-  .stage.switching .note,
-  .stage.switching .pv {
-    transition:
-      left 380ms var(--ease),
-      top 380ms var(--ease),
-      width 380ms var(--ease),
-      height 380ms var(--ease),
-      opacity 240ms var(--ease),
-      border-radius 380ms var(--ease);
   }
   .card-head {
     display: none;
@@ -4399,18 +3431,6 @@
   .stage.split-dragging .pane {
     pointer-events: none;
   }
-  .stage.is-canvas .card-head {
-    height: 36px;
-    flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 0 4px 0 12px;
-    border-bottom: 1px solid var(--line);
-    background: var(--panel-2);
-    cursor: grab;
-    font-size: 12px;
-  }
   .card-title {
     font-weight: 600;
     overflow: hidden;
@@ -4428,347 +3448,6 @@
     flex: 1;
     min-height: 0;
   }
-  .resize {
-    display: none;
-  }
-  .stage.is-canvas .resize {
-    display: block;
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    width: 16px;
-    height: 16px;
-    z-index: 3;
-    cursor: nwse-resize;
-    background: linear-gradient(135deg, transparent 55%, #4a5260 55%, #4a5260 62%, transparent 62%, transparent 75%, #4a5260 75%, #4a5260 82%, transparent 82%);
-  }
-  .note {
-    position: absolute;
-    display: flex;
-    flex-direction: column;
-    border: 1px solid #4a3f2a;
-    border-radius: 12px;
-    background: #2b2617;
-    box-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.8);
-    overflow: hidden;
-  }
-  .note-head {
-    height: 30px;
-    flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0 2px 0 12px;
-    cursor: grab;
-    color: var(--amber);
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-  }
-  .note textarea {
-    flex: 1;
-    margin: 0;
-    padding: 4px 14px 14px;
-    border: 0;
-    background: transparent;
-    color: #f3e7c8;
-    font-size: calc(13px * var(--z, 1));
-    line-height: 1.55;
-    resize: none;
-    outline: none;
-    user-select: text;
-  }
-  .pv {
-    position: absolute;
-    display: flex;
-    flex-direction: column;
-    border: 1px solid var(--line-2);
-    border-radius: 12px;
-    background: #f4f5f7;
-    box-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.8);
-    overflow: hidden;
-  }
-  .pv .url {
-    flex: 1;
-    min-width: 0;
-    padding: 3px 6px;
-    margin-left: -6px;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--mint);
-    font-size: 11.5px;
-    text-align: left;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    cursor: text;
-    transition:
-      border-color 120ms var(--ease),
-      background-color 120ms var(--ease);
-  }
-  .pv .url:hover {
-    border-color: var(--line-2);
-    background: var(--bg);
-  }
-  .url-input {
-    flex: 1;
-    min-width: 0;
-    height: 24px;
-    margin-left: -6px;
-    padding: 0 6px;
-    border: 1px solid var(--mint);
-    border-radius: 6px;
-    outline: 0;
-    background: var(--bg);
-    color: var(--text);
-    font-size: 11.5px;
-    box-shadow: 0 0 0 3px rgba(125, 211, 168, 0.15);
-  }
-  .ports {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 12px;
-    border-bottom: 1px solid var(--line);
-    background: var(--panel-2);
-  }
-  .ports-note {
-    color: var(--muted);
-    font-size: 11.5px;
-  }
-  .port-chip {
-    padding: 2px 8px;
-    border: 1px solid var(--line-2);
-    border-radius: 999px;
-    background: var(--bg);
-    color: var(--text-2);
-    font-size: 11.5px;
-    cursor: pointer;
-    transition:
-      border-color 120ms var(--ease),
-      color 120ms var(--ease);
-  }
-  .port-chip:hover {
-    border-color: var(--mint);
-    color: var(--text);
-  }
-  .port-chip.mine {
-    border-color: var(--mint-bg);
-    color: var(--mint);
-  }
-  .pv-empty {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    padding: 20px 24px;
-    background: var(--term);
-    color: var(--muted);
-    text-align: center;
-  }
-  .pv-empty strong {
-    color: var(--text);
-    font-size: 13.5px;
-    font-weight: 600;
-  }
-  .pv-empty p {
-    margin: 0;
-    max-width: 340px;
-    font-size: 12.5px;
-    line-height: 1.55;
-  }
-  .pv-empty-actions {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    margin-top: 6px;
-  }
-  .pv-wait {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    font-size: 11.5px;
-  }
-  .pv-wait .spin,
-  .pv-empty > .spin {
-    width: 10px;
-    height: 10px;
-    color: var(--muted);
-  }
-  svg.links {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 1px;
-    height: 1px;
-    overflow: visible;
-    pointer-events: none;
-    z-index: 990;
-  }
-  svg.links path {
-    fill: none;
-    stroke: var(--mint);
-    stroke-width: 1.6;
-    opacity: 0.7;
-    transition: opacity 160ms var(--ease);
-  }
-  svg.links path.on {
-    opacity: 1;
-    stroke-width: 2.2;
-  }
-  svg.links path.paused {
-    stroke: #5b6472;
-    stroke-dasharray: 5 5;
-  }
-  svg.links path.pulling {
-    stroke-dasharray: 4 4;
-    opacity: 0.9;
-  }
-  .port {
-    position: absolute;
-    width: 14px;
-    height: 14px;
-    padding: 0;
-    border: 2px solid var(--line-2);
-    border-radius: 50%;
-    background: var(--panel-2);
-    cursor: crosshair;
-    opacity: 0.55;
-    transition:
-      opacity 140ms var(--ease),
-      border-color 140ms var(--ease),
-      transform 140ms var(--ease);
-  }
-  .port:hover,
-  .port.on {
-    opacity: 1;
-    border-color: var(--mint);
-  }
-  .port:hover {
-    transform: scale(1.25);
-    background: var(--mint-bg);
-  }
-  .link-chip {
-    position: absolute;
-    z-index: 995;
-    transform: translate(-50%, -50%);
-    padding: 3px 10px;
-    border: 1px solid var(--line-2);
-    border-radius: 999px;
-    background: var(--panel-2);
-    color: var(--text-2);
-    font-size: 11px;
-    white-space: nowrap;
-    cursor: pointer;
-    transition:
-      border-color 120ms var(--ease),
-      color 120ms var(--ease);
-  }
-  .link-chip:hover,
-  .link-chip.on {
-    border-color: var(--mint);
-    color: var(--text);
-  }
-  .link-pop {
-    position: absolute;
-    z-index: 996;
-    transform: translateX(-50%);
-    width: 400px;
-    max-width: 80vw;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 14px;
-    border: 1px solid var(--line-2);
-    border-radius: 12px;
-    background: var(--panel-2);
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
-    cursor: default;
-  }
-  .lp-head {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    font-size: 12.5px;
-  }
-  .lp-head span {
-    color: var(--muted);
-  }
-  .lp-list {
-    max-height: 260px;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .lp-msg {
-    padding: 8px 10px;
-    border-radius: 8px;
-    background: var(--term);
-  }
-  .lp-msg i {
-    display: block;
-    margin-bottom: 3px;
-    font-style: normal;
-    font-size: 11px;
-    color: var(--muted);
-  }
-  .lp-msg p {
-    margin: 0;
-    font-size: 11.5px;
-    line-height: 1.5;
-    color: var(--text-2);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-  .lp-empty {
-    margin: 0;
-    padding: 8px 2px;
-    color: var(--muted);
-    font-size: 12px;
-    line-height: 1.5;
-  }
-  .lp-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-  }
-  .flight {
-    position: absolute;
-    left: 0;
-    top: 0;
-    z-index: 997;
-    width: 10px;
-    height: 10px;
-    margin: -5px 0 0 -5px;
-    border-radius: 50%;
-    background: var(--mint);
-    box-shadow: 0 0 12px 3px rgba(125, 211, 168, 0.6);
-    pointer-events: none;
-    offset-rotate: 0deg;
-    animation: flight 1.1s ease-in-out both;
-  }
-  .flight.back {
-    animation-direction: reverse;
-  }
-  @keyframes flight {
-    from {
-      offset-distance: 0%;
-      opacity: 0;
-    }
-    15%,
-    85% {
-      opacity: 1;
-    }
-    to {
-      offset-distance: 100%;
-      opacity: 0;
-    }
-  }
   .who {
     padding: 1px 6px;
     border-radius: 5px;
@@ -4785,119 +3464,6 @@
     font-size: 10px;
     font-weight: 650;
     white-space: nowrap;
-  }
-  .toolbar .pause-links.on {
-    color: var(--amber);
-  }
-  .guide {
-    position: absolute;
-    z-index: 998;
-    pointer-events: none;
-    background: var(--mint);
-    opacity: 0.7;
-  }
-  .guide.gx {
-    width: 1px;
-    height: 100vh;
-  }
-  .guide.gy {
-    height: 1px;
-    width: 100vw;
-  }
-  /* Headers and other plain UI follow the canvas zoom (terminals scale their font instead). */
-  .stage.is-canvas .card-head,
-  .stage.is-canvas .note-head,
-  .stage.is-canvas .ports,
-  .stage.is-canvas .pv-empty > * {
-    zoom: var(--z, 1);
-  }
-  .stage.ctrl .pv-frame iframe,
-  .stage.dragging .pv-frame iframe {
-    pointer-events: none;
-  }
-  .pv-frame {
-    position: relative;
-    flex: 1;
-    overflow: hidden;
-  }
-  .pv iframe {
-    position: absolute;
-    top: 0;
-    left: 0;
-    border: 0;
-    background: #fff;
-    transform-origin: 0 0;
-  }
-  .toolbar .zoom-btn {
-    width: 28px;
-    padding: 0;
-    justify-content: center;
-    font-size: 15px;
-  }
-  .toolbar .zoom-val {
-    min-width: 52px;
-    padding: 0 6px;
-    justify-content: center;
-    font-size: 11.5px;
-    color: var(--text-2);
-  }
-  .pv-fake {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 22px;
-    color: #1f2329;
-  }
-  .pv-fake span {
-    color: #1f7a55;
-    font-weight: 600;
-  }
-  .pv-fake i {
-    width: 40%;
-    height: 32px;
-    margin-top: 10px;
-    border-radius: 8px;
-    background: #2b4a3b;
-  }
-  .toolbar {
-    position: absolute;
-    left: 50%;
-    bottom: 18px;
-    z-index: 999;
-    transform: translateX(-50%);
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    padding: 5px;
-    border: 1px solid var(--line-2);
-    border-radius: 12px;
-    background: rgba(20, 23, 28, 0.92);
-    backdrop-filter: blur(10px);
-    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
-  }
-  .toolbar button {
-    height: 34px;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 0 12px;
-    border: 0;
-    border-radius: 8px;
-    background: transparent;
-    color: var(--text-2);
-    font-size: 12px;
-    transition: background-color 120ms var(--ease);
-  }
-  .toolbar button:hover:not(:disabled) {
-    background: var(--raised);
-    color: var(--text);
-  }
-  .toolbar .sep {
-    width: 1px;
-    height: 20px;
-    margin: 0 4px;
-    background: var(--line-2);
   }
 
   /* ---------- Welcome ---------- */
@@ -5407,9 +3973,6 @@
   .base-note .more-btn {
     margin-left: -6px;
   }
-  .dr-base {
-    flex-shrink: 0;
-  }
   .update {
     position: fixed;
     right: 18px;
@@ -5541,10 +4104,6 @@
     user-select: text;
     /* A long address or path in a message wraps instead of running out of the box. */
     overflow-wrap: anywhere;
-  }
-  /* On the canvas the toolbar sits at the bottom: the message goes above it, never behind. */
-  .toast.over-toolbar {
-    bottom: 96px;
   }
   .toast.bad {
     border-color: #5a2a26;

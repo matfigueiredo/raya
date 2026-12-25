@@ -428,7 +428,7 @@ description: Talk to the other coding agents running in Raya - send one a reques
 # Raya: agents linked to this one
 
 You are running in a terminal of the Raya app (`$RAYA_TASK_ID` is set). The user links
-agents on Raya's canvas; the `raya` command reaches the ones linked to you, each working in
+agents in Raya (right-click on a task); the `raya` command reaches the ones linked to you, each working in
 its own branch and terminal. Use it for anything about other agents here, never another
 orchestrator's command or skill: those do not see Raya's agents.
 

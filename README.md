@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/img/lanes.png" alt="Raya's Lanes view: a board with Backlog, In progress, Waiting for you, Review and Done columns, one card per agent, and the selected agent's terminal on the right" width="960" />
+  <img src="docs/img/board.png" alt="A project's board in Raya: a field to write or say what needs solving, and Backlog, In progress, Waiting for you, Review and Done columns with one card per agent. The projects and their tasks are listed on the left" width="960" />
 </p>
 
 ## What is Raya
@@ -35,20 +35,24 @@ and takes you from there to the diff, the merge or the pull request.
 It works with Claude Code, Codex, Antigravity, OpenCode and GitHub Copilot (and Gemini CLI, for enterprise licences and API keys). It is free, has no account and sends nothing about you
 or your code anywhere.
 
-## Three ways to see your agents
+## One place, two distances
 
-### Lanes
+The sidebar lists every project with its tasks and terminals, on every screen: click one to jump to it, whichever
+project it is in. Hide the sidebar with **Ctrl+Shift+B**. **Ctrl+Shift+L** goes between the board and the terminals.
 
-A board for each project. Cards move by themselves: to **In progress** when the agent starts working, to
-**Waiting for you** when it asks for something, to **Review** when it finishes.
+### The board
+
+Each project has one. Type or say what needs solving, or open a plain terminal in the project folder when that is
+all you need. Cards move by themselves: to **In progress** when the agent starts working, to **Waiting for you** when it
+asks for something, to **Review** when it finishes.
 
 - Drag a card and it stays where you put it, until that agent starts working again.
 - **Backlog** holds ideas with no agent and no branch yet. Drag one to In progress and the agent starts.
 - A card shows the agent, its state, the branch, how long it has been in the column and the pull request.
-- Click a card to open its terminal beside the board.
+- Click a card to open its terminal.
 - Columns are yours: rename, recolor, reorder, add, delete, and choose which agent state fills each one.
 
-### Tabs
+### The terminals
 
 One real terminal per task, with the changes beside it: files changed since the task started, the full diff,
 **Open in VS Code**, **Merge into main** and **Open PR**.
@@ -56,22 +60,18 @@ One real terminal per task, with the changes beside it: files changed since the 
 Split the view (**Ctrl+Shift+D**) to watch two terminals side by side, such as two agents or an agent and its dev
 server. Drag the divider to resize; unsplitting keeps both running.
 
-Talk to an agent instead of typing: **Talk** in the tab bar (**Ctrl+Shift+Space**) records, and Whisper turns it into
-text in the terminal, without pressing Enter. It runs on your computer: the model (60 or 190 MB) is downloaded once,
+Talk instead of typing: **Talk**, on the board and beside the tabs, (**Ctrl+Shift+Space**) records, and Whisper turns it into
+text in the field or the terminal, without pressing Enter. It runs on your computer: the model (60 or 190 MB) is downloaded once,
 when you first use it, and the audio never leaves your machine.
 
 <p align="center">
-  <img src="docs/img/tabs.png" alt="Raya's Tabs view: the list of tasks on the left, an agent's terminal in the middle and the changes panel on the right" width="960" />
+  <img src="docs/img/terminals.png" alt="Raya's terminals: the list of tasks on the left, an agent's terminal in the middle and the changes panel on the right" width="960" />
 </p>
 
-### Canvas
+### Agents that work together
 
-Terminals, notes and live previews of your app on a free board. Drag a line from one agent to another and the
-first becomes the lead: it hands out work to the others and gets back only their final answers.
-
-<p align="center">
-  <img src="docs/img/canvas.png" alt="Raya's Canvas view: two linked agents, a plain terminal, a note and a preview of the app on a free board" width="960" />
-</p>
+Right-click a task and choose **Link to other agents**. It becomes the lead: it hands out work to the agents you
+pick and gets back only their final answers.
 
 ## What a task gets
 

@@ -136,19 +136,19 @@ if (isPreview) {
         };
       case "task_changes":
         if ((args as { taskId: string }).taskId === "t10")
-          return [
+          return { failed: null, files: [
             { path: "src/reports/weekly.ts", added: 64, removed: 3, kind: "changed", repo: "acme-daily-report-back" },
             { path: "src/routes/reports.ts", added: 12, removed: 0, kind: "changed", repo: "acme-daily-report-back" },
             { path: "src/pages/Reports.tsx", added: 41, removed: 9, kind: "changed", repo: "acme-daily-report-front" },
             { path: "src/components/PdfButton.tsx", added: null, removed: null, kind: "new", repo: "acme-daily-report-front" },
             { path: "sendWeeklyReport.ts", added: 27, removed: 2, kind: "changed", repo: "acme-daily-report-functions" },
             { path: "docs/migrations/to-deploy/202612171200.add_weekly_report_view.sql", added: null, removed: null, kind: "new", repo: "acme-daily-report-functions" },
-          ];
-        return [
+          ] };
+        return { failed: null, files: [
           { path: "src/api/payments.ts", added: 48, removed: 6, kind: "changed" },
           { path: "src/checkout/PaymentStep.tsx", added: 73, removed: 12, kind: "changed" },
           { path: "src/checkout/PixQrCode.tsx", added: null, removed: null, kind: "new" },
-        ];
+        ] };
       case "list_branches":
         return ["main", L("feat/novo-checkout", "feat/new-checkout"), "fix/login-timeout"];
       case "link_log":
