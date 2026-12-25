@@ -5,6 +5,7 @@
   import { api, agentLabel, errorText, type Agent, type Project, type Skill, type Task, type UserSkill } from "../api";
   import { i18n, t } from "../i18n.svelte";
   import { settings } from "../settings.svelte";
+  import Side from "./Side.svelte";
   import Talk, { type TalkState } from "./Talk.svelte";
 
   interface Props {
@@ -121,7 +122,7 @@
       </div>
     </div>
   </form>
-  <aside class="side" aria-label={t("start.about")}>
+  <Side label={t("start.about")}>
     {#if own}
       {@const k = pick as Skill}
       <h1>{k === "mergulho" ? "Mergulho" : "Rasante"}</h1>
@@ -146,7 +147,7 @@
       <h1>{t("start.none")}</h1>
       <p>{t("start.noneAbout")}</p>
     {/if}
-  </aside>
+  </Side>
 </div>
 
 <style>

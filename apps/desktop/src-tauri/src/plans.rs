@@ -2,7 +2,7 @@
 //! user decides is typed into that agent's terminal. The rules live in `raya_core::plan`.
 
 use crate::{bus, err, now_secs, App, CmdResult};
-use raya_core::links::Request;
+use raya_core::links::{self, Request};
 use raya_core::plan::{self, Kept, Phase, Plan, PlanTask, Skill};
 use raya_core::tasks::{self, NewTask};
 use raya_core::{board, git, hooks, After, Agent, AppState, PrState, Project, Task};
@@ -27,12 +27,25 @@ pub fn emit(handle: &AppHandle) {
     let _ = handle.emit("plans-changed", plans);
 }
 
+/// The end of a turn of `task_id`, with the agent's final message: the plan's screen shows it.
+pub fn turn_ended(handle: &AppHandle, app: &App, task_id: &str, text: &str) {
+    {
+        let mut st = app.state.lock().unwrap();
+        let Some(p) = st.plans.iter_mut().find(|p| p.has(task_id)) else { return };
+        if !p.turn_ended(task_id, text) {
+            return;
+        }
+        let _ = app.save(&st);
+    }
+    emit(handle);
+}
+
 /// A `raya plan …` from the terminal of `task_id`.
 pub fn handle_request(handle: &AppHandle, app: &App, task_id: &str, req: &Request) -> (bool, String) {
     let op = req.op.trim_start_matches("plan-");
     let answer = {
         let mut st = app.state.lock().unwrap();
-        let AppState { plans, methods, kept, tasks, .. } = &mut *st;
+        let AppState { plans, methods, kept, tasks, projects, .. } = &mut *st;
         let Some(p) = plans.iter_mut().find(|p| p.has(task_id)) else {
             return (false, "This task has no plan in Raya. Work as usual, without `raya plan`.".into());
         };
@@ -41,7 +54,9 @@ pub fn handle_request(handle: &AppHandle, app: &App, task_id: &str, req: &Reques
             p.heard.push(task_id.to_string());
         }
         if op == "guide" {
-            let text = p.guide(task_id, methods, kept);
+            let agent = tasks.iter().find(|t| t.id == task_id).map_or(p.agent, |t| t.agent);
+            let reads = projects.iter().find(|x| x.id == p.project_id).is_some_and(|x| links::exact_answers(agent, &x.location));
+            let text = p.guide(task_id, methods, kept, reads);
             if first {
                 let _ = app.save(&st);
             }
@@ -114,6 +129,9 @@ fn blank(project_id: String, ask: String, skill: Skill, agent: Agent, lang: &str
         notes: String::new(),
         heard: vec![],
         named: false,
+        talk: vec![],
+        before: 0,
+        showed: vec![],
     }
 }
 
@@ -196,19 +214,22 @@ pub async fn plan_answer(app: State<'_, App>, plan_id: String, answers: HashMap<
     Ok(step(&app))
 }
 
-/// The user adds something, or wants the plan changed, in their own words.
+/// The user asks something, or wants the plan changed, in their own words.
 #[tauri::command]
-pub async fn plan_say(app: State<'_, App>, plan_id: String, text: String) -> CmdResult<()> {
+pub async fn plan_say(app: State<'_, App>, plan_id: String, text: String) -> CmdResult<Step> {
     if text.trim().is_empty() {
-        return Ok(());
+        return Ok(step(&app));
     }
     let (lead, text) = {
         let mut st = app.state.lock().unwrap();
         let p = find(&mut st, &plan_id)?;
-        (p.lead.clone(), p.change_message(&text))
+        let text = p.user_says(&text);
+        let lead = p.lead.clone();
+        app.save(&st)?;
+        (lead, text)
     };
     tell(&app, &lead, &text);
-    Ok(())
+    Ok(step(&app))
 }
 
 /// "Start": Rasante gets the go-ahead; Mergulho's tasks become cards, each with its agent.

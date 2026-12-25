@@ -65,3 +65,13 @@ export function without(tasks: PlanTask[], key: string): PlanTask[] {
 /** The user has something to decide in this plan. */
 export const waitsUser = (p: Plan): boolean =>
   p.phase === "ready" || !!p.proposal || p.questions.some((q) => q.answer === null) || (!!p.finding && p.finding.question.answer === null);
+
+/** The agent spoke last: an answer, or what it delivered. */
+export const spoke = (p: Plan): boolean => !!p.talk?.length && !p.talk[p.talk.length - 1].user;
+
+/** Rasante, started: the agent finished and said what it did. */
+export const delivered = (p: Plan): boolean => p.skill === "rasante" && p.phase === "running" && spoke(p) && p.talk.length > p.before;
+
+/** The right column holds the next step (start, a finding, a new list): it stays open. */
+export const sideNeeded = (p: Plan): boolean =>
+  p.skill === "mergulho" && (p.phase === "ready" || !!p.proposal || (!!p.finding && p.finding.question.answer === null));

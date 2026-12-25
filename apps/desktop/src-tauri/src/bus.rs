@@ -482,12 +482,25 @@ pub fn tick(handle: &AppHandle) {
     }
     app.bus.lock().unwrap().waits.extend(keep);
 
-    // Reports nobody is waiting for (a turn the user drove directly) are dropped.
+    // Reports no linked agent is waiting for: an agent of a plan spoke to the user on the plan's
+    // screen; the others are dropped. While something is still to be typed into it, a turn that
+    // ends is one from before (a plan given to an agent at work).
+    let planned: HashMap<String, Agent> = {
+        let st = app.state.lock().unwrap();
+        st.tasks.iter().filter(|t| st.plans.iter().any(|p| p.has(&t.id))).map(|t| (t.id.clone(), t.agent)).collect()
+    };
     let paths: Vec<(String, String)> = app.bus.lock().unwrap().paths.iter().filter(|(k, _)| open.contains(*k)).map(|(k, p)| (k.clone(), p.turns_win.clone())).collect();
     let owed: Vec<String> = app.bus.lock().unwrap().owed.keys().cloned().collect();
     for (task_id, turns) in paths {
-        if !owed.contains(&task_id) {
-            let _ = std::fs::remove_file(turns);
+        if owed.contains(&task_id) {
+            continue;
+        }
+        let said = planned.get(&task_id).and_then(|agent| links::answer_from_turn(*agent, &std::fs::read_to_string(&turns).ok()?));
+        // Nothing to show of that one, but its turn did end.
+        let said = if app.bus.lock().unwrap().notices.contains_key(&task_id) { said.map(|_| String::new()) } else { said };
+        let _ = std::fs::remove_file(turns);
+        if let Some(text) = said {
+            crate::plans::turn_ended(handle, &app, &task_id, &text);
         }
     }
 

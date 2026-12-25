@@ -26,3 +26,12 @@ export function draftOf(p: Plan): PlanDraft {
   if (!d) drafts.set(p.id, (d = new PlanDraft()));
   return d;
 }
+
+/** Plan id → how much of its conversation the user has had on screen, while Raya is open. */
+const read = $state<Record<string, number>>({});
+
+export function sawTalk(p: Plan) {
+  read[p.id] = p.talk?.length ?? 0;
+}
+/** The agent said something the user has not opened yet. */
+export const news = (p: Plan): boolean => (p.talk?.length ?? 0) > (read[p.id] ?? 0);

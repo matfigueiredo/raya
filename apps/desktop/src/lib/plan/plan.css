@@ -18,7 +18,10 @@
   max-width: 720px;
 }
 .plan-screen .side {
+  box-sizing: border-box;
   width: 360px;
+  /* A width chosen on a bigger window gives way on a smaller one. */
+  max-width: 60%;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;

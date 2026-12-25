@@ -1,5 +1,5 @@
 // Sample plans for the browser preview: `?view=plan`, `plan-questions`, `plan-rasante`,
-// `plan-tasks`, `plan-running`, `plan-found` and `plan-change`. `raias` has one running.
+// `plan-answer`, `plan-delivered`, `plan-tasks`, `plan-running`, `plan-found` and `plan-change`. `raias` has one running.
 import type { Plan, PlanTask } from "./api";
 
 export function samplePlan(view: string, L: (pt: string, en: string) => string): Plan | null {
@@ -29,6 +29,8 @@ export function samplePlan(view: string, L: (pt: string, en: string) => string):
     tasks: [],
     finding: null,
     proposal: null,
+    talk: [],
+    before: 0,
     context: [
       { id: "n1", text: L("Regras de cupom que o time de vendas usa: https://docs.shop.dev/cupons", "The coupon rules sales works with: https://docs.shop.dev/coupons"), files: [], private: false },
       { id: "n3", text: L("Lembrar de avisar o time de vendas quando for ao ar.", "Remember to tell sales when it goes live."), files: [], private: true },
@@ -36,6 +38,28 @@ export function samplePlan(view: string, L: (pt: string, en: string) => string):
     ],
   };
   if (view === "plan") return plan;
+  if (view === "plan-answer") {
+    const asked = L("Sobre o que é esse projeto? Preciso entender primeiro", "What is this project about? I need to understand it first");
+    return {
+      ...plan,
+      title: asked,
+      ask: asked,
+      skill: "rasante",
+      known: [],
+      assumed: [],
+      open: [],
+      context: [],
+      talk: [
+        {
+          user: false,
+          text: L(
+            "É a loja virtual da **shop-web**: catálogo, carrinho, checkout e o painel de quem vende.\n\n## As partes principais\n- Loja, em `src/app`\n- API de pedidos, em `src/api/orders.ts`: calcula preço, frete e estoque\n- Painel de vendas, em `src/admin`\n\nO checkout é a parte com mais regras. Eu começaria por ele.",
+            "It is the **shop-web** store: catalogue, cart, checkout and the panel for whoever sells.\n\n## The main parts\n- Store, in `src/app`\n- Orders API, in `src/api/orders.ts`: price, shipping and stock\n- Sales panel, in `src/admin`\n\nCheckout has the most rules. I would start there.",
+          ),
+        },
+      ],
+    };
+  }
   const questions = [
     {
       id: "q1",
@@ -59,8 +83,8 @@ export function samplePlan(view: string, L: (pt: string, en: string) => string):
     },
   ];
   if (view === "plan-questions") return { ...plan, questions };
-  if (view === "plan-rasante")
-    return {
+  if (view === "plan-rasante" || view === "plan-delivered") {
+    const small: Plan = {
       ...plan,
       title: L("Botão de limpar o carrinho", "Clear cart button"),
       ask: L("Coloca um botão para limpar o carrinho", "Add a button to clear the cart"),
@@ -76,6 +100,13 @@ export function samplePlan(view: string, L: (pt: string, en: string) => string):
       ],
       out: [{ text: L("Desfazer depois de limpar", "Undo after clearing"), source: "" }],
     };
+    if (view === "plan-rasante") return small;
+    const report = L(
+      "O carrinho ganhou o botão **Limpar**, no fim da lista. Ele pergunta antes de tirar os itens.\n\n## O que provei\n- Clicar e confirmar deixa o carrinho vazio, também depois de recarregar: `cart.test.ts`\n- Cancelar não tira nada: `cart.test.ts`\n\n## O que não conferi\n- O botão em telas de celular",
+      "The cart has a **Clear** button at the end of the list. It asks before removing anything.\n\n## What I proved\n- Clicking and confirming leaves the cart empty, also after reloading: `cart.test.ts`\n- Cancelling removes nothing: `cart.test.ts`\n\n## What I did not check\n- The button on phone screens",
+    );
+    return { ...small, phase: "running", talk: [{ user: false, text: report }] };
+  }
   const t = (key: string, title: string, what: string, proofs: string[], after: string[] = [], more: Partial<PlanTask> = {}): PlanTask => ({ key, title, what, proofs, after, agent: "claude", task_id: null, base: "", landed: false, ...more });
   const list = [
     t("apply", L("Aplicar cupom no pedido", "Apply a coupon to an order"), L("Guardar o cupom e calcular o desconto no servidor.", "Store the coupon and compute the discount on the server."), [L("Um cupom de 10% em R$ 200 cobra R$ 180", "A 10% coupon on $200 charges $180"), L("Cupom vencido é recusado", "An expired coupon is refused")]),
@@ -84,7 +115,7 @@ export function samplePlan(view: string, L: (pt: string, en: string) => string):
   ];
   const answered = questions.map((q) => ({ ...q, answer: q.options[0].text }));
   if (view === "plan-tasks") return { ...plan, phase: "ready", questions: answered, tasks: list };
-  const running = list.map((x, i) => ({ ...x, task_id: `pt${i + 1}`, landed: view !== "plan-found" && i === 0, after: x.after }));
+  const running = list.map((x, i) => ({ ...x, task_id: `pt${i + 1}`, landed: view !== "plan-found" && i === 0, report: i === 0 ? L("O cupom vale no servidor.\n\n- 10% em R$ 200 cobra R$ 180\n- Cupom vencido é recusado", "The coupon works on the server.\n\n- 10% on $200 charges $180\n- An expired coupon is refused") : "", after: x.after }));
   const live: Plan = { ...plan, phase: "running", questions: answered, tasks: running };
   const question = {
     id: "found",

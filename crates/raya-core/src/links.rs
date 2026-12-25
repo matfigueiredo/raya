@@ -130,6 +130,7 @@ usage:
   raya list                     linked agents and what they are doing
   raya plan guide               how to lead (or work in) the plan of this task
   raya plan ask|agree|tasks|found|keep    show it to the user (JSON on stdin, or --file <path>)
+  raya plan answer              answer the user on the plan's screen (text on stdin, or --file <path>)
 options: --max <seconds>        how long wait/ask may block (default 540)
 A message of "-" is read from stdin.
 EOF
@@ -161,7 +162,7 @@ case "$op" in
     fi
     case "$op" in
       plan-guide|plan-keep) set -- --max 30 ;;
-      plan-ask|plan-agree|plan-tasks|plan-found)
+      plan-ask|plan-agree|plan-tasks|plan-found|plan-answer)
         if [ -n "$file" ]; then plan_json="$(cat "$file")"; else plan_json="$(cat)"; fi
         set -- --max 30 ;;
       *) usage >&2; exit 2 ;;

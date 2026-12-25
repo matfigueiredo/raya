@@ -142,7 +142,7 @@ if (isPreview) {
           projects,
           tasks,
           plans,
-          statuses: { lead: view === "plan" ? "working" : plan?.phase === "running" && !plan.finding && !plan.proposal ? "idle" : "waiting", pt1: "idle", pt2: "working", pt4: "working", t1: "working", t2: "waiting", t3: "done", t4: "idle", t5: "done", t6: "idle", t7: "working", t10: "working", t11: "waiting" },
+          statuses: { lead: view === "plan-answer" || view === "plan-delivered" ? "done" : view === "plan" ? "working" : plan?.phase === "running" && !plan.finding && !plan.proposal ? "idle" : "waiting", pt1: "idle", pt2: "working", pt4: "working", t1: "working", t2: "waiting", t3: "done", t4: "idle", t5: "done", t6: "idle", t7: "working", t10: "working", t11: "waiting" },
           distros: ["Ubuntu-22.04"],
           links: new URLSearchParams(location.search).get("links") ? [{ id: "l1", from: "t1", to: "t2", msgs: 2, tokens: 75 }] : [],
           handles: { t1: L("pagamento-via-pix", "pix-payment"), t2: L("corrigir-loop", "fix-login-loop"), t3: L("tipos-api", "api-types"), t4: L("pagina-precos", "pricing-page") },
@@ -208,6 +208,12 @@ if (isPreview) {
         const lead = tasks.find((x) => x.id === a.taskId)!;
         plans.push({ ...samplePlan("plan", L)!, id: "plan3", lead: lead.id, title: lead.title, ask: a.ask, skill: a.skill, questions: [], known: [], assumed: [], open: [], context: [] });
         return { plans, tasks: [], gone: [], start: [] };
+      }
+      case "plan_say": {
+        const a = args as { planId: string; text: string };
+        const p = plans.find((x) => x.id === a.planId)!;
+        p.talk = [...p.talk, { user: true, text: a.text }];
+        return { plans: structuredClone(plans), tasks: [], gone: [], start: [] };
       }
       case "plan_answer": {
         const a = args as { planId: string; answers: Record<string, string> };

@@ -142,6 +142,13 @@ export interface PlanTask {
   task_id: string | null;
   base: string;
   landed: boolean;
+  /** The last thing its agent said at the end of a turn, in Markdown. */
+  report?: string;
+}
+/** One message on the plan's screen. The agent's are Markdown. */
+export interface Said {
+  user: boolean;
+  text: string;
 }
 /** A note of the user: words, files (paths as the agent sees them), or both. */
 export interface Note {
@@ -177,6 +184,10 @@ export interface Plan {
   /** A new list of tasks, waiting for the user's yes. */
   proposal?: PlanTask[] | null;
   context: Note[];
+  /** What was said after the request, in order. */
+  talk: Said[];
+  /** Rasante: how much of `talk` came before the user said to start. */
+  before: number;
 }
 /** What a decision left behind: cards made or changed, cards gone, cards to start now. */
 export interface PlanStep {
@@ -393,7 +404,7 @@ export const api = {
   planCreate: (a: { projectId: string; ask: string; skill: Skill; agent: Agent; lang: string; inProject: boolean; installDeps: boolean }) => invoke<PlanStep>("plan_create", a),
   planAttach: (taskId: string, ask: string, skill: Skill, lang: string) => invoke<PlanStep>("plan_attach", { taskId, ask, skill, lang }),
   planAnswer: (planId: string, answers: Record<string, string>) => invoke<PlanStep>("plan_answer", { planId, answers }),
-  planSay: (planId: string, text: string) => invoke<void>("plan_say", { planId, text }),
+  planSay: (planId: string, text: string) => invoke<PlanStep>("plan_say", { planId, text }),
   planStart: (planId: string, tasks: PlanTask[], proofs: string[], answers: Record<string, string>, installDeps: boolean) =>
     invoke<PlanStep>("plan_start", { planId, tasks, proofs, answers, installDeps }),
   planAnswerFinding: (planId: string, answer: string, keep: boolean) => invoke<PlanStep>("plan_answer_finding", { planId, answer, keep }),
