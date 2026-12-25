@@ -191,6 +191,12 @@ if (isPreview) {
         plans.push({ ...samplePlan("plan", L)!, id: "plan2", lead: made.id, title: a.ask, ask: a.ask, skill: a.skill, questions: [], known: [], assumed: [], open: [] });
         return { plans, tasks: [made], gone: [], start: [] };
       }
+      case "plan_attach": {
+        const a = args as { taskId: string; ask: string; skill: "rasante" | "mergulho" };
+        const lead = tasks.find((x) => x.id === a.taskId)!;
+        plans.push({ ...samplePlan("plan", L)!, id: "plan3", lead: lead.id, title: lead.title, ask: a.ask, skill: a.skill, questions: [], known: [], assumed: [], open: [] });
+        return { plans, tasks: [], gone: [], start: [] };
+      }
       case "plan_answer": {
         const a = args as { planId: string; answers: Record<string, string> };
         const p = plans.find((x) => x.id === a.planId)!;

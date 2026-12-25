@@ -2132,6 +2132,7 @@ pub fn run() {
             link_remove,
             links_pause,
             plans::plan_create,
+            plans::plan_attach,
             plans::plan_answer,
             plans::plan_say,
             plans::plan_start,

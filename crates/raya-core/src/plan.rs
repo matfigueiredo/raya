@@ -143,6 +143,9 @@ pub struct Plan {
     /// The tasks whose agent already ran `raya plan`: it got past its own first screens.
     #[serde(default)]
     pub heard: Vec<String>,
+    /// Started in a terminal that already had a name: the agent does not change it.
+    #[serde(default)]
+    pub named: bool,
 }
 
 /// A question that was missing from an interview: asked in the project's next plans.
@@ -276,13 +279,14 @@ impl Plan {
     pub fn unheard(&self, task_id: &str) -> bool {
         self.has(task_id) && !self.heard.iter().any(|t| t == task_id)
     }
+
     pub fn has(&self, task_id: &str) -> bool {
         self.lead == task_id || self.task_of(task_id).is_some()
     }
 
     fn set_title(&mut self, title: &str) {
         let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
-        if !title.is_empty() {
+        if !title.is_empty() && !self.named {
             self.title = title;
         }
     }
@@ -784,6 +788,18 @@ mod tests {
     fn answers(list: &[(&str, &str)]) -> HashMap<String, String> {
         list.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
     }
+    #[test]
+    fn a_terminal_that_had_a_name_keeps_it() {
+        let agree = r#"{"title":"Outro nome","change":"x","proofs":["y"]}"#;
+        let mut p = plan(Skill::Rasante);
+        p.named = true;
+        p.receive("lead", "agree", agree).unwrap();
+        assert_eq!((p.title.as_str(), p.phase), ("Cupom", Phase::Ready));
+        p.named = false;
+        p.receive("lead", "agree", agree).unwrap();
+        assert_eq!(p.title, "Outro nome");
+    }
+
     #[test]
     fn an_agent_is_unheard_until_it_runs_a_plan_command() {
         let mut p = plan(Skill::Mergulho);

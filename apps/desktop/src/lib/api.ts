@@ -382,6 +382,7 @@ export const api = {
   openVscode: (taskId: string) => invoke<void>("open_vscode", { taskId }),
   memoryMb: () => invoke<number>("memory_mb"),
   planCreate: (a: { projectId: string; ask: string; skill: Skill; agent: Agent; lang: string; inProject: boolean; installDeps: boolean }) => invoke<PlanStep>("plan_create", a),
+  planAttach: (taskId: string, ask: string, skill: Skill, lang: string) => invoke<PlanStep>("plan_attach", { taskId, ask, skill, lang }),
   planAnswer: (planId: string, answers: Record<string, string>) => invoke<PlanStep>("plan_answer", { planId, answers }),
   planSay: (planId: string, text: string) => invoke<void>("plan_say", { planId, text }),
   planStart: (planId: string, tasks: PlanTask[], proofs: string[], answers: Record<string, string>, installDeps: boolean) =>

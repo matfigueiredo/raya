@@ -85,16 +85,11 @@ fn step(app: &App) -> Step {
     Step { plans: app.state.lock().unwrap().plans.clone(), ..Default::default() }
 }
 
-#[allow(clippy::too_many_arguments)]
-#[tauri::command]
-pub async fn plan_create(app: State<'_, App>, project_id: String, ask: String, skill: Skill, agent: Agent, lang: String, in_project: bool, install_deps: bool) -> CmdResult<Step> {
-    let ask = ask.trim().to_string();
-    if ask.is_empty() || agent == Agent::Shell {
-        return Err("escreva o pedido e escolha um agente".into());
-    }
-    let mut p = Plan {
+/// A plan with nothing in it but the request.
+fn blank(project_id: String, ask: String, skill: Skill, agent: Agent, lang: &str) -> Plan {
+    Plan {
         id: tasks::new_id(),
-        project_id: project_id.clone(),
+        project_id,
         title: tasks::title_from_prompt(&ask),
         ask,
         skill,
@@ -115,7 +110,18 @@ pub async fn plan_create(app: State<'_, App>, project_id: String, ask: String, s
         proposal: None,
         notes: String::new(),
         heard: vec![],
-    };
+        named: false,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn plan_create(app: State<'_, App>, project_id: String, ask: String, skill: Skill, agent: Agent, lang: String, in_project: bool, install_deps: bool) -> CmdResult<Step> {
+    let ask = ask.trim().to_string();
+    if ask.is_empty() || agent == Agent::Shell {
+        return Err("escreva o pedido e escolha um agente".into());
+    }
+    let mut p = blank(project_id.clone(), ask, skill, agent, &lang);
     // Mergulho only reads: it needs no copy of the project of its own.
     let talk_only = skill == Skill::Mergulho;
     let input = NewTask {
@@ -136,6 +142,40 @@ pub async fn plan_create(app: State<'_, App>, project_id: String, ask: String, s
     app.save(&st)?;
     let plans = st.plans.clone();
     Ok(Step { plans, start: vec![], tasks: vec![task], gone: vec![] })
+}
+
+/// A plan in a terminal that is already there: its own agent leads, knowing what was said so far.
+#[tauri::command]
+pub async fn plan_attach(app: State<'_, App>, task_id: String, ask: String, skill: Skill, lang: String) -> CmdResult<Step> {
+    let ask = ask.trim().to_string();
+    if ask.is_empty() {
+        return Err("escreva o pedido".into());
+    }
+    let up = bus::started_up(&app, &task_id);
+    let text = {
+        let mut st = app.state.lock().unwrap();
+        let task = st.tasks.iter().find(|t| t.id == task_id).ok_or("tarefa não encontrada")?;
+        if task.agent == Agent::Shell || task.draft.is_some() {
+            return Err("esta tarefa não tem um agente aberto".into());
+        }
+        if st.plans.iter().any(|p| p.has(&task_id)) {
+            return Err("este terminal já tem um plano".into());
+        }
+        let mut p = blank(task.project_id.clone(), ask, skill, task.agent, &lang);
+        p.title = task.title.clone();
+        p.named = true;
+        p.lead = task_id.clone();
+        // An agent at work is past its own first screens (trust, sign in).
+        if up {
+            p.heard.push(task_id.clone());
+        }
+        let text = p.lead_prompt();
+        st.plans.push(p);
+        app.save(&st)?;
+        text
+    };
+    tell(&app, &task_id, &text);
+    Ok(step(&app))
 }
 
 /// Answers the questions on screen (question id → text).

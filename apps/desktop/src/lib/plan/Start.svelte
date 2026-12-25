@@ -2,13 +2,15 @@
   // A request, and the skill the agent follows with it.
   import "./plan.css";
   import { onMount, untrack } from "svelte";
-  import { api, agentLabel, errorText, type Agent, type Project, type Skill, type UserSkill } from "../api";
+  import { api, agentLabel, errorText, type Agent, type Project, type Skill, type Task, type UserSkill } from "../api";
   import { i18n, t } from "../i18n.svelte";
   import { settings } from "../settings.svelte";
   import Talk, { type TalkState } from "./Talk.svelte";
 
   interface Props {
     project: Project;
+    /** The terminal that gets the plan; none: the plan opens one. */
+    task?: Task | null;
     text: string;
     talk: TalkState;
     onTalk: () => void;
@@ -16,13 +18,15 @@
     /** Any other choice: a common task, with this message. */
     onTask: (text: string) => void;
   }
-  let { project, text = $bindable(), talk, onTalk, onPlan, onTask }: Props = $props();
+  let { project, task = null, text = $bindable(), talk, onTalk, onPlan, onTask }: Props = $props();
 
   const LAST = "raya.skill";
-  let pick = $state(localStorage.getItem(LAST) ?? "rasante");
+  const last = localStorage.getItem(LAST) ?? "rasante";
+  // A terminal without a skill is what is already there.
+  let pick = $state(untrack(() => !!task) && last === "none" ? "rasante" : last);
   let agent = $state<Agent>(settings.default_agent === "shell" ? "claude" : settings.default_agent);
   let agents = $state<Agent[] | null>(null);
-  let missing = $derived(!!agents && !agents.length);
+  let missing = $derived(!task && !!agents && !agents.length);
   let mine = $state<UserSkill[]>([]);
   let busy = $state(false);
   let error = $state("");
@@ -31,8 +35,8 @@
 
   let form: HTMLFormElement;
   onMount(() => {
-    // The request is written: the arrows choose the skill, Enter goes on.
-    form.querySelector<HTMLInputElement>('input[name="skill"]:checked')?.focus();
+    // With the request written, the arrows choose the skill and Enter goes on.
+    form.querySelector<HTMLElement>(text.trim() ? 'input[name="skill"]:checked' : "#ask")?.focus();
     const id = project.id;
     api.availableAgents(id).then((a) => {
       agents = a.filter((x) => x !== "shell");
@@ -99,9 +103,9 @@
         {#each mine as s (s.name)}
           <label class="row"><input type="radio" name="skill" value={`my:${s.name}`} bind:group={pick} /><span class="text">{s.name}</span><span class="note">{t("start.yours")}</span></label>
         {/each}
-        <label class="row"><input type="radio" name="skill" value="none" bind:group={pick} /><span class="text">{t("start.none")}</span></label>
+        {#if !task}<label class="row"><input type="radio" name="skill" value="none" bind:group={pick} /><span class="text">{t("start.none")}</span></label>{/if}
       </fieldset>
-      {#if own}
+      {#if own && !task}
         <div class="part agent">
           <label for="plan-agent"><h2>{t("start.agent")}</h2></label>
           <select id="plan-agent" class="box" bind:value={agent}>

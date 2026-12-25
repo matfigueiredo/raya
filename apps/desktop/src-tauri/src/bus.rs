@@ -237,7 +237,7 @@ pub fn open_for(app: &App, task_id: &str) -> Option<Duration> {
     app.bus.lock().unwrap().paths.get(task_id).map(|p| p.opened.elapsed())
 }
 
-fn started_up(app: &App, task_id: &str) -> bool {
+pub fn started_up(app: &App, task_id: &str) -> bool {
     app.bus.lock().unwrap().paths.get(task_id).is_none_or(|p| p.opened.elapsed() >= START_UP)
 }
 
