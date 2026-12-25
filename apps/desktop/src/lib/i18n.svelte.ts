@@ -4,6 +4,7 @@ export type Lang = "pt" | "en";
 const pt = {
   "start.skill": "Skill",
   "start.agent": "Agente",
+  "start.noAgent": "Nenhum agente instalado aqui. Escolha a skill Nenhuma para instalar um pela nova tarefa.",
   "start.mergulho": "Para feature grande",
   "start.rasante": "Para mudança pequena",
   "start.yours": "Sua",
@@ -511,6 +512,7 @@ type Key = keyof typeof pt;
 const en: Record<Key, string> = {
   "start.skill": "Skill",
   "start.agent": "Agent",
+  "start.noAgent": "No agent installed here. Choose the None skill to install one from the new task.",
   "start.mergulho": "For a big feature",
   "start.rasante": "For a small change",
   "start.yours": "Yours",

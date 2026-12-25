@@ -21,7 +21,8 @@
   const LAST = "raya.skill";
   let pick = $state(localStorage.getItem(LAST) ?? "rasante");
   let agent = $state<Agent>(settings.default_agent === "shell" ? "claude" : settings.default_agent);
-  let agents = $state<Agent[]>([]);
+  let agents = $state<Agent[] | null>(null);
+  let missing = $derived(!!agents && !agents.length);
   let mine = $state<UserSkill[]>([]);
   let busy = $state(false);
   let error = $state("");
@@ -104,13 +105,14 @@
         <div class="part agent">
           <label for="plan-agent"><h2>{t("start.agent")}</h2></label>
           <select id="plan-agent" class="box" bind:value={agent}>
-            {#each agents.length ? agents : [agent] as a (a)}<option value={a}>{agentLabel[a]}</option>{/each}
+            {#each agents?.length ? agents : [agent] as a (a)}<option value={a}>{agentLabel[a]}</option>{/each}
           </select>
         </div>
       {/if}
+      {#if own && missing}<p class="warn" role="alert">{t("start.noAgent")}</p>{/if}
       {#if error}<p class="warn" role="alert">{error}</p>{/if}
       <div class="acts">
-        <button type="submit" class="btn primary" disabled={!text.trim() || busy}>{busy ? t("start.opening") : t("ask.go")}</button>
+        <button type="submit" class="btn primary" disabled={!text.trim() || busy || (own && missing)}>{busy ? t("start.opening") : t("ask.go")}</button>
         <Talk {talk} {onTalk} />
       </div>
     </div>

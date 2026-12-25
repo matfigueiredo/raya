@@ -139,6 +139,9 @@ pub struct Plan {
     /// The user's own notes.
     #[serde(default)]
     pub notes: String,
+    /// The tasks whose agent already ran `raya plan`: it got past its own first screens.
+    #[serde(default)]
+    pub heard: Vec<String>,
 }
 
 /// A question that was missing from an interview: asked in the project's next plans.
@@ -267,6 +270,11 @@ impl Plan {
         self.tasks.iter().find(|t| t.task_id.as_deref() == Some(task_id))
     }
 
+    /// Its agent has not been heard from: it may be asking for something in its terminal
+    /// (to trust the folder, to sign in), or not be installed.
+    pub fn unheard(&self, task_id: &str) -> bool {
+        self.has(task_id) && !self.heard.iter().any(|t| t == task_id)
+    }
     pub fn has(&self, task_id: &str) -> bool {
         self.lead == task_id || self.task_of(task_id).is_some()
     }
@@ -771,6 +779,13 @@ mod tests {
     }
     fn answers(list: &[(&str, &str)]) -> HashMap<String, String> {
         list.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+    #[test]
+    fn an_agent_is_unheard_until_it_runs_a_plan_command() {
+        let mut p = plan(Skill::Mergulho);
+        assert!(p.unheard("lead") && !p.unheard("another task"));
+        p.heard.push("lead".into());
+        assert!(!p.unheard("lead"));
     }
     const TASKS: &str = r#"{"tasks":[{"key":"a","title":"Aplicar"},{"key":"b","title":"Recusar","after":["a"],"proofs":["vencido: avisa"]}]}"#;
 

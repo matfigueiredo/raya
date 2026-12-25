@@ -232,6 +232,11 @@ fn with_lead_note(before: &str, note: &str) -> String {
 /// How long an agent gets to start before anything is typed into it.
 const START_UP: Duration = Duration::from_secs(8);
 
+/// How long ago this task's terminal opened.
+pub fn open_for(app: &App, task_id: &str) -> Option<Duration> {
+    app.bus.lock().unwrap().paths.get(task_id).map(|p| p.opened.elapsed())
+}
+
 fn started_up(app: &App, task_id: &str) -> bool {
     app.bus.lock().unwrap().paths.get(task_id).is_none_or(|p| p.opened.elapsed() >= START_UP)
 }

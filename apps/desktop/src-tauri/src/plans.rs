@@ -36,8 +36,16 @@ pub fn handle_request(handle: &AppHandle, app: &App, task_id: &str, req: &Reques
         let Some(p) = plans.iter_mut().find(|p| p.has(task_id)) else {
             return (false, "This task has no plan in Raya. Work as usual, without `raya plan`.".into());
         };
+        let first = p.unheard(task_id);
+        if first {
+            p.heard.push(task_id.to_string());
+        }
         if op == "guide" {
-            return (true, p.guide(task_id, methods, kept));
+            let text = p.guide(task_id, methods, kept);
+            if first {
+                let _ = app.save(&st);
+            }
+            return (true, text);
         }
         let title = p.title.clone();
         let result = p.receive(task_id, op, &req.text);
@@ -106,6 +114,7 @@ pub async fn plan_create(app: State<'_, App>, project_id: String, ask: String, s
         finding: None,
         proposal: None,
         notes: String::new(),
+        heard: vec![],
     };
     // Mergulho only reads: it needs no copy of the project of its own.
     let talk_only = skill == Skill::Mergulho;

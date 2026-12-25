@@ -116,6 +116,9 @@ impl Activity {
 
 /// After this long with no output, an agent without hooks is taken to be waiting for you.
 const QUIET_AFTER: Duration = Duration::from_millis(2500);
+/// An agent of a plan that said nothing this long after its terminal opened is stopped at a
+/// screen of its own.
+const SILENT_START: Duration = Duration::from_secs(15);
 
 impl App {
     fn save(&self, state: &AppState) -> CmdResult<()> {
@@ -1922,6 +1925,22 @@ fn start_status_watcher(handle: AppHandle) {
                     continue;
                 };
                 updates.push((task_id.clone(), status, real));
+            }
+        }
+
+        // An agent of a plan that never got to work is stopped at a question of its own (trust
+        // this folder? sign in?) or is not installed: only its terminal says so, so it waits for
+        // the user. Without this the plan would say "reading the code" forever.
+        let mut unheard: Vec<String> = app.agent_terms.lock().unwrap().keys().cloned().collect();
+        {
+            let st = app.state.lock().unwrap();
+            unheard.retain(|id| st.plans.iter().any(|p| p.unheard(id)));
+        }
+        for id in unheard {
+            let reported = app.watched.lock().unwrap().get(&id).is_some_and(|f| std::path::Path::new(f).exists());
+            let quiet = app.activity.lock().unwrap().get(&id).is_none_or(|a| a.last_output.elapsed() >= QUIET_AFTER);
+            if !reported && quiet && bus::open_for(&app, &id).is_some_and(|t| t >= SILENT_START) {
+                updates.push((id, "waiting".into(), true));
             }
         }
 
