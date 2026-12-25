@@ -4,143 +4,131 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="meta.title">Raya: a light, fast app for running several coding agents at once</title>
-<meta name="description" data-i18n-content="meta.description" content="Raya is a light, fast and free desktop app, built in Rust, for running several coding agents at once on Windows, WSL and Linux. macOS is coming soon.">
-<meta name="theme-color" content="#041a2b">
+<meta name="description" data-i18n-content="meta.description" content="Raya is a light, fast and free desktop app, built in Rust, that splits what you ask for into tasks and gives each one to a coding agent. For Windows, WSL and Linux. macOS is coming soon.">
+<meta name="theme-color" content="#a5e6dc">
 <link rel="canonical" href="https://useraya.io/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://useraya.io/">
-<meta property="og:title" content="Raya: While one agent works, send out three more.">
-<meta property="og:description" data-i18n-content="meta.description" content="Raya is a light, fast and free desktop app, built in Rust, for running several coding agents at once on Windows, WSL and Linux. macOS is coming soon.">
+<meta property="og:title" content="Raya: run several coding agents in one light, fast app">
+<meta property="og:description" data-i18n-content="meta.description" content="Raya is a light, fast and free desktop app, built in Rust, that splits what you ask for into tasks and gives each one to a coding agent. For Windows, WSL and Linux. macOS is coming soon.">
 <meta property="og:image" content="https://useraya.io/assets/og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="assets/raya-logo-cor.svg">
 <link rel="preload" href="assets/fonts/redhat.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="assets/site.css?v=0.8.7-mac">
-<script src="assets/site.js?v=0.8.7-mac" defer></script>
+<link rel="stylesheet" href="assets/site.css?v=0.9.0-new2">
+<script src="assets/site.js?v=0.9.0-new2" defer></script>
 </head>
 <body>
 <a class="skip" href="#main" data-i18n="nav.skip">Skip to content</a>
-<svg width="0" height="0" class="defs" aria-hidden="true"><symbol id="ray" viewBox="0 0 64 64"><path fill-rule="evenodd" d="M32 12C42 17 53 24 59 33C50 35 41 39 32 47C23 39 14 35 5 33C11 24 22 17 32 12ZM28 25a2 2 0 0 0-2 2v5a2 2 0 0 0 4 0v-5a2 2 0 0 0-2-2ZM36 25a2 2 0 0 0-2 2v5a2 2 0 0 0 4 0v-5a2 2 0 0 0-2-2Z"/><path d="M32 45C33 51 36 55 43 58" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></symbol></svg>
+<svg width="0" height="0" class="defs" aria-hidden="true">
+  <symbol id="ray" viewBox="0 0 64 64"><path fill-rule="evenodd" d="M32 12C42 17 53 24 59 33C50 35 41 39 32 47C23 39 14 35 5 33C11 24 22 17 32 12ZM28 25a2 2 0 0 0-2 2v5a2 2 0 0 0 4 0v-5a2 2 0 0 0-2-2ZM36 25a2 2 0 0 0-2 2v5a2 2 0 0 0 4 0v-5a2 2 0 0 0-2-2Z"/><path d="M32 45C33 51 36 55 43 58" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></symbol>
+  <symbol id="ray-flat" viewBox="0 0 64 64"><path d="M32 12C42 17 53 24 59 33C50 35 41 39 32 47C23 39 14 35 5 33C11 24 22 17 32 12Z"/><path d="M32 45C33 51 36 55 43 58" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <g id="wing-l"><path d="M32.3 12C22 17 11 24 5 33C14 35 23 39 32.3 47Z"/><path fill="#fff" fill-opacity=".16" d="M32 12C22 17 11 24 5 33C13 27 23 21 32 18Z"/></g>
+  <g id="wing-r"><path d="M32 12C42 17 53 24 59 33C50 35 41 39 32 47Z"/><path fill="#00202c" fill-opacity=".16" d="M32 12C42 17 53 24 59 33C50 35 41 39 32 47Z"/></g>
+  <path id="ray-tail" d="M32 45C33 51 36 55 43 58" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  <path id="ray-eyes" d="M28 26.5v4M36 26.5v4" fill="none" stroke-width="3.4" stroke-linecap="round"/>
+</svg>
 
 <div class="hero" id="top">
-  <canvas class="sea" aria-hidden="true"></canvas>
+  <div class="water" aria-hidden="true"><i></i><i></i></div>
+  <div class="school" aria-hidden="true">
+    <div class="swim r1"><svg class="shade" viewBox="0 0 64 64"><use href="#ray-flat"/></svg><svg class="rayfish" viewBox="0 0 64 64"><use class="tail" href="#ray-tail"/><g class="wl"><use href="#wing-l"/></g><g class="wr"><use href="#wing-r"/></g><use class="eyes" href="#ray-eyes"/></svg><p class="tag"><b data-i18n="ray.n0"></b><span data-i18n="ray.work"></span></p></div>
+    <div class="swim r2"><svg class="shade" viewBox="0 0 64 64"><use href="#ray-flat"/></svg><svg class="rayfish" viewBox="0 0 64 64"><use class="tail" href="#ray-tail"/><g class="wl"><use href="#wing-l"/></g><g class="wr"><use href="#wing-r"/></g><use class="eyes" href="#ray-eyes"/></svg><p class="tag"><b data-i18n="ray.n1"></b><span data-i18n="ray.wait"></span></p></div>
+    <div class="swim r3"><svg class="shade" viewBox="0 0 64 64"><use href="#ray-flat"/></svg><svg class="rayfish" viewBox="0 0 64 64"><use class="tail" href="#ray-tail"/><g class="wl"><use href="#wing-l"/></g><g class="wr"><use href="#wing-r"/></g><use class="eyes" href="#ray-eyes"/></svg><p class="tag"><b data-i18n="ray.n2"></b><span data-i18n="ray.done"></span></p></div>
+    <div class="swim r4"><svg class="shade" viewBox="0 0 64 64"><use href="#ray-flat"/></svg><svg class="rayfish" viewBox="0 0 64 64"><use class="tail" href="#ray-tail"/><g class="wl"><use href="#wing-l"/></g><g class="wr"><use href="#wing-r"/></g><use class="eyes" href="#ray-eyes"/></svg><p class="tag"><b data-i18n="ray.n3"></b><span data-i18n="ray.work"></span></p></div>
+  </div>
   <header class="w nav">
-    <a class="logo" href="#top" aria-label="Raya"><svg class="ray glow" viewBox="0 0 64 64" aria-hidden="true"><use href="#ray"/></svg><span>Raya</span></a>
-    <nav class="nav__links" aria-label="Main" data-i18n-aria="nav.label"><a href="#app" data-i18n="nav.app">The app</a><a href="#how" data-i18n="nav.how">How it works</a></nav>
+    <a class="logo" href="#top" aria-label="Raya"><svg class="ray" viewBox="0 0 64 64" aria-hidden="true"><use href="#ray"/></svg><span>Raya</span></a>
     <div class="lang" role="group" aria-label="Language" data-i18n-aria="lang.label"><button type="button" data-lang="en" aria-pressed="true" aria-label="English">EN</button><button type="button" data-lang="pt" aria-pressed="false" aria-label="Português (Brasil)">PT</button></div>
     <a class="gh" href="https://github.com/matfigueiredo/raya" target="_blank" rel="noopener" aria-label="Raya’s code on GitHub" data-i18n-aria="nav.gh"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span>GitHub</span></a>
   </header>
-  <div class="tags" aria-hidden="true"></div>
   <main id="main" class="w intro">
-    <div>
-      <h1 data-i18n="hero.title">While one agent works, send out three more.</h1>
-      <p class="sub" data-i18n="hero.sub">Raya runs Claude Code, Codex and others side by side in a light, fast app built in Rust, and calls you when one of them needs you.</p>
-    </div>
+    <h1 data-i18n="hero.title">Run several coding agents in one light, fast app.</h1>
+    <p class="sub" data-i18n="hero.sub">Say what you need. Raya splits it into tasks, gives each one to an agent and calls you when one has a question.</p>
     <div class="get"><div class="dl dl--win">
         <a class="btn" href="/download/Raya-setup.exe" download data-store-href="https://apps.microsoft.com/detail/9NC7S6DTB6CP"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5l7.5-1v7H3v-6zm0 13l7.5 1v-7H3v6zm8.5 1.1L21 21v-8.5h-9.5v7.1zm0-15.2v7.1H21V3l-9.5 1.4z"/></svg><span data-i18n="cta.download">Download for Windows</span></a>
-        <p class="fine" data-i18n="dl.direct">Free and open source. Also on the <a href="https://apps.microsoft.com/detail/9NC7S6DTB6CP">Microsoft Store</a> and for <a href="?os=linux" data-os-pick="linux">Linux</a>. macOS is coming soon.</p>
+        <p class="fine" data-i18n="dl.direct">Also on the <a href="https://apps.microsoft.com/detail/9NC7S6DTB6CP">Microsoft Store</a> and for <a href="?os=linux" data-os-pick="linux">Linux</a>. macOS is coming soon.</p>
         <p class="fine note" hidden data-i18n="dl.note">If Windows asks you to confirm the direct installer, click “More info”, then “Run anyway”.</p>
       </div>
       <div class="dl dl--linux">
         <a class="btn" href="/download/raya_amd64.deb" download><svg class="i i--line" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span data-i18n="cta.downloadLinux">Download for Linux</span></a>
-        <p class="fine" data-i18n="dl.linuxMeta">Free and open source. This is the .deb; there is also an <a href="/download/raya.x86_64.rpm" download>.rpm</a>, an <a href="/download/Raya.AppImage" download>AppImage</a> and the <a href="?os=windows" data-os-pick="windows">Windows version</a>. macOS is coming soon.</p>
+        <p class="fine" data-i18n="dl.linuxMeta">This is the .deb; there is also an <a href="/download/raya.x86_64.rpm" download>.rpm</a>, an <a href="/download/Raya.AppImage" download>AppImage</a> and the <a href="?os=windows" data-os-pick="windows">Windows version</a>. macOS is coming soon.</p>
       </div>
       <div class="dl dl--mac">
         <p class="btn btn--soon" data-i18n="cta.mac">Coming soon to macOS</p>
-        <p class="fine" data-i18n="dl.macMeta">Free and open source. Already out for <a href="?os=windows" data-os-pick="windows">Windows</a> and <a href="?os=linux" data-os-pick="linux">Linux</a>.</p>
+        <p class="fine" data-i18n="dl.macMeta">Already out for <a href="?os=windows" data-os-pick="windows">Windows</a> and <a href="?os=linux" data-os-pick="linux">Linux</a>.</p>
       </div></div>
   </main>
 </div>
 
-<section class="light" id="light">
+<section class="light">
   <div class="w">
-    <h2 data-i18n="light.title">Light, instant, built in Rust.</h2>
-    <p data-i18n="light.p">The core is Rust, with no Electron. Raya opens, responds and stays out of the way, so your computer’s power goes to the agents.</p>
-    <dl>
-      <div><dt>4 MB</dt><dd data-i18n="light.a">to download on Windows</dd></div>
-      <div><dt>~100 MB</dt><dd data-i18n="light.b">of memory when idle</dd></div>
-      <div><dt>&lt;1%</dt><dd data-i18n="light.c">of one processor core when idle</dd></div>
-    </dl>
+    <h2 data-i18n="light.title">Built in Rust, with no Electron.</h2>
+    <p data-i18n="light.p"><b>4 MB</b> to download on Windows. About <b>100 MB</b> of memory and under <b>1%</b> of one processor core when idle.</p>
   </div>
 </section>
 
-<section class="app" id="app">
+<section class="tour" id="app">
   <div class="w">
-    <div class="views">
-      <div class="on"><h2 data-i18n="view.t0">One agent leads. The others swim along.</h2><p data-i18n="view.p0">On the canvas, drag a line from one agent to another. You talk to the lead, it splits the work and gets back only the final answers.</p></div>
-      <div><h2 data-i18n="view.t1">The cards move by themselves.</h2><p data-i18n="view.p1">In lanes, each project is a board. A card changes column when its agent starts working, asks you something or finishes.</p></div>
-      <div><h2 data-i18n="view.t2">The real terminal, and what changed.</h2><p data-i18n="view.p2">In tabs, you see each agent’s terminal with the files it changed right beside it.</p></div>
+    <div class="stage">
+      <div class="win" role="img"><noscript><img src="assets/app/plan-en.webp" width="1920" height="1120" alt=""></noscript></div>
+      <p class="cap" data-i18n="app.example">Example project.</p>
     </div>
-    <div class="tabs" role="tablist" aria-label="App views" data-i18n-aria="app.modeLabel">
-      <button type="button" role="tab" id="t0" aria-controls="shots" aria-selected="true" data-i18n="app.canvas">Canvas</button>
-      <button type="button" role="tab" id="t1" aria-controls="shots" aria-selected="false" tabindex="-1" data-i18n="app.lanes">Lanes</button>
-      <button type="button" role="tab" id="t2" aria-controls="shots" aria-selected="false" tabindex="-1" data-i18n="app.tabs">Tabs</button>
-    </div>
-    <div class="frame" id="shots" role="tabpanel" aria-labelledby="t0">
-      <img class="on" data-shot="canvas" width="1800" height="1080" alt="" loading="lazy">
-      <img data-shot="lanes" width="1800" height="1080" alt="">
-      <img data-shot="tabs" width="1800" height="1080" alt="">
-      <noscript><img class="on" src="assets/app/canvas-en.webp" width="1800" height="1080" alt=""></noscript>
-    </div>
-    <p class="cap" data-i18n="app.example">Example project.</p>
-  </div>
-</section>
-
-<section class="states">
-  <div class="w">
-    <h2 data-i18n="st.title">You only come up to the surface when you need to.</h2>
-    <ul>
-      <li><svg class="ray glow" viewBox="0 0 64 64" aria-hidden="true"><use href="#ray"/></svg><h3 data-i18n="st.t1">Working</h3><p data-i18n="st.p1">Each agent has its own branch, terminal and port. None of them touches another’s files.</p></li>
-      <li><svg class="ray amber" viewBox="0 0 64 64" aria-hidden="true"><use href="#ray"/></svg><h3 data-i18n="st.t2">Waiting for you</h3><p data-i18n="st.p2">Raya tells you, even from the background.</p></li>
-      <li><svg class="ray " viewBox="0 0 64 64" aria-hidden="true"><use href="#ray"/></svg><h3 data-i18n="st.t3">Done</h3><p data-i18n="st.p3">Read the diff, merge, or open the PR on GitHub or Azure DevOps.</p></li>
-    </ul>
-  </div>
-</section>
-
-<section class="how" id="how">
-  <div class="w">
-    <h2 data-i18n="how.title">From task to merge.</h2>
-    <ol>
-      <li><h3 data-i18n="how.t1">Create the task</h3><p data-i18n="how.p1">Raya opens a branch and a folder just for it, with your <code>.env</code> copied over.</p><code data-i18n="how.d1">raya/pix-payment</code></li>
-      <li><h3 data-i18n="how.t2">Let the agent go</h3><p data-i18n="how.p2">It gets a real terminal and a port of its own. Type to it, or talk: your voice becomes text on your computer.</p><code>localhost:3101</code></li>
-      <li><h3 data-i18n="how.t3">Start another one</h3><p data-i18n="how.p3">While one works, start the next. Ideas for later wait in the Backlog.</p><code data-i18n="how.d3">raya/fix-login</code></li>
-      <li><h3 data-i18n="how.t4">Review and merge</h3><p data-i18n="how.p4">See what changed, open it in VS Code, then merge into main or open the PR.</p><code data-i18n="how.d4">+121 −18, 3 files</code></li>
+    <ol class="steps">
+      <li class="guide" aria-hidden="true"><svg class="ray" viewBox="0 0 64 64"><use href="#ray"/></svg></li>
+      <li class="step"><h2 data-i18n="s0.t">Say what you need</h2><p data-i18n="s0.p">Type it or talk. Raya puts it on the project’s board, next to everything already in progress.</p></li>
+      <li class="step"><h2 data-i18n="s1.t">Answer what matters</h2><p data-i18n="s1.p">Raya reads the code first and asks only what changes the result. Pick an answer or write your own.</p></li>
+      <li class="step"><h2 data-i18n="s2.t">Watch the plan move</h2><p data-i18n="s2.p">Each task goes to one agent. If one of them finds something new, the plan changes only after your yes.</p></li>
+      <li class="step"><h2 data-i18n="s3.t">Step into any terminal</h2><p data-i18n="s3.p">Every agent runs in a real terminal. The sidebar takes you from one project to another.</p></li>
     </ol>
   </div>
 </section>
 
-<section class="why" id="why">
-  <div class="w two">
-    <h2 data-i18n="why.title">Windows, WSL and Linux. Soon, macOS.</h2>
-    <div><p data-i18n="why.p1">It is the same app on all of them, with each system’s own real terminal.</p><p data-i18n="why.p2">Projects inside WSL run at full speed, next to the ones on Windows, in the same window.</p><p data-i18n="why.p3">Works with Claude Code, Codex, Antigravity, OpenCode and GitHub Copilot. There is no account to create, and your logins stay in each program.</p></div>
+<section class="depth d1"><div class="w"><svg class="ray" viewBox="0 0 64 64" aria-hidden="true"><use href="#ray"/></svg><h2 data-i18n="d1.t">Just a terminal</h2><p data-i18n="d1.p">One click opens it in the project’s folder. No task, no agent, no questions.</p></div></section>
+<section class="depth d2"><div class="w"><svg class="ray" viewBox="0 0 64 64" aria-hidden="true"><use href="#ray"/></svg><h2 data-i18n="d2.t">A small change</h2><p data-i18n="d2.p">The Rasante skill agrees with you on what changes and how to prove it. One agent does the work and tests that behavior.</p></div></section>
+<section class="depth d3"><div class="w"><svg class="ray" viewBox="0 0 64 64" aria-hidden="true"><use href="#ray"/></svg><h2 data-i18n="d3.t">A big feature</h2><p data-i18n="d3.p">The Mergulho skill interviews you, writes down the decisions and splits the work between agents. Nobody starts before you say so.</p></div></section>
+
+<section class="kit">
+  <div class="w">
+    <h2 data-i18n="kit.title">What every task gets</h2>
+    <dl>
+      <div><dt data-i18n="k.own.t">A branch and folder of its own</dt><dd data-i18n="k.own.p">No agent touches another’s files. Your <code>.env</code> is copied over.</dd></div>
+      <div><dt data-i18n="k.port.t">A port of its own</dt><dd data-i18n="k.port.p">Two dev servers never fight over 3000.</dd></div>
+      <div><dt data-i18n="k.voice.t">Your voice stays with you</dt><dd data-i18n="k.voice.p">Speech becomes text on your computer. The audio never leaves it.</dd></div>
+      <div><dt data-i18n="k.ship.t">From diff to pull request</dt><dd data-i18n="k.ship.p">See what changed, open it in VS Code, merge into main or open the PR on GitHub or Azure DevOps.</dd></div>
+      <div><dt data-i18n="k.back.t">Picks up where it stopped</dt><dd data-i18n="k.back.p">Close Raya and open it again: each agent resumes its session.</dd></div>
+      <div><dt data-i18n="k.agents.t">The agents you already use</dt><dd data-i18n="k.agents.p">Claude Code, Codex, Antigravity, OpenCode and GitHub Copilot, with your own logins.</dd></div>
+      <div><dt data-i18n="k.sys.t">Windows, WSL and Linux</dt><dd data-i18n="k.sys.p">The same app on all of them. Projects inside WSL run at full speed, in the same window. macOS is coming soon.</dd></div>
+      <div><dt data-i18n="k.priv.t">No account, no telemetry</dt><dd data-i18n="k.priv.p">On its own, Raya only goes online to look for a new version.</dd></div>
+    </dl>
   </div>
 </section>
 
 <section class="end" id="download">
   <div class="w">
-    <h2 data-i18n="end.title">Send out the first one.</h2>
+    <h2 data-i18n="end.title">Raya is free and open source.</h2>
     <div class="get"><div class="dl dl--win">
         <a class="btn" href="/download/Raya-setup.exe" download data-store-href="https://apps.microsoft.com/detail/9NC7S6DTB6CP"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5l7.5-1v7H3v-6zm0 13l7.5 1v-7H3v6zm8.5 1.1L21 21v-8.5h-9.5v7.1zm0-15.2v7.1H21V3l-9.5 1.4z"/></svg><span data-i18n="cta.download">Download for Windows</span></a>
-        <p class="fine" data-i18n="dl.direct">Free and open source. Also on the <a href="https://apps.microsoft.com/detail/9NC7S6DTB6CP">Microsoft Store</a> and for <a href="?os=linux" data-os-pick="linux">Linux</a>. macOS is coming soon.</p>
+        <p class="fine" data-i18n="dl.direct">Also on the <a href="https://apps.microsoft.com/detail/9NC7S6DTB6CP">Microsoft Store</a> and for <a href="?os=linux" data-os-pick="linux">Linux</a>. macOS is coming soon.</p>
         <p class="fine note" data-i18n="dl.note">If Windows asks you to confirm the direct installer, click “More info”, then “Run anyway”.</p>
       </div>
       <div class="dl dl--linux">
         <a class="btn" href="/download/raya_amd64.deb" download><svg class="i i--line" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span data-i18n="cta.downloadLinux">Download for Linux</span></a>
-        <p class="fine" data-i18n="dl.linuxMeta">Free and open source. This is the .deb; there is also an <a href="/download/raya.x86_64.rpm" download>.rpm</a>, an <a href="/download/Raya.AppImage" download>AppImage</a> and the <a href="?os=windows" data-os-pick="windows">Windows version</a>. macOS is coming soon.</p>
+        <p class="fine" data-i18n="dl.linuxMeta">This is the .deb; there is also an <a href="/download/raya.x86_64.rpm" download>.rpm</a>, an <a href="/download/Raya.AppImage" download>AppImage</a> and the <a href="?os=windows" data-os-pick="windows">Windows version</a>. macOS is coming soon.</p>
         <div class="cmd"><span data-i18n="dl.cmd">Or in the terminal:</span><code>curl -fsSL https://useraya.io/install.sh | sh</code><button type="button" class="cmd__copy" data-copy="curl -fsSL https://useraya.io/install.sh | sh" data-i18n="dl.copy">Copy</button></div>
       </div>
       <div class="dl dl--mac">
         <p class="btn btn--soon" data-i18n="cta.mac">Coming soon to macOS</p>
-        <p class="fine" data-i18n="dl.macMeta">Free and open source. Already out for <a href="?os=windows" data-os-pick="windows">Windows</a> and <a href="?os=linux" data-os-pick="linux">Linux</a>.</p>
+        <p class="fine" data-i18n="dl.macMeta">Already out for <a href="?os=windows" data-os-pick="windows">Windows</a> and <a href="?os=linux" data-os-pick="linux">Linux</a>.</p>
       </div></div>
     <p class="fine" data-i18n="end.p">Raya updates itself when a new version is out.</p>
   </div>
 </section>
 
 <footer class="w foot">
-  <a class="logo" href="#top" aria-label="Raya"><svg class="ray glow" viewBox="0 0 64 64" aria-hidden="true"><use href="#ray"/></svg><span>Raya</span></a>
+  <a class="logo" href="#top" aria-label="Raya"><svg class="ray" viewBox="0 0 64 64" aria-hidden="true"><use href="#ray"/></svg><span>Raya</span></a>
   <a href="https://github.com/matfigueiredo/raya" target="_blank" rel="noopener">GitHub</a>
   <a href="privacy.html" data-i18n="foot.privacy">Privacy</a>
   <span data-i18n="foot.by">Made by <a href="https://www.linkedin.com/in/matheus-figueiredo1207" target="_blank" rel="noopener">Matheus Figueiredo</a></span>

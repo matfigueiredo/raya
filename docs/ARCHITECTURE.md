@@ -98,6 +98,22 @@ Each project has a board (`Project.board`): ordered columns with a name, a color
 The board and the tabs share one set of terminals. Going to the board hides them with CSS and never remounts them,
 because unmounting would end the terminal process.
 
+## Plans
+
+A request on the board starts with a skill: **Rasante** (a small change, one agent) or **Mergulho** (an interview, then
+tasks). The rules are pure Rust in `crates/raya-core/src/plan.rs`; the texts are in `crates/raya-core/src/skills/` and
+the user can rewrite them. A plan is saved in the app's state (`AppState.plans`).
+
+- The agent talks to the screen with `raya plan guide|ask|agree|tasks|found|keep`, JSON on standard input, over the same
+  files the `raya` command uses for linked agents. The skill comes in the answer to `guide`: it is never installed.
+- After showing something, the agent ends its turn. The user's decision is typed into its terminal. Nothing polls and no
+  tokens are spent in between.
+- Rasante: the task's own agent agrees on the change and its proofs, then does it. Mergulho: one agent interviews in the
+  project folder without changing files, and its tasks become cards only when the user starts them.
+- A task that depends on others waits until their work reaches the base branch (`plans::note_landed`).
+- `raya plan found` stops for a question. The interviewer may then propose a new list of tasks, applied only on the
+  user's yes.
+
 ## Repository layout
 
 ```
