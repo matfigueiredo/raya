@@ -9,6 +9,7 @@
   import { draftOf } from "./drafts.svelte";
   import Notes from "./Notes.svelte";
   import Questions from "./Questions.svelte";
+  import Side from "./Side.svelte";
   import Talk, { type TalkState } from "./Talk.svelte";
 
   interface Props {
@@ -34,8 +35,11 @@
     onChange: (apply: boolean) => Promise<boolean>;
     onOpen: (taskId: string) => void;
     onStartTask: (taskId: string) => void;
+    /** The right column is closed. */
+    closed: boolean;
+    onShowSide: () => void;
   }
-  let { plan, tasks, statuses, base, leadOpen, talk, onTalk, onSink, onNote, onNoteSend, onNoteRemove, onPickFiles, onImage, onAnswer, onSay, onStart, onFinding, onChange, onOpen, onStartTask }: Props = $props();
+  let { plan, tasks, statuses, base, leadOpen, talk, onTalk, onSink, onNote, onNoteSend, onNoteRemove, onPickFiles, onImage, onAnswer, onSay, onStart, onFinding, onChange, onOpen, onStartTask, closed, onShowSide }: Props = $props();
 
   let d = $derived(draftOf(plan));
   let busy = $state(false);
@@ -175,6 +179,7 @@
   function sink(text: string) {
     const el = last?.isConnected ? last : root?.querySelector<HTMLTextAreaElement>("textarea[data-say]");
     if (!el) return;
+    if (el.closest("aside")) onShowSide();
     el.value = el.value.trim() ? `${el.value.trimEnd()} ${text}` : text;
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.focus();
@@ -257,7 +262,11 @@
             class:off={s.change === "out"}
             aria-pressed={picked === s.task.key}
             style="left:{places[s.task.key].x}px;top:{places[s.task.key].y}px;width:{NODE.w}px;height:{NODE.h}px"
-            onclick={() => ((picked = picked === s.task.key ? "" : s.task.key), (preview = null))}
+            onclick={() => {
+              picked = picked === s.task.key ? "" : s.task.key;
+              preview = null;
+              if (picked) onShowSide();
+            }}
           >
             <span class="name">{s.task.title || t("plan.untitled")}</span>
             <span class="sub" class:warn={st.warn}>{st.text}</span>
@@ -275,7 +284,7 @@
         </section>
       {/if}
     </div>
-    <aside class="side" aria-label={t("plan.details")}>
+    <Side label={t("plan.details")} {closed}>
       {#if findingOpen && finding}
         <form class="part" onsubmit={sendFinding}>
           <h1>{t("plan.found")}</h1>
@@ -352,7 +361,7 @@
         {#if leadStuck || told}{@render leadLine()}{/if}
       {/if}
       {#if !current}{@render notes()}{/if}
-    </aside>
+    </Side>
   {:else}
     <div class="main">
       {#if !big && plan.phase !== "talking"}
@@ -401,14 +410,14 @@
         </div>
       {/if}
     </div>
-    <aside class="side" aria-label={t("plan.sofar")}>
+    <Side label={t("plan.sofar")} {closed}>
       {@render notes()}
       {@render facts(t("plan.known"), plan.known)}
       {@render facts(t("plan.assumed"), plan.assumed)}
       {@render facts(t("plan.open"), plan.open)}
       {@render facts(t("plan.out"), plan.out)}
       {@render answersList()}
-    </aside>
+    </Side>
   {/if}
 </div>
 

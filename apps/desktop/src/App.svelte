@@ -22,7 +22,7 @@
   import { loadSettings } from "./lib/settings.svelte";
   import { tip } from "./lib/tip";
   import { brief } from "./lib/plan/brief";
-  import { waitsUser } from "./lib/plan/map";
+  import { sideNeeded, waitsUser } from "./lib/plan/map";
   import { platform } from "./lib/platform.svelte";
   import { updater, initUpdater, installUpdate, checkForUpdate, releaseNotes } from "./lib/updater.svelte";
 
@@ -542,6 +542,15 @@
     panelOpen = !panelOpen;
     try {
       localStorage.setItem(PANEL_KEY, panelOpen ? "open" : "closed");
+    } catch {}
+  }
+  // The right column of a plan (notes, what is known): the same button and keys, its own state.
+  const PLAN_SIDE_KEY = "raya.planSide";
+  let notesOpen = $state(localStorage.getItem(PLAN_SIDE_KEY) !== "closed");
+  function toggleNotes(open = !notesOpen) {
+    notesOpen = open;
+    try {
+      localStorage.setItem(PLAN_SIDE_KEY, open ? "open" : "closed");
     } catch {}
   }
   function toggleSide() {
@@ -1419,6 +1428,7 @@
     } else {
       act("panel", panelOpen ? t("panel.hide") : t("panel.show"), togglePanel, "Ctrl+Shift+J");
     }
+    if (mode === "board" && openPlan && !sideNeeded(openPlan)) act("notes", notesOpen ? t("plan.hideSide") : t("plan.showSide"), () => toggleNotes(), "Ctrl+Shift+J");
     act("sidebar", sideOpen ? t("side.hide") : t("side.show"), toggleSide, "Ctrl+Shift+B");
     if (mode === "tabs" && activeTabId) act("split", pair ? t("tabs.unsplit") : t("tabs.split"), toggleSplit, "Ctrl+Shift+D");
     act("settings", t("side.settings"), () => (showSettings = true), "Ctrl+,");
@@ -1477,6 +1487,7 @@
       else if (k === "k") showPalette = !showPalette;
       else if (k === "b") toggleSide();
       else if (k === "j" && mode === "tabs") togglePanel();
+      else if (k === "j" && openPlan && !sideNeeded(openPlan)) toggleNotes();
       else return;
     } else return;
     e.preventDefault();
@@ -1760,12 +1771,14 @@
       <kbd>Ctrl K</kbd>
     </button>
     <div class="drag" data-tauri-drag-region></div>
-    {#if mode === "tabs"}
-      <button class="icon-btn side-toggle panel-toggle" aria-label={panelOpen ? t("panel.hide") : t("panel.show")} aria-pressed={!panelOpen} use:tip={`${panelOpen ? t("panel.hide") : t("panel.show")} · Ctrl+Shift+J`} onclick={togglePanel} transition:fade={{ duration: d(120) }}>
+    {#if mode === "tabs" || (openPlan && !sideNeeded(openPlan))}
+      {@const open = mode === "tabs" ? panelOpen : notesOpen}
+      {@const label = mode === "tabs" ? (open ? t("panel.hide") : t("panel.show")) : open ? t("plan.hideSide") : t("plan.showSide")}
+      <button class="icon-btn side-toggle panel-toggle" aria-label={label} aria-pressed={!open} use:tip={`${label} · Ctrl+Shift+J`} onclick={() => (mode === "tabs" ? togglePanel() : toggleNotes())} transition:fade={{ duration: d(120) }}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
           <rect x="3" y="4" width="18" height="16" rx="3" />
           <path d="M15 4v16" />
-          <path class="side-fill" class:on={panelOpen} d="M16.5 6.5h3v11h-3z" fill="currentColor" stroke="none" />
+          <path class="side-fill" class:on={open} d="M16.5 6.5h3v11h-3z" fill="currentColor" stroke="none" />
         </svg>
       </button>
     {/if}
@@ -1999,6 +2012,8 @@
                   {tasks}
                   {statuses}
                   base={baseName(boardProject, t("base.word"))}
+                  closed={!notesOpen && !sideNeeded(p)}
+                  onShowSide={() => notesOpen || toggleNotes(true)}
                   leadOpen={tabs.some((tb) => tb.kind === "agent" && tb.taskId === p.lead && tb.alive)}
                   talk={talkState}
                   onTalk={toggleVoice}

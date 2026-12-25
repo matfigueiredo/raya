@@ -65,3 +65,7 @@ export function without(tasks: PlanTask[], key: string): PlanTask[] {
 /** The user has something to decide in this plan. */
 export const waitsUser = (p: Plan): boolean =>
   p.phase === "ready" || !!p.proposal || p.questions.some((q) => q.answer === null) || (!!p.finding && p.finding.question.answer === null);
+
+/** The right column holds the next step (start, a finding, a new list): it stays open. */
+export const sideNeeded = (p: Plan): boolean =>
+  p.skill === "mergulho" && (p.phase === "ready" || !!p.proposal || (!!p.finding && p.finding.question.answer === null));
