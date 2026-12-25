@@ -102,7 +102,8 @@ pub struct Plan {
     /// What the user asked, in their own words.
     pub ask: String,
     pub skill: Skill,
-    /// "pt" or "en": the language the agent talks to the user in.
+    /// "pt" or "en": the window's language, for the skill's text. The agent writes in the
+    /// language of the request, and in this one only when the request shows none.
     pub lang: String,
     /// The agent the new tasks get unless the user picks another.
     pub agent: Agent,
@@ -567,7 +568,7 @@ impl Plan {
         // A worker of a big plan follows Rasante from step 3: the agreement is already made.
         out.push(method.text(if worker { Skill::Rasante } else { self.skill }, en).trim().to_string());
         out.push("---\n\n# How this works in Raya".into());
-        out.push(format!("Talk to the user in {}. Everything you write in the JSON is read by them, on a screen: plain words, short, no file dumps.", if en { "English" } else { "Brazilian Portuguese" }));
+        out.push(format!("Write to the user in the language of their own request, under \"The user asked\" below, even though this guide and Raya's messages may be in another one. That goes for every text in the JSON and for the final report. Only if the request does not show a language, use {}.\n\nEverything you write in the JSON is read by them, on a screen: plain words, short, no file dumps.", if en { "English" } else { "Brazilian Portuguese" }));
         if worker {
             out.push("You have one task of a bigger plan, and the user already agreed to it: skip steps 1's questions and step 2 of the skill, and start from step 3. Commit your work in your branch when it is proven; the user merges it.".into());
             out.push(FOUND_HELP.into());
@@ -888,6 +889,8 @@ mod tests {
         p.tasks[1].task_id = Some("tb".into());
         let worker = p.guide("tb", &Methods::default(), &kept);
         assert!(worker.contains("# Rasante") && worker.contains("raya plan found") && !worker.contains("raya plan tasks <<") && worker.contains("vencido: avisa"));
+        // The agent answers in the request's language, not the window's.
+        assert!(worker.contains("in the language of their own request") && worker.contains("The user asked:\nquero cupom"));
         // A skill the user rewrote is the one the agent gets; Raya's own text is not kept twice.
         let mut mine = Methods::default();
         mine.set(Skill::Mergulho, "# Meu jeito");
