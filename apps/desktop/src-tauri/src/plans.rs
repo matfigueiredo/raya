@@ -77,7 +77,9 @@ fn find<'a>(st: &'a mut AppState, id: &str) -> CmdResult<&'a mut Plan> {
 fn tell(app: &App, task_id: &str, text: &str) {
     if let Ok((project, task)) = app.project_and_task(task_id) {
         bus::tell(app, &task, &project.location, text, true);
-        bus::mark_working(app, &task);
+        if !bus::has_ended(app, task_id) {
+            bus::mark_working(app, &task);
+        }
     }
 }
 

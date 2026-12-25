@@ -187,8 +187,17 @@ fn prepare_status_file(loc: &Location, task_id: &str) -> Result<String> {
     if cfg!(windows) || matches!(loc, Location::Local { .. }) {
         std::fs::create_dir_all(host_path(&host, "status"))?;
         let _ = std::fs::remove_file(host_path(&host, &format!("status/{task_id}")));
+        let _ = std::fs::remove_file(host_path(&host, &format!("status/{task_id}{ENDED}")));
     }
     Ok(join(loc, &join(loc, &inside, "status"), task_id))
+}
+
+/// Next to the status file: there once the agent has exited and only the shell is left in its
+/// terminal. Anything typed there now would run as a command.
+const ENDED: &str = ".ended";
+
+pub fn agent_ended(loc: &Location, task_id: &str) -> bool {
+    status_file(loc, task_id).is_ok_and(|f| Path::new(&format!("{f}{ENDED}")).exists())
 }
 
 /// The app can open this path to look at a file in the task's folder.
@@ -1064,7 +1073,12 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
             .collect()
     };
     let grab = if has_prompt { Some(grab.to_string()) } else { None };
-    let steps: Vec<String> = grab.into_iter().chain(installs).chain(agent_cmd).collect();
+    // Runs whatever way the agent ended, a missing command included.
+    let ended = status_inside.as_ref().filter(|_| agent_cmd.is_some()).map(|_| match loc {
+        Location::Wsl { .. } | Location::Local { .. } => format!(r#": > "$RAYA_STATUS_FILE{ENDED}""#),
+        Location::Windows { .. } => format!("New-Item -Force -ItemType File -Path ($env:RAYA_STATUS_FILE + '{ENDED}') | Out-Null"),
+    });
+    let steps: Vec<String> = grab.into_iter().chain(installs).chain(agent_cmd).chain(ended).collect();
 
     let mut env = task_env(loc, task);
     if let Location::Windows { .. } = loc {

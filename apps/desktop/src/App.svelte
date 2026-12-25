@@ -1545,6 +1545,10 @@
       const tk = tasks.find((x) => x.id === ev.payload.task_id);
       if (tk) tk.pr = ev.payload.pr;
     }).then((u) => un.push(u));
+    listen<string>("agent-ended", (ev) => {
+      const tk = tasks.find((x) => x.id === ev.payload);
+      if (tk) say(t("agent.ended", { name: taskName(tk) }), true);
+    }).then((u) => un.push(u));
     listen<Plan[]>("plans-changed", (ev) => {
       // The agent gave the plan a short name: its card carries it.
       for (const p of ev.payload) {

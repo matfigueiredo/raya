@@ -65,6 +65,21 @@ fn local_task_roundtrip() {
     assert!(!script.contains("dólar"));
     assert!(launch.env.iter().any(|(k, v)| k == "RAYA_PROMPT" && v.contains("$dólar")));
 
+    // Once the agent is gone (here: not installed) only a shell is left, and Raya knows it.
+    assert!(!tasks::agent_ended(&loc, &task.id));
+    let run = std::process::Command::new("bash")
+        .args(&launch.args)
+        .envs(launch.env.iter().cloned())
+        .env("PATH", "/usr/bin:/bin")
+        .env("SHELL", "/bin/true")
+        .current_dir(&task.worktree)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(tasks::agent_ended(&loc, &task.id), "{}", String::from_utf8_lossy(&run.stderr));
+    tasks::task_launch(&project, &task, false, false).unwrap();
+    assert!(!tasks::agent_ended(&loc, &task.id));
+
     // Claude Code's hooks write the status where the app reads it.
     let status = tasks::status_file(&loc, &task.id).unwrap();
     assert_eq!(status, format!("{home}/.raya/status/{}", task.id));
