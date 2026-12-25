@@ -1,0 +1,139 @@
+/* Shared by the plan screens: one skeleton (what you do on the left, what is known on the right). */
+.plan-screen {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  background: var(--bg);
+}
+.plan-screen .main {
+  flex: 1;
+  min-width: 0;
+  padding: 24px;
+  overflow: auto;
+}
+.plan-screen .form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 720px;
+}
+.plan-screen .side {
+  width: 360px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 24px;
+  overflow-y: auto;
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+}
+@media (max-width: 1080px) {
+  .plan-screen .side {
+    width: 290px;
+    padding: 20px 18px;
+  }
+}
+.plan-screen h1 {
+  margin: 0;
+  font-size: 19px;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.plan-screen h2 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.plan-screen p {
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.plan-screen .row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  margin: 0 -12px;
+  padding: 4px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.plan-screen .row:hover {
+  background: var(--raised);
+}
+.plan-screen .row .text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plan-screen .note,
+.plan-screen .muted {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.plan-screen .note {
+  max-width: 50%;
+  text-align: right;
+}
+.plan-screen .row input[type="radio"],
+.plan-screen .row input[type="checkbox"] {
+  flex-shrink: 0;
+  margin: 0;
+}
+.plan-screen .own,
+.plan-screen .box {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.5;
+}
+.plan-screen .own {
+  flex: 1;
+  padding: 5px 10px;
+  background: var(--bg);
+}
+.plan-screen textarea.box {
+  resize: vertical;
+}
+.plan-screen .own:focus-visible,
+.plan-screen .box:focus-visible {
+  outline: none;
+  border-color: var(--mint);
+}
+.plan-screen .acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.plan-screen .acts .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.plan-screen .facts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.plan-screen .part {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.plan-screen .warn {
+  color: var(--amber);
+}

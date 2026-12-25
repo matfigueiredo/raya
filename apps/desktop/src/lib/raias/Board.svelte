@@ -1,21 +1,24 @@
 <script lang="ts">
   // The Raias (lanes) board: one project's tasks in columns. Loaded only when the view opens.
   import { onMount, tick } from "svelte";
-  import { agentLabel, baseName, hasGit, type Column, type Project, type Status, type Task } from "../api";
+  import { agentLabel, baseName, hasGit, type Column, type Plan, type Project, type Status, type Task } from "../api";
   import { t, taskName } from "../i18n.svelte";
   import { tip } from "../tip";
+  import { brief } from "../plan/brief";
+  import Talk, { type TalkState } from "../plan/Talk.svelte";
   import { clock, since, useClock } from "./clock.svelte";
 
   interface Props {
     project: Project;
     tasks: Task[];
+    plans: Plan[];
     statuses: Record<string, Status>;
     /** Task id → new commits on the base branch that the task does not have yet. */
     behind?: Record<string, number>;
     /** What is being written on the board. The app keeps it, so leaving the board loses nothing. */
     text: string;
     /** The microphone, which writes in the same field. */
-    talk: { phase: "idle" | "offer" | "downloading" | "recording" | "transcribing"; seconds: number; percent: number };
+    talk: TalkState;
     onTalk: () => void;
     onAsk: () => void;
     onTerminal: () => void;
@@ -27,7 +30,7 @@
     onEditColumns: () => void;
     onStopWaiting?: (task: Task) => void;
   }
-  let { project, tasks, statuses, behind = {}, text = $bindable(), talk, onTalk, onAsk, onTerminal, onOpen, onMove, onStart, onStartNow, onAddDraft, onEditColumns, onStopWaiting }: Props = $props();
+  let { project, tasks, plans, statuses, behind = {}, text = $bindable(), talk, onTalk, onAsk, onTerminal, onOpen, onMove, onStart, onStartNow, onAddDraft, onEditColumns, onStopWaiting }: Props = $props();
   /** How many cards wait for each task. */
   let waiters = $derived.by(() => {
     const n: Record<string, number> = {};
@@ -238,18 +241,7 @@
         if (text.trim()) onAsk();
       }}></textarea>
     <div class="ask-row">
-      <button type="button" class="btn voice-btn talk" class:rec={talk.phase === "recording"} disabled={talk.phase === "transcribing" || talk.phase === "downloading"} aria-pressed={talk.phase === "recording"} use:tip={`${talk.phase === "recording" ? t("voice.stop") : t("ask.talkTip")} · Ctrl+Shift+Space`} onclick={onTalk}>
-        {#if talk.phase === "recording"}
-          <span class="rec-dot" aria-hidden="true"></span>{t("ask.stop")}<span class="mono">{Math.floor(talk.seconds / 60)}:{String(talk.seconds % 60).padStart(2, "0")}</span>
-        {:else if talk.phase === "transcribing"}
-          {t("voice.transcribing")}
-        {:else if talk.phase === "downloading"}
-          {talk.percent}%
-        {:else}
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>
-          {t("voice.talk")}
-        {/if}
-      </button>
+      <Talk {talk} {onTalk} />
       <button type="button" class="btn" use:tip={`${t("ask.terminalTip")} · Ctrl+Shift+T`} onclick={onTerminal}><span class="mono" aria-hidden="true">&gt;_</span>{t("ask.terminal")}</button>
       <button type="submit" class="btn primary go" disabled={!text.trim()}>{t("ask.go")}</button>
     </div>
@@ -269,11 +261,15 @@
           {#each cards as tk (tk.id)}
             {@const st = statusOf(tk)}
             {@const pr = prText(tk)}
+            {@const plan = plans.find((p) => p.lead === tk.id)}
+            {@const line = plan ? brief(plan, baseName(project, t("base.word"))) : null}
             <li data-card={tk.id} class:ghosted={drag?.id === tk.id}>
               <button class="card" class:draft={!!tk.draft} onpointerdown={(e) => pointerDown(e, tk)} onclick={() => click(tk)} onkeydown={(e) => cardKey(e, tk)}>
                 <span class="title">{taskName(tk)}</span>
                 {#if tk.draft}
                   <!-- A task only written down has no branch, agent or status to tell. -->
+                {:else if plan?.skill === "mergulho"}
+                  <!-- It only plans: the branches are its tasks'. -->
                 {:else if tk.in_project && hasGit(project) && tk.branch}
                   <span class="branch mono" title={t("raias.inFolder")}><svg class="here" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-label={t("raias.inFolder")}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>{tk.branch}</span>
                 {:else}
@@ -290,7 +286,7 @@
                     <span>{baseName(project, t("base.word"))} +{behind[tk.id]}</span>
                   </span>
                 {/if}
-                {#if !tk.draft}<span class="st" class:waits={st === "waiting"}><span class="dot {st}"></span>{agentLabel[tk.agent]} · {t(`status.${st}`)}</span>{/if}
+                {#if line}<span class="st" class:waits={line.warn}>{line.text}</span>{:else if !tk.draft}<span class="st" class:waits={st === "waiting"}><span class="dot {st}"></span>{agentLabel[tk.agent]} · {t(`status.${st}`)}</span>{/if}
                 <span class="foot"><span>{ago(tk)}</span>{#if waiters[tk.id]}<span class="pr waiting">{waiters[tk.id] === 1 ? t("raias.waiting1") : t("raias.waitingN", { n: waiters[tk.id] })}</span>{:else if pr}<span class="pr {tk.pr?.state}">{pr}</span>{/if}</span>
               </button>
               <button class="more" aria-label={t("raias.moveTo")} use:tip={t("raias.moveTo")} aria-haspopup="menu" aria-expanded={menuFor === tk.id} onclick={(e) => toggleMenu(e, tk)}>⋯</button>
@@ -390,18 +386,6 @@
     gap: 7px;
   }
   /* The widest of its labels fits, so recording does not push the buttons beside it. */
-  .ask-row .talk {
-    min-width: 122px;
-  }
-  .ask-row .rec {
-    color: #ffb4b4;
-  }
-  .rec-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: #ff5d5d;
-  }
   .go {
     margin-left: auto;
   }

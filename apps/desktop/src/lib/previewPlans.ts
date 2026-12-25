@@ -1,0 +1,106 @@
+// Sample plans for the browser preview: `?view=plan`, `plan-questions`, `plan-rasante`,
+// `plan-tasks`, `plan-running`, `plan-found` and `plan-change`. `raias` has one running.
+import type { Plan, PlanTask } from "./api";
+
+export function samplePlan(view: string, L: (pt: string, en: string) => string): Plan | null {
+  if (!view.startsWith("plan") && view !== "raias") return null;
+  const ask = L("Quero cupom de desconto no checkout. O time de vendas cria o cupom e o cliente usa na hora de pagar.", "I want discount coupons at checkout. Sales creates the coupon and the customer uses it when paying.");
+  const plan: Plan = {
+    id: "plan1",
+    project_id: "p1",
+    title: L("Cupom de desconto", "Discount coupons"),
+    ask,
+    skill: "mergulho",
+    lang: "pt",
+    agent: "claude",
+    lead: "lead",
+    phase: "talking",
+    created_at: 0,
+    known: [
+      { text: L("O total do pedido é calculado no servidor", "The order total is computed on the server"), source: "src/api/orders.ts:88" },
+      { text: L("O checkout aceita Pix e cartão", "Checkout takes Pix and cards"), source: "src/checkout/PaymentStep.tsx" },
+    ],
+    assumed: [{ text: L("Cupom vale só para usuário logado", "Coupons need a signed-in user"), source: "" }],
+    open: [{ text: L("Quem cria os cupons", "Who creates the coupons"), source: "" }],
+    questions: [],
+    change: "",
+    proofs: [],
+    out: [],
+    tasks: [],
+    finding: null,
+    proposal: null,
+    notes: "",
+  };
+  if (view === "plan") return plan;
+  const questions = [
+    {
+      id: "q1",
+      text: L("Dois cupons podem ser usados no mesmo pedido?", "Can two coupons be used on the same order?"),
+      options: [
+        { text: L("Não, um por pedido", "No, one per order"), note: L("Mais simples de explicar", "Easier to explain") },
+        { text: L("Sim, somando os descontos", "Yes, adding up the discounts"), note: "" },
+      ],
+      recommended: 0,
+      answer: null,
+    },
+    {
+      id: "q2",
+      text: L("Onde o time de vendas cria o cupom?", "Where does sales create the coupon?"),
+      options: [
+        { text: L("Em uma tela no painel", "On a screen in the admin panel"), note: "" },
+        { text: L("Em uma planilha importada", "In an imported spreadsheet"), note: L("Sem tela nova", "No new screen") },
+      ],
+      recommended: 0,
+      answer: null,
+    },
+  ];
+  if (view === "plan-questions") return { ...plan, questions };
+  if (view === "plan-rasante")
+    return {
+      ...plan,
+      title: L("Botão de limpar o carrinho", "Clear cart button"),
+      ask: L("Coloca um botão para limpar o carrinho", "Add a button to clear the cart"),
+      skill: "rasante",
+      phase: "ready",
+      known: [{ text: L("O carrinho fica em useCart", "The cart lives in useCart"), source: "src/cart/useCart.ts" }],
+      assumed: [],
+      open: [],
+      change: L("Um botão no fim do carrinho tira todos os itens. Antes de tirar, ele pergunta.", "A button at the end of the cart removes every item. It asks first."),
+      proofs: [
+        L("Clicar e confirmar deixa o carrinho vazio, também depois de recarregar", "Clicking and confirming leaves the cart empty, also after reloading"),
+        L("Cancelar não tira nada", "Cancelling removes nothing"),
+      ],
+      out: [{ text: L("Desfazer depois de limpar", "Undo after clearing"), source: "" }],
+    };
+  const t = (key: string, title: string, what: string, proofs: string[], after: string[] = [], more: Partial<PlanTask> = {}): PlanTask => ({ key, title, what, proofs, after, agent: "claude", task_id: null, base: "", landed: false, ...more });
+  const list = [
+    t("apply", L("Aplicar cupom no pedido", "Apply a coupon to an order"), L("Guardar o cupom e calcular o desconto no servidor.", "Store the coupon and compute the discount on the server."), [L("Um cupom de 10% em R$ 200 cobra R$ 180", "A 10% coupon on $200 charges $180"), L("Cupom vencido é recusado", "An expired coupon is refused")]),
+    t("admin", L("Criar cupom no painel", "Create a coupon in the admin panel"), L("Uma tela para vendas criar, pausar e ver usos.", "A screen for sales to create, pause and see uses."), [L("Um cupom criado aparece na lista", "A created coupon shows in the list")], [], { agent: "codex" }),
+    t("checkout", L("Campo de cupom no checkout", "Coupon field at checkout"), L("O cliente digita o código e vê o novo total antes de pagar.", "The customer types the code and sees the new total before paying."), [L("O total muda na tela sem recarregar", "The total changes on screen without reloading")], ["apply"]),
+  ];
+  const answered = questions.map((q) => ({ ...q, answer: q.options[0].text }));
+  if (view === "plan-tasks") return { ...plan, phase: "ready", questions: answered, tasks: list };
+  const running = list.map((x, i) => ({ ...x, task_id: `pt${i + 1}`, landed: view !== "plan-found" && i === 0, after: x.after }));
+  const live: Plan = { ...plan, phase: "running", questions: answered, tasks: running };
+  const question = {
+    id: "found",
+    text: L("O desconto vale também para o frete?", "Does the discount apply to shipping too?"),
+    options: [
+      { text: L("Não, só para os produtos", "No, only to the products"), note: "" },
+      { text: L("Sim, para o total", "Yes, to the total"), note: "" },
+    ],
+    recommended: 0,
+    answer: null,
+  };
+  if (view === "plan-found") return { ...live, finding: { by: "pt1", found: L("O frete é somado depois, em outro serviço.", "Shipping is added later, in another service."), question } };
+  if (view === "plan-change")
+    return {
+      ...live,
+      proposal: [
+        { ...running[0] },
+        { ...running[2], what: L("O cliente digita o código e vê produtos, desconto e frete.", "The customer types the code and sees products, discount and shipping.") },
+        t("shipping", L("Mostrar o frete separado", "Show shipping separately"), "", [], ["apply"]),
+      ],
+    };
+  return live;
+}

@@ -3,6 +3,7 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 
 import { isPreview } from "./env";
+import { samplePlan } from "./previewPlans";
 export { isPreview };
 
 const board = {
@@ -119,6 +120,19 @@ const notes = new Map<string, string>([
   ],
 ]);
 
+const view = typeof location !== "undefined" ? (new URLSearchParams(location.search).get("view") ?? "") : "";
+const plan = samplePlan(view, L);
+const plans = plan ? [plan] : [];
+if (plan)
+  tasks.push({
+    ...task(plan.lead, "p1", plan.title, "claude", 3120, "", plan.phase === "running" ? "progress" : "waiting", 3),
+    branch: plan.skill === "mergulho" ? "main" : "raya/" + L("cupom", "coupon"),
+    in_project: plan.skill === "mergulho",
+  });
+for (const x of plan?.phase === "running" ? plan.tasks : [])
+  if (x.task_id && !tasks.some((tk) => tk.id === x.task_id))
+    tasks.push(x.after.length ? draft(x.task_id, x.title, x.agent ?? "claude", 3) : task(x.task_id, "p1", x.title, x.agent ?? "claude", 3121 + tasks.length, x.key, x.landed ? "done" : "progress", 3));
+
 if (isPreview) {
   mockWindows("main");
   mockIPC((cmd, args) => {
@@ -127,7 +141,8 @@ if (isPreview) {
         return {
           projects,
           tasks,
-          statuses: { t1: "working", t2: "waiting", t3: "done", t4: "idle", t5: "done", t6: "idle", t7: "working", t10: "working", t11: "waiting" },
+          plans,
+          statuses: { lead: view === "plan" ? "working" : plan?.phase === "running" && !plan.finding && !plan.proposal ? "idle" : "waiting", pt1: "idle", pt2: "working", pt4: "working", t1: "working", t2: "waiting", t3: "done", t4: "idle", t5: "done", t6: "idle", t7: "working", t10: "working", t11: "waiting" },
           distros: ["Ubuntu-22.04"],
           links: new URLSearchParams(location.search).get("links") ? [{ id: "l1", from: "t1", to: "t2", msgs: 2, tokens: 75 }] : [],
           handles: { t1: L("pagamento-via-pix", "pix-payment"), t2: L("corrigir-loop", "fix-login-loop"), t3: L("tipos-api", "api-types"), t4: L("pagina-precos", "pricing-page") },
@@ -168,6 +183,48 @@ if (isPreview) {
         const now = Math.floor(Date.now() / 1000);
         return { session: { used: 23, resets_at: now + 2 * 3600 }, week: { used: 84, resets_at: now + 3 * 86400 }, updated: now - 120 };
       }
+      // Plans: enough for every screen to be tried. The agent's side does not answer.
+      case "plan_create": {
+        const a = args as { projectId: string; ask: string; skill: "rasante" | "mergulho" };
+        const made = { ...task("lead2", a.projectId, a.ask, "claude", 3130, "", "progress", 0), in_project: a.skill === "mergulho" };
+        tasks.push(made);
+        plans.push({ ...samplePlan("plan", L)!, id: "plan2", lead: made.id, title: a.ask, ask: a.ask, skill: a.skill, questions: [], known: [], assumed: [], open: [] });
+        return { plans, tasks: [made], gone: [], start: [] };
+      }
+      case "plan_answer": {
+        const a = args as { planId: string; answers: Record<string, string> };
+        const p = plans.find((x) => x.id === a.planId)!;
+        p.questions = p.questions.map((q) => ({ ...q, answer: q.answer ?? a.answers[q.id] ?? null }));
+        return { plans, tasks: [], gone: [], start: [] };
+      }
+      case "plan_start": {
+        const a = args as { planId: string; tasks: typeof plans[0]["tasks"] };
+        const p = plans.find((x) => x.id === a.planId)!;
+        p.phase = "running";
+        p.tasks = a.tasks.map((x, i) => ({ ...x, task_id: `s${i}` }));
+        const cards = p.tasks.map((x) => draft(x.task_id!, x.title, x.agent ?? "claude", 0));
+        tasks.push(...cards);
+        return { plans, tasks: cards, gone: [], start: p.tasks.filter((x) => !x.after.length).map((x) => x.task_id) };
+      }
+      case "plan_answer_finding": {
+        const p = plans.find((x) => x.id === (args as { planId: string }).planId)!;
+        p.finding = { ...p.finding!, question: { ...p.finding!.question, answer: (args as { answer: string }).answer } };
+        return { plans, tasks: [], gone: [], start: [] };
+      }
+      case "plan_change": {
+        const a = args as { planId: string; apply: boolean };
+        const p = plans.find((x) => x.id === a.planId)!;
+        const gone = a.apply ? p.tasks.filter((x) => !p.proposal!.some((n) => n.key === x.key)).map((x) => x.task_id) : [];
+        if (a.apply) p.tasks = p.proposal!;
+        p.proposal = p.finding = null;
+        return { plans, tasks: [], gone, start: [] };
+      }
+      case "method_get":
+        return { text: L("# Rasante\n\nLeia o código antes de perguntar.\n", "# Rasante\n\nRead the code before asking.\n"), mine: false };
+      case "user_skills":
+        return [{ name: "revisar-pr", description: L("Revisa um pull request antes de pedir a alguém.", "Reviews a pull request before asking someone.") }];
+      case "port_open":
+        return false;
       case "current_branch":
         return "main";
       case "base_status":

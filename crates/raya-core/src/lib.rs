@@ -10,6 +10,7 @@ pub mod hooks;
 pub mod links;
 pub mod model;
 pub mod open;
+pub mod plan;
 pub mod ports;
 pub mod store;
 pub mod tasks;

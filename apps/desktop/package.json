@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "esbuild src/lib/feed.test.js --bundle --platform=node --format=cjs --log-level=warning | node -",
+    "test": "esbuild src/lib/feed.test.js --bundle --platform=node --format=cjs --log-level=warning | node - && esbuild src/lib/plan/map.test.js --bundle --platform=node --format=cjs --log-level=warning | node -",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "tauri": "tauri"
   },

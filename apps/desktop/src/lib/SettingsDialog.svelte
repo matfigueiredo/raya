@@ -132,6 +132,21 @@
             <span id="t-hooks">{t("set.agentHooks")}<small>{t("set.agentHooksHint")}</small></span>
             <button type="button" class="switch" role="switch" aria-checked={draft.agent_hooks} aria-labelledby="t-hooks" onclick={() => (draft.agent_hooks = !draft.agent_hooks)}></button>
           </label>
+          <details class="installs">
+            <summary>{t("set.installs")}</summary>
+            <!-- Kept in step with `hooks.rs`: every file Raya writes in the agents' own folders. -->
+            <dl>
+              <dt>{t("set.installsSkill")}</dt>
+              <dd class="mono">~/.claude/skills/raya/SKILL.md</dd>
+              <dd class="mono">~/.agents/skills/raya/SKILL.md</dd>
+              <dt>{t("set.installsHooks")}</dt>
+              <dd class="mono">~/.gemini/config/hooks.json</dd>
+              <dd class="mono">~/.gemini/settings.json</dd>
+              <dd class="mono">~/.config/opencode/plugins/raya-status.js</dd>
+              <dd class="mono">~/.copilot/hooks/raya-status.json</dd>
+            </dl>
+            <p>{t("set.installsNote")}</p>
+          </details>
           <label class="toggle">
             <span id="t-usage">{t("set.claudeUsage")}<small>{t("set.claudeUsageHint")}</small></span>
             <button type="button" class="switch" role="switch" aria-checked={draft.claude_usage} aria-labelledby="t-usage" onclick={() => (draft.claude_usage = !draft.claude_usage)}></button>
@@ -278,8 +293,32 @@
     line-height: 1.45;
     cursor: pointer;
   }
-  .toggle + .toggle {
+  .toggle + .toggle,
+  .installs + .toggle {
     border-top: 1px solid var(--line);
+  }
+  .installs {
+    padding: 0 14px 12px;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .installs summary {
+    width: fit-content;
+    color: var(--text-2);
+    cursor: pointer;
+  }
+  .installs dl,
+  .installs p {
+    margin: 8px 0 0;
+  }
+  .installs dt:not(:first-child) {
+    margin-top: 8px;
+  }
+  .installs dd {
+    margin: 0;
+    color: var(--text-2);
+    overflow-wrap: anywhere;
   }
   .toggle small {
     display: block;

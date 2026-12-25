@@ -320,6 +320,14 @@ pub struct AppState {
     /// The user's brake: while true, no message goes through any link.
     #[serde(default)]
     pub links_paused: bool,
+    #[serde(default)]
+    pub plans: Vec<crate::plan::Plan>,
+    /// The plan skills' texts the user rewrote.
+    #[serde(default)]
+    pub methods: crate::plan::Methods,
+    /// Questions to ask again in a project's next plans.
+    #[serde(default)]
+    pub kept: Vec<crate::plan::Kept>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

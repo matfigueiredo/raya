@@ -15,12 +15,14 @@
   import DiffModal from "./lib/DiffModal.svelte";
   import SettingsDialog from "./lib/SettingsDialog.svelte";
   import CommandPalette, { type PaletteItem } from "./lib/CommandPalette.svelte";
-  import { api, agentLabel, baseName, errorText, hasGit, isMulti, locationLabel, shellPath, type ClaudeUsage, type Column, type FileChange, type LinkView, type MdFile, type Project, type Status, type Task } from "./lib/api";
+  import { api, agentLabel, baseName, errorText, hasGit, isMulti, locationLabel, shellPath, type ClaudeUsage, type Column, type FileChange, type LinkView, type MdFile, type Plan, type PlanStep, type Project, type Status, type Task } from "./lib/api";
   import { settings } from "./lib/settings.svelte";
   import { isPreview } from "./lib/env";
   import { i18n, t, listOf, taskName } from "./lib/i18n.svelte";
   import { loadSettings } from "./lib/settings.svelte";
   import { tip } from "./lib/tip";
+  import { brief } from "./lib/plan/brief";
+  import { waitsUser } from "./lib/plan/map";
   import { platform } from "./lib/platform.svelte";
   import { updater, initUpdater, installUpdate, checkForUpdate, releaseNotes } from "./lib/updater.svelte";
 
@@ -66,6 +68,9 @@
   const recorder = new Recorder();
   /** Said on the board: the words go to its field, not to a terminal. */
   const ASK = "@board";
+  /** Said on a plan: the last field used there. */
+  const PLAN = "@plan";
+  let planSink: ((text: string) => void) | null = null;
   let voicePop = $state({ top: 96, right: 16 });
   async function toggleVoice() {
     if (voice.phase === "recording") return stopVoice();
@@ -87,7 +92,7 @@
     startVoice();
   }
   async function startVoice() {
-    voice.target = mode === "board" ? ASK : activeTabId;
+    voice.target = mode === "board" ? (openPlan ? PLAN : ASK) : activeTabId;
     try {
       await recorder.start(() => stopVoice());
       voice.phase = "recording";
@@ -105,6 +110,7 @@
       const text = await api.voiceTranscribe(audio, i18n.lang, settings.voice_language);
       if (!text.trim()) say(t("voice.nothing"));
       else if (voice.target === ASK) boardText = boardText.trim() ? `${boardText.trimEnd()} ${text.trim()}` : text.trim();
+      else if (voice.target === PLAN) planSink?.(text.trim());
       else if (voice.target && tabs.some((tb) => tb.id === voice.target)) {
         window.dispatchEvent(new CustomEvent("raya:paste", { detail: { id: voice.target, text } }));
       } else say(t("voice.noTerminal"), true);
@@ -661,6 +667,7 @@
     const s = await api.getState();
     projects = s.projects;
     tasks = s.tasks;
+    plans = s.plans ?? [];
     statuses = s.statuses;
     distros = s.distros;
     links = s.links ?? [];
@@ -697,7 +704,74 @@
   /** The project's board: where everything in it starts, and what its name leads back to. */
   function showBoard(project: Project | null) {
     if (project) boardProjectId = project.id;
+    planScreen = null;
     setMode("board");
+  }
+
+  // ---------- Plans: a request becomes questions, then tasks, each with its agent ----------
+  let plans = $state<Plan[]>([]);
+  /** In the board's place: choosing the skill for what was written, or one plan. */
+  let planScreen = $state<"start" | { plan: string } | null>(null);
+  let openPlan = $derived(planScreen && planScreen !== "start" ? (plans.find((p) => p.id === (planScreen as { plan: string }).plan) ?? null) : null);
+  let leads = $derived(new Map(plans.map((p) => [p.lead, p])));
+  /** The plan of the task in the terminals: the way back to it. */
+  let taskPlan = $derived(selectedTask ? (plans.find((p) => p.lead === selectedTask!.id || p.tasks.some((x) => x.task_id === selectedTask!.id)) ?? null) : null);
+  const talkState = $derived({ phase: voice.phase, seconds: recorder.seconds, percent: voice.total ? Math.round((voice.got / voice.total) * 100) : 0 });
+
+  function showPlan(p: Plan) {
+    boardProjectId = p.project_id;
+    planScreen = { plan: p.id };
+    setMode("board");
+  }
+  /** A task picked anywhere: the plan it leads, while there is something to see there, or its
+   *  terminal. */
+  function openCard(task: Task) {
+    const p = leads.get(task.id);
+    if (p && (p.skill === "mergulho" || p.phase !== "running" || waitsUser(p))) showPlan(p);
+    else openTask(task);
+  }
+  /** Runs a decision on a plan and follows it: new cards, and the tasks that start now. */
+  async function decide(run: () => Promise<PlanStep>, wake: string[] = []): Promise<boolean> {
+    // What was decided is typed into these terminals: the agent has to be there.
+    for (const id of wake) {
+      const tk = tasks.find((x) => x.id === id);
+      if (tk) openTask(tk, true);
+    }
+    try {
+      await follow(await run());
+      return true;
+    } catch (e) {
+      say(errorText(e), true);
+      return false;
+    }
+  }
+  async function follow(s: PlanStep) {
+    plans = s.plans;
+    s.tasks.forEach(replaceTask);
+    tasks = tasks.filter((tk) => !s.gone.includes(tk.id));
+    for (const id of s.start) {
+      const tk = tasks.find((x) => x.id === id);
+      const p = projects.find((x) => x.id === tk?.project_id);
+      if (tk && p) startWaiting(tk, p, true);
+    }
+  }
+  async function newPlan(project: Project, skill: Plan["skill"], agent: Task["agent"]) {
+    const s = await api.planCreate({
+      projectId: project.id,
+      ask: boardText,
+      skill,
+      agent,
+      lang: i18n.lang,
+      inProject: localStorage.getItem(`raya.where.${project.id}`) === "here",
+      installDeps: settings.install_deps,
+    });
+    await follow(s);
+    boardText = "";
+    const lead = s.tasks[0]?.id;
+    const tk = tasks.find((x) => x.id === lead);
+    const p = plans.find((x) => x.lead === lead);
+    if (tk) openTask(tk, true);
+    if (p) showPlan(p);
   }
 
   /** A project without git that has become a repository: it gets git from now on. */
@@ -763,13 +837,13 @@
       });
   }
   /** A card that waited for another task starts now, without taking the screen. */
-  async function startWaiting(task: Task, p: Project) {
+  async function startWaiting(task: Task, p: Project, quiet = false) {
     if (startingIds.has(task.id)) return;
     startingIds.add(task.id);
     try {
       const started = replaceTask(await api.startTask(task.id, { branch: null, existing_branch: false, install_deps: settings.install_deps, in_project: false }));
       openTask(started, true);
-      say(t("base.started", { task: taskName(started), base: p.base_branch }));
+      if (!quiet) say(t("base.started", { task: taskName(started), base: p.base_branch }));
     } catch (e) {
       // Not again on every focus: the card stops waiting and stays in Backlog to start by hand.
       say(errorText(e), true);
@@ -817,7 +891,7 @@
   }
   function openFromBoard(task: Task) {
     boardProjectId = task.project_id;
-    openTask(task);
+    openCard(task);
   }
   async function moveCard(task: Task, columnId: string) {
     const before = { column: task.column, column_since: task.column_since, pinned: task.pinned };
@@ -1127,6 +1201,7 @@
     try {
       await api.removeProject(project.id);
       projects = projects.filter((p) => p.id !== project.id);
+      plans = plans.filter((p) => p.project_id !== project.id);
       if (selectedTask?.project_id === project.id) selectedTaskId = null;
       tasks = tasks.filter((tk) => tk.project_id !== project.id);
       say(t("msg.projectRemoved", { name: project.name }));
@@ -1278,7 +1353,7 @@
         label: taskName(task),
         hint: `${project?.name ?? ""} · ${agentLabel[task.agent]} · ${task.draft ? t("raias.notStarted") : t(`status.${st}`)}`,
         dot: st,
-        run: () => openTask(task),
+        run: () => openCard(task),
       });
     }
     const act = (id: string, label: string, run: () => void, kbd?: string) =>
@@ -1376,6 +1451,12 @@
           if (view === "raias-new") newTask(projects[0], "new");
           return;
         }
+        if (view === "start") {
+          boardText = tasks[0].prompt;
+          setMode("board");
+          return (planScreen = "start");
+        }
+        if (view?.startsWith("plan") && plans[0]) return showPlan(plans[0]);
         if (view === "multi-new") return newTask(projects[0]);
         openTask(tasks[0]);
         if (view === "split" && tasks[1]) {
@@ -1413,6 +1494,14 @@
     listen<{ task_id: string; pr: Task["pr"] }>("task-pr", (ev) => {
       const tk = tasks.find((x) => x.id === ev.payload.task_id);
       if (tk) tk.pr = ev.payload.pr;
+    }).then((u) => un.push(u));
+    listen<Plan[]>("plans-changed", (ev) => {
+      // The agent gave the plan a short name: its card carries it.
+      for (const p of ev.payload) {
+        const tk = tasks.find((x) => x.id === p.lead);
+        if (tk && p.title !== leads.get(p.lead)?.title) tk.title = p.title;
+      }
+      plans = ev.payload;
     }).then((u) => un.push(u));
     listen<{ links: LinkView[]; handles: Record<string, string> }>("links-changed", (ev) => {
       links = ev.payload.links;
@@ -1555,7 +1644,7 @@
 <!-- Another task that waits for the user, one click away. -->
 {#snippet waitingNote()}
   {#each tasks.filter((tk) => tk.id !== selectedTaskId && statusOf(tk.id) === "waiting").slice(0, 1) as w (w.id)}
-    <button class="wait-note" in:fly={{ y: 12, duration: d(220), easing: cubicOut }} use:tip={t("panel.waitingOther", { title: taskName(w) })} onclick={() => openTask(w)}>
+    <button class="wait-note" in:fly={{ y: 12, duration: d(220), easing: cubicOut }} use:tip={t("panel.waitingOther", { title: taskName(w) })} onclick={() => openCard(w)}>
       <span class="dot waiting"></span>
       <span class="clip">{t("panel.waitingOther", { title: taskName(w) })}</span>
       <span class="wait-open">{t("panel.open")}</span>
@@ -1588,10 +1677,17 @@
     <nav class="where" aria-label={t("where.label")} data-tauri-drag-region>
       <button class="brand" onclick={() => showBoard(hereProject)}>{@render logo(20)}Raya</button>
       {#if hereProject}
-        <button class="crumb" aria-current={mode === "board" ? "page" : undefined} use:tip={mode === "tabs" ? `${t("where.toBoard")} · Ctrl+Shift+L` : ""} onclick={() => showBoard(hereProject)}>{hereProject.name}</button>
+        <button class="crumb" aria-current={mode === "board" && !planScreen ? "page" : undefined} use:tip={mode === "tabs" ? `${t("where.toBoard")} · Ctrl+Shift+L` : ""} onclick={() => showBoard(hereProject)}>{hereProject.name}</button>
         {#if mode === "tabs"}
+          {#if taskPlan}
+            <span class="crumb-sep" aria-hidden="true">/</span>
+            <button class="crumb" onclick={() => showPlan(taskPlan!)}>{taskPlan.lead === selectedTask?.id ? t("plan.crumb") : taskPlan.title}</button>
+          {/if}
           <span class="crumb-sep" aria-hidden="true">/</span>
           <span class="crumb" aria-current="page">{selectedTask ? taskName(selectedTask) : t("where.terminals")}</span>
+        {:else if planScreen === "start" || openPlan}
+          <span class="crumb-sep" aria-hidden="true">/</span>
+          <span class="crumb" aria-current="page">{openPlan?.title ?? t("plan.new")}</span>
         {/if}
       {/if}
     </nav>
@@ -1712,7 +1808,8 @@
               <div class="tasks" transition:fly={{ y: -4, duration: d(160) }}>
                 {#each projectTasks as task (task.id)}
                   {@const st = statusOf(task.id)}
-                  <div class="task" class:selected={mode === "tabs" && task.id === selectedTaskId} in:fly={{ x: -8, duration: d(200), easing: cubicOut }}>
+                  {@const line = leads.has(task.id) ? brief(leads.get(task.id)!, project.base_branch) : null}
+                  <div class="task" class:selected={mode === "tabs" ? task.id === selectedTaskId : task.id === openPlan?.lead} in:fly={{ x: -8, duration: d(200), easing: cubicOut }}>
                     {#if renaming?.id === task.id}
                     <div class="task-main">
                       <span class="dot {st}"></span>
@@ -1739,7 +1836,7 @@
                     {:else}
                     <button
                       class="task-main"
-                      onclick={() => openTask(task)}
+                      onclick={() => openCard(task)}
                       oncontextmenu={(e) => openTaskMenu(e, task, task.id)}
                       ondblclick={() => !task.draft && (renaming = { id: task.id, value: taskName(task) })}
                       onkeydown={(e) => e.key === "F2" && !task.draft && (renaming = { id: task.id, value: taskName(task) })}
@@ -1749,7 +1846,7 @@
                         <span class="task-title">
                           {taskName(task)}
                         </span>
-                        <span class="task-sub" class:waits={!task.draft && st === "waiting"}>{agentLabel[task.agent]} · {task.draft ? t("raias.notStarted") : t(`status.${st}`)}</span>
+                        <span class="task-sub" class:waits={line ? line.warn : !task.draft && st === "waiting"}>{line ? line.text : `${agentLabel[task.agent]} · ${task.draft ? t("raias.notStarted") : t(`status.${st}`)}`}</span>
                       </span>
                     </button>
                     {/if}
@@ -1813,16 +1910,60 @@
     <main class="center" class:lanes={onBoard}>
       {#if onBoard && boardProject}
         <div class="lanes-area">
+          {#if planScreen === "start"}
+            {#await import("./lib/plan/Start.svelte") then { default: Start }}
+              {@const project = boardProject}
+              {#key project.id}
+                <Start {project} bind:text={boardText} talk={talkState} onTalk={toggleVoice} onPlan={(skill, agent) => newPlan(project, skill, agent)} onTask={(text) => newTask(project, "new", null, text)} />
+              {/key}
+            {/await}
+          {:else if openPlan}
+            {@const p = openPlan}
+            {@const wake = [p.lead, ...(p.finding ? [p.finding.by] : [])]}
+            {#await import("./lib/plan/PlanView.svelte") then { default: PlanView }}
+              {#key p.id}
+                <PlanView
+                  plan={p}
+                  {tasks}
+                  {statuses}
+                  base={baseName(boardProject, t("base.word"))}
+                  leadOpen={tabs.some((tb) => tb.kind === "agent" && tb.taskId === p.lead && tb.alive)}
+                  talk={talkState}
+                  onTalk={toggleVoice}
+                  onSink={(sink) => (planSink = sink)}
+                  onNotes={(text) => {
+                    const own = plans.find((x) => x.id === p.id);
+                    if (own) own.notes = text;
+                    api.planNotes(p.id, text).catch((e) => say(errorText(e), true));
+                  }}
+                  onAnswer={(answers) => decide(() => api.planAnswer(p.id, answers), [p.lead])}
+                  onSay={(text) => decide(() => api.planSay(p.id, text).then(() => ({ plans, tasks: [], gone: [], start: [] })), [p.lead])}
+                  onStart={(list, proofs, answers) => decide(() => api.planStart(p.id, list, proofs, answers, settings.install_deps), p.skill === "rasante" ? [p.lead] : [])}
+                  onFinding={(answer, keep) => decide(() => api.planAnswerFinding(p.id, answer, keep), wake)}
+                  onChange={(apply) => decide(() => api.planChange(p.id, apply, settings.install_deps))}
+                  onOpen={(id) => {
+                    const tk = tasks.find((x) => x.id === id);
+                    if (tk) openTask(tk);
+                  }}
+                  onStartTask={(id) => {
+                    const tk = tasks.find((x) => x.id === id);
+                    if (tk && boardProject) startWaiting(tk, boardProject, true);
+                  }}
+                />
+              {/key}
+            {/await}
+          {:else}
           {#await import("./lib/raias/Board.svelte") then { default: Board }}
             <Board
               project={boardProject}
               {tasks}
+              {plans}
               {statuses}
               {behind}
               bind:text={boardText}
-              talk={{ phase: voice.phase, seconds: recorder.seconds, percent: voice.total ? Math.round((voice.got / voice.total) * 100) : 0 }}
+              talk={talkState}
               onTalk={toggleVoice}
-              onAsk={() => newTask(boardProject, "new", null, boardText)}
+              onAsk={() => (planScreen = "start")}
               onTerminal={newShell}
               onOpen={openFromBoard}
               onMove={moveCard}
@@ -1833,6 +1974,7 @@
               onStopWaiting={stopWaiting}
             />
           {/await}
+          {/if}
         </div>
       {/if}
       {#if mode === "tabs"}
@@ -2212,7 +2354,7 @@
     variant={newTaskVariant}
     text={newTaskText}
     draftTask={draftToStart}
-    hereTask={taskName(tasks.find((tk) => tk.project_id === newTaskFor!.id && tk.in_project && !tk.draft && hasGit(newTaskFor))) || null}
+    hereTask={taskName(tasks.find((tk) => tk.project_id === newTaskFor!.id && tk.in_project && !tk.draft && hasGit(newTaskFor) && leads.get(tk.id)?.skill !== "mergulho")) || null}
     waitable={tasks.filter((tk) => tk.project_id === newTaskFor!.id && !tk.draft && !tk.in_project && tk.branch && tk.branch !== newTaskFor!.base_branch && tk.pr?.state !== "merged")}
     onClose={() => (newTaskFor = null)}
     onCreated={(task) => {

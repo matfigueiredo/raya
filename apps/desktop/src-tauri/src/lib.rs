@@ -2,6 +2,7 @@ mod bus;
 mod memory;
 mod crash;
 mod md;
+mod plans;
 mod voice;
 
 use raya_core::board;
@@ -155,6 +156,7 @@ struct StateView {
     /// Task id -> short name agents use for it (@name).
     handles: HashMap<String, String>,
     links_paused: bool,
+    plans: Vec<raya_core::plan::Plan>,
     /// Installed from the Microsoft Store: updates come from the Store, not from the app.
     packaged: bool,
     /// "windows", "linux" or "macos": the interface shows WSL only on Windows.
@@ -206,6 +208,7 @@ async fn get_state(app: State<'_, App>) -> CmdResult<StateView> {
         links: bus::views(&app, &st.links),
         handles: raya_core::links::handles(&st.tasks),
         links_paused: st.links_paused,
+        plans: st.plans,
         packaged: memory::packaged(),
         platform: std::env::consts::OS,
         settings: st.settings,
@@ -304,6 +307,7 @@ async fn remove_project(app: State<'_, App>, project_id: String) -> CmdResult<()
     st.projects.retain(|p| p.id != project_id);
     let tasks: Vec<String> = st.tasks.iter().map(|t| t.id.clone()).collect();
     st.links.retain(|l| tasks.contains(&l.from) && tasks.contains(&l.to));
+    st.plans.retain(|p| p.project_id != project_id);
     app.save(&st)?;
     bus::prune(&app, &st);
     Ok(())
@@ -349,12 +353,17 @@ async fn create_task(app: State<'_, App>, input: NewTask) -> CmdResult<Task> {
         app.save(&st)?;
         return Ok(task);
     }
+    make_task(&app, &input)
+}
+
+/// A task that starts now: its branch, worktree and port are made here.
+fn make_task(app: &App, input: &NewTask) -> CmdResult<Task> {
     let (snapshot, project) = {
         let st = app.state.lock().unwrap();
         let p = st.projects.iter().find(|p| p.id == input.project_id).cloned().ok_or("projeto não encontrado")?;
         (st.clone(), p)
     };
-    let mut task = tasks::create_task(&snapshot, &project, &input).map_err(err)?;
+    let mut task = tasks::create_task(&snapshot, &project, input).map_err(err)?;
     let mut st = app.state.lock().unwrap();
     // Another task may have taken the same port while git was working.
     if st.tasks.iter().any(|t| t.port != 0 && t.port == task.port) {
@@ -433,8 +442,13 @@ fn start_draft(app: &App, task_id: &str, branch: Option<String>, existing_branch
         in_project,
         after: None,
     };
+    let base = if project.git { git::commit_of(&project.location, &project.base_branch) } else { None };
     let mut task = tasks::start_draft(&snapshot, &project, &card, &input).map_err(err)?;
     let mut st = app.state.lock().unwrap();
+    // In a plan: where the base branch was, to tell later when this task's work arrives.
+    if let (Some(base), Some(t)) = (base, st.plans.iter_mut().flat_map(|p| p.tasks.iter_mut()).find(|t| t.task_id.as_deref() == Some(task_id))) {
+        t.base = base;
+    }
     task.column = st
         .projects
         .iter()
@@ -743,10 +757,14 @@ async fn delete_task(app: State<'_, App>, task_id: String) -> CmdResult<()> {
         st.tasks.retain(|t| t.id != task_id);
         let leads = st.links.iter().filter(|l| l.to == task_id).map(|l| l.from.clone()).collect();
         st.links.retain(|l| l.from != task_id && l.to != task_id);
+        raya_core::plan::forget_task(&mut st, &task_id);
         app.save(&st)?;
         bus::prune(&app, &st);
         leads
     };
+    if let Some(h) = app.handle.lock().unwrap().as_ref() {
+        plans::emit(h);
+    }
     for lead in leads {
         bus::notify_lead(&app, &lead);
     }
@@ -1415,10 +1433,20 @@ fn base_status_now(app: &App, project_id: &str) -> CmdResult<BaseStatus> {
         .filter_map(|t| counts.get(&t.branch).filter(|(ahead, n)| *ahead > 0 && *n > 0).map(|(_, n)| (t.id.clone(), *n)))
         .collect();
 
+    let landed = plans::note_landed(app, &project, &list);
+    let in_plan: HashSet<String> = app.state.lock().unwrap().plans.iter().flat_map(|p| p.tasks.iter()).filter_map(|t| t.task_id.clone()).collect();
+    // A plan's task may wait for more than one: once one arrives, it waits for the next.
+    let next_wait = |t: &Task| plans::next_wait(&app.state.lock().unwrap(), t);
+
     let (mut ready, mut told, mut settled, mut stopped) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut moved_on: HashMap<String, String> = HashMap::new();
     for t in list.iter().filter(|t| t.after.is_some()) {
         let wait = t.after.as_ref().unwrap();
         let Some(pre) = list.iter().find(|p| p.id == wait.task) else {
+            if let Some(next) = next_wait(t) {
+                moved_on.insert(t.id.clone(), next);
+                continue;
+            }
             settled.push(t.id.clone()); // the awaited task was deleted: stop waiting
             stopped.push(t.id.clone());
             continue;
@@ -1432,9 +1460,17 @@ fn base_status_now(app: &App, project_id: &str) -> CmdResult<BaseStatus> {
         let merged_here = git::is_ancestor(repo, &pre.branch, base) == Some(true) && git::is_ancestor(repo, &pre.branch, &wait.base) == Some(false);
         let merged_pr = pre.pr.as_ref().is_some_and(|p| p.state == PrState::Merged)
             && git::commit_of(repo, base).is_some_and(|now| now != wait.base);
-        let arrived = merged_here || merged_pr;
+        // A plan's task is judged from its own start: it may have started long after the wait
+        // began, from a base that had already moved.
+        let arrived = if in_plan.contains(&pre.id) { landed.contains(&pre.id) } else { merged_here || merged_pr };
         if !arrived {
             continue;
+        }
+        if t.draft.is_some() {
+            if let Some(next) = next_wait(t) {
+                moved_on.insert(t.id.clone(), next);
+                continue;
+            }
         }
         if t.draft.is_some() {
             // It starts now from the updated base: nothing left to tell it.
@@ -1447,10 +1483,15 @@ fn base_status_now(app: &App, project_id: &str) -> CmdResult<BaseStatus> {
             settled.push(t.id.clone());
         }
     }
-    if !settled.is_empty() {
+    if !settled.is_empty() || !moved_on.is_empty() {
         let mut st = app.state.lock().unwrap();
         for t in st.tasks.iter_mut().filter(|t| settled.contains(&t.id)) {
             t.after = None;
+        }
+        for t in st.tasks.iter_mut() {
+            if let (Some(next), Some(wait)) = (moved_on.get(&t.id), t.after.as_mut()) {
+                wait.task = next.clone();
+            }
         }
         app.save(&st)?;
     }
@@ -1890,6 +1931,13 @@ fn start_status_watcher(handle: AppHandle) {
             if !app.agent_terms.lock().unwrap().contains_key(&task_id) {
                 continue;
             }
+            // Its turn ended because the user has something to decide in a plan; or the plan is
+            // running and its interviewer has nothing left to do (its card follows the tasks).
+            let (asks, resting) = {
+                let st = app.state.lock().unwrap();
+                (raya_core::plan::waits_user(&st, &task_id), st.plans.iter().any(|p| p.rests(&task_id)))
+            };
+            let status = if status == "done" && asks { "waiting".to_string() } else { status };
             let changed = {
                 let mut map = app.statuses.lock().unwrap();
                 let prev = map.insert(task_id.clone(), status.clone());
@@ -1902,7 +1950,7 @@ fn start_status_watcher(handle: AppHandle) {
             // The card follows its agent into the column with the matching rule.
             let moved = {
                 let mut st = app.state.lock().unwrap();
-                if real && board::apply_status(&mut st, &task_id, &status, now_secs()) {
+                if real && !resting && board::apply_status(&mut st, &task_id, &status, now_secs()) {
                     let _ = app.save(&st);
                     st.tasks.iter().find(|t| t.id == task_id).map(ColumnEvent::of)
                 } else {
@@ -1913,7 +1961,7 @@ fn start_status_watcher(handle: AppHandle) {
                 let _ = handle.emit("task-column", ev);
             }
             let notify = app.state.lock().unwrap().settings.notifications;
-            if notify && (status == "waiting" || status == "done") {
+            if notify && !resting && (status == "waiting" || status == "done") {
                 let focused = handle
                     .get_webview_window("main")
                     .and_then(|w| w.is_focused().ok())
@@ -2064,6 +2112,16 @@ pub fn run() {
             link_create,
             link_remove,
             links_pause,
+            plans::plan_create,
+            plans::plan_answer,
+            plans::plan_say,
+            plans::plan_start,
+            plans::plan_answer_finding,
+            plans::plan_change,
+            plans::plan_notes,
+            plans::method_get,
+            plans::method_set,
+            plans::user_skills,
             link_log,
             port_open,
             listening_ports,
