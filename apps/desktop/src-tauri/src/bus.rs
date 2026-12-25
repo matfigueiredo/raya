@@ -704,7 +704,7 @@ mod tests {
         let mut bus = Bus::default();
         for id in ["a", "b", "gone"] {
             let loc = Location::Local { path: "/x".into() };
-            bus.paths.insert(id.into(), Paths { loc, inside: String::new(), win: String::new(), turns_win: String::new() });
+            bus.paths.insert(id.into(), Paths { loc, inside: String::new(), win: String::new(), turns_win: String::new(), opened: Instant::now() });
             bus.notices.insert(id.into(), "note".into());
             bus.inbox.insert(id.into(), vec![]);
             bus.sends_since_user.insert(id.into(), 1);
