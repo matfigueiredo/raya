@@ -2,7 +2,7 @@
 
 Página da Raya (useraya.io), em inglês e português no mesmo endereço.
 
-São arquivos estáticos: `index.html` e a pasta `assets/`. Não tem build, framework nem nada carregado de fora; as fontes (Red Hat Display e JetBrains Mono) estão em `assets/fonts`. `inter.woff2` é usada por `privacy.html` e `code-signing.html`.
+São arquivos estáticos: `index.html` e a pasta `assets/`. Não tem build, framework nem nada carregado de fora; as fontes estão em `assets/fonts`: Red Hat Display na página, Inter e JetBrains Mono nas telas do app. `privacy.html` e `code-signing.html` também usam a Inter.
 
 ## Ver localmente
 
@@ -26,7 +26,7 @@ O idioma segue esta ordem: `?lang=`, escolha salva no `localStorage` (botão EN 
 
 ## Telas do app
 
-`assets/app/{lanes,tabs,canvas}-{en,pt}.webp`, 1800x1080, tiradas da prévia do app com dados de exemplo. A página só baixa a tela que está à mostra, no idioma escolhido. `assets/og.jpg` é a imagem que aparece ao compartilhar o link.
+As quatro telas (quadro, perguntas, plano e terminais) são desenhadas em HTML por `SCREENS`, em `assets/site.js`, nos dois idiomas. Não são capturas: quando o app mudar, mude o desenho também. `assets/app/plan-en.webp` só aparece para quem está sem JavaScript. `assets/og.jpg` é a imagem que aparece ao compartilhar o link e no topo do README do repositório.
 
 ## Publicar
 

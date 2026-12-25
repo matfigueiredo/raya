@@ -2,12 +2,8 @@
    the HTML carries the English one for visitors without JavaScript. */
 var STRINGS = {
   "en": {
-    "meta.title": "Raya: a light, fast app for running several coding agents at once",
-    "meta.description": "Raya is a light, fast and free desktop app, built in Rust, for running several coding agents at once on Windows, WSL and Linux. macOS is coming soon.",
     "nav.skip": "Skip to content",
-    "nav.label": "Main",
     "lang.label": "Language",
-    "nav.how": "How it works",
     "nav.gh": "Raya’s code on GitHub",
     "cta.download": "Download for Windows",
     "cta.download.store": "Get it from Microsoft Store",
@@ -17,48 +13,10 @@ var STRINGS = {
     "dl.cmd": "Or in the terminal:",
     "dl.copy": "Copy",
     "dl.copied": "Copied",
-    "app.modeLabel": "App views",
-    "app.lanes": "Lanes",
-    "app.tabs": "Tabs",
-    "app.canvas": "Canvas",
-    "app.example": "Example project.",
-    "st.t1": "Working",
-    "st.p1": "Each agent has its own branch, terminal and port. None of them touches another’s files.",
-    "st.t2": "Waiting for you",
-    "st.p2": "Raya tells you, even from the background.",
-    "st.t3": "Done",
-    "st.p3": "Read the diff, merge, or open the PR on GitHub or Azure DevOps.",
-    "why.title": "Windows, WSL and Linux. Soon, macOS.",
-    "why.p1": "It is the same app on all of them, with each system’s own real terminal.",
-    "why.p2": "Projects inside WSL run at full speed, next to the ones on Windows, in the same window.",
-    "why.p3": "Works with Claude Code, Codex, Antigravity, OpenCode and GitHub Copilot. There is no account to create, and your logins stay in each program.",
-    "how.title": "From task to merge.",
-    "how.t1": "Create the task",
-    "how.p1": "Raya opens a branch and a folder just for it, with your <code>.env</code> copied over.",
-    "how.t2": "Let the agent go",
-    "how.p2": "It gets a real terminal and a port of its own. Type to it, or talk: your voice becomes text on your computer.",
-    "how.t3": "Start another one",
-    "how.p3": "While one works, start the next. Ideas for later wait in the Backlog.",
-    "how.t4": "Review and merge",
-    "how.p4": "See what changed, open it in VS Code, then merge into main or open the PR.",
-    "how.d1": "raya/pix-payment",
-    "how.d3": "raya/fix-login",
-    "how.d4": "+121 −18, 3 files",
-    "light.title": "Light, instant, built in Rust.",
-    "light.p": "The core is Rust, with no Electron. Raya opens, responds and stays out of the way, so your computer’s power goes to the agents.",
-    "light.a": "to download on Windows",
-    "light.b": "of memory when idle",
-    "light.c": "of one processor core when idle",
-    "end.p": "Raya updates itself when a new version is out.",
-    "foot.privacy": "Privacy",
-    "foot.by": "Made by <a href=\"https://www.linkedin.com/in/matheus-figueiredo1207\" target=\"_blank\" rel=\"noopener\">Matheus Figueiredo</a>",
-    "nav.app": "The app",
-    "hero.title": "While one agent works, send out three more.",
-    "hero.sub": "Raya runs Claude Code, Codex and others side by side in a light, fast app built in Rust, and calls you when one of them needs you.",
-    "dl.direct": "Free and open source. Also on the <a href=\"https://apps.microsoft.com/detail/9NC7S6DTB6CP\">Microsoft Store</a> and for <a href=\"?os=linux\" data-os-pick=\"linux\">Linux</a>. macOS is coming soon.",
-    "dl.direct.store": "Free and open source. Also as a <a href=\"/download/Raya-setup.exe\" download>direct installer</a> and for <a href=\"?os=linux\" data-os-pick=\"linux\">Linux</a>. macOS is coming soon.",
-    "dl.linuxMeta": "Free and open source. This is the .deb; there is also an <a href=\"/download/raya.x86_64.rpm\" download>.rpm</a>, an <a href=\"/download/Raya.AppImage\" download>AppImage</a> and the <a href=\"?os=windows\" data-os-pick=\"windows\">Windows version</a>. macOS is coming soon.",
-    "dl.macMeta": "Free and open source. Already out for <a href=\"?os=windows\" data-os-pick=\"windows\">Windows</a> and <a href=\"?os=linux\" data-os-pick=\"linux\">Linux</a>.",
+    "dl.direct": "Also on the <a href=\"https://apps.microsoft.com/detail/9NC7S6DTB6CP\">Microsoft Store</a> and for <a href=\"?os=linux\" data-os-pick=\"linux\">Linux</a>. macOS is coming soon.",
+    "dl.direct.store": "Also as a <a href=\"/download/Raya-setup.exe\" download>direct installer</a> and for <a href=\"?os=linux\" data-os-pick=\"linux\">Linux</a>. macOS is coming soon.",
+    "dl.linuxMeta": "This is the .deb; there is also an <a href=\"/download/raya.x86_64.rpm\" download>.rpm</a>, an <a href=\"/download/Raya.AppImage\" download>AppImage</a> and the <a href=\"?os=windows\" data-os-pick=\"windows\">Windows version</a>. macOS is coming soon.",
+    "dl.macMeta": "Already out for <a href=\"?os=windows\" data-os-pick=\"windows\">Windows</a> and <a href=\"?os=linux\" data-os-pick=\"linux\">Linux</a>.",
     "ray.n0": "Pix at checkout",
     "ray.n1": "Fix the login",
     "ray.n2": "API types",
@@ -66,22 +24,52 @@ var STRINGS = {
     "ray.work": "working",
     "ray.wait": "waiting for you",
     "ray.done": "done",
-    "view.t0": "One agent leads. The others swim along.",
-    "view.p0": "On the canvas, drag a line from one agent to another. You talk to the lead, it splits the work and gets back only the final answers.",
-    "view.t1": "The cards move by themselves.",
-    "view.p1": "In lanes, each project is a board. A card changes column when its agent starts working, asks you something or finishes.",
-    "view.t2": "The real terminal, and what changed.",
-    "view.p2": "In tabs, you see each agent’s terminal with the files it changed right beside it.",
-    "st.title": "You only come up to the surface when you need to.",
-    "end.title": "Send out the first one."
+    "app.example": "Example project.",
+    "end.p": "Raya updates itself when a new version is out.",
+    "foot.privacy": "Privacy",
+    "foot.by": "Made by <a href=\"https://www.linkedin.com/in/matheus-figueiredo1207\" target=\"_blank\" rel=\"noopener\">Matheus Figueiredo</a>",
+    "meta.title": "Raya: run several coding agents in one light, fast app",
+    "meta.description": "Raya is a light, fast and free desktop app, built in Rust, that splits what you ask for into tasks and gives each one to a coding agent. For Windows, WSL and Linux. macOS is coming soon.",
+    "hero.title": "Run several coding agents in one light, fast app.",
+    "hero.sub": "Say what you need. Raya splits it into tasks, gives each one to an agent and calls you when one has a question.",
+    "light.title": "Built in Rust, with no Electron.",
+    "light.p": "<b>4 MB</b> to download on Windows. About <b>100 MB</b> of memory and under <b>1%</b> of one processor core when idle.",
+    "s0.t": "Say what you need",
+    "s0.p": "Type it or talk. Raya puts it on the project’s board, next to everything already in progress.",
+    "s1.t": "Answer what matters",
+    "s1.p": "Raya reads the code first and asks only what changes the result. Pick an answer or write your own.",
+    "s2.t": "Watch the plan move",
+    "s2.p": "Each task goes to one agent. If one of them finds something new, the plan changes only after your yes.",
+    "s3.t": "Step into any terminal",
+    "s3.p": "Every agent runs in a real terminal. The sidebar takes you from one project to another.",
+    "d1.t": "Just a terminal",
+    "d1.p": "One click opens it in the project’s folder. No task, no agent, no questions.",
+    "d2.t": "A small change",
+    "d2.p": "The Rasante skill agrees with you on what changes and how to prove it. One agent does the work and tests that behavior.",
+    "d3.t": "A big feature",
+    "d3.p": "The Mergulho skill interviews you, writes down the decisions and splits the work between agents. Nobody starts before you say so.",
+    "kit.title": "What every task gets",
+    "k.own.t": "A branch and folder of its own",
+    "k.own.p": "No agent touches another’s files. Your <code>.env</code> is copied over.",
+    "k.port.t": "A port of its own",
+    "k.port.p": "Two dev servers never fight over 3000.",
+    "k.voice.t": "Your voice stays with you",
+    "k.voice.p": "Speech becomes text on your computer. The audio never leaves it.",
+    "k.ship.t": "From diff to pull request",
+    "k.ship.p": "See what changed, open it in VS Code, merge into main or open the PR on GitHub or Azure DevOps.",
+    "k.back.t": "Picks up where it stopped",
+    "k.back.p": "Close Raya and open it again: each agent resumes its session.",
+    "k.agents.t": "The agents you already use",
+    "k.agents.p": "Claude Code, Codex, Antigravity, OpenCode and GitHub Copilot, with your own logins.",
+    "k.sys.t": "Windows, WSL and Linux",
+    "k.sys.p": "The same app on all of them. Projects inside WSL run at full speed, in the same window. macOS is coming soon.",
+    "k.priv.t": "No account, no telemetry",
+    "k.priv.p": "On its own, Raya only goes online to look for a new version.",
+    "end.title": "Raya is free and open source."
   },
   "pt": {
-    "meta.title": "Raya: um app leve e rápido para rodar vários agentes de código ao mesmo tempo",
-    "meta.description": "Raya é um app leve, rápido e grátis, feito em Rust, para rodar vários agentes de código ao mesmo tempo no Windows, WSL e Linux. Em breve para macOS.",
     "nav.skip": "Pular para o conteúdo",
-    "nav.label": "Principal",
     "lang.label": "Idioma",
-    "nav.how": "Como funciona",
     "nav.gh": "Código da Raya no GitHub",
     "cta.download": "Baixar para Windows",
     "cta.download.store": "Baixar na Microsoft Store",
@@ -91,48 +79,10 @@ var STRINGS = {
     "dl.cmd": "Ou pelo terminal:",
     "dl.copy": "Copiar",
     "dl.copied": "Copiado",
-    "app.modeLabel": "Telas do app",
-    "app.lanes": "Raias",
-    "app.tabs": "Abas",
-    "app.canvas": "Tela livre",
-    "app.example": "Projeto de exemplo.",
-    "st.t1": "Trabalhando",
-    "st.p1": "Cada agente tem branch, terminal e porta próprios. Um não mexe no arquivo do outro.",
-    "st.t2": "Esperando você",
-    "st.p2": "A Raya avisa, mesmo em segundo plano.",
-    "st.t3": "Pronto",
-    "st.p3": "Leia o diff, faça o merge ou abra o PR no GitHub ou no Azure DevOps.",
-    "why.title": "Windows, WSL e Linux. Em breve, macOS.",
-    "why.p1": "É o mesmo app em todos eles, com o terminal de verdade de cada sistema.",
-    "why.p2": "Projetos dentro do WSL rodam na velocidade máxima, ao lado dos que estão no Windows, na mesma janela.",
-    "why.p3": "Funciona com Claude Code, Codex, Antigravity, OpenCode e GitHub Copilot. Sem conta para criar, e seus logins continuam em cada programa.",
-    "how.title": "Da tarefa ao merge.",
-    "how.t1": "Crie a tarefa",
-    "how.p1": "A Raya abre uma branch e uma pasta só para ela, já com o seu <code>.env</code>.",
-    "how.t2": "Solte o agente",
-    "how.p2": "Ele ganha um terminal de verdade e uma porta própria. Escreva para ele ou fale: a voz vira texto no seu computador.",
-    "how.t3": "Comece outra",
-    "how.p3": "Enquanto um trabalha, comece a próxima. As ideias para depois esperam no Backlog.",
-    "how.t4": "Revise e junte",
-    "how.p4": "Veja o que mudou, abra no VS Code e então junte na main ou abra o PR.",
-    "how.d1": "raya/pagamento-pix",
-    "how.d3": "raya/corrigir-login",
-    "how.d4": "+121 −18, 3 arquivos",
-    "light.title": "Leve, instantânea, feita em Rust.",
-    "light.p": "O núcleo é em Rust, sem Electron. A Raya abre, responde e sai da frente, para a força do computador ficar com os agentes.",
-    "light.a": "para baixar no Windows",
-    "light.b": "de memória parada",
-    "light.c": "de um núcleo do processador, parada",
-    "end.p": "A Raya se atualiza sozinha quando sai versão nova.",
-    "foot.privacy": "Privacidade",
-    "foot.by": "Feito por <a href=\"https://www.linkedin.com/in/matheus-figueiredo1207\" target=\"_blank\" rel=\"noopener\">Matheus Figueiredo</a>",
-    "nav.app": "O app",
-    "hero.title": "Enquanto um agente trabalha, solte mais três.",
-    "hero.sub": "A Raya roda Claude Code, Codex e outros lado a lado em um app leve e rápido, feito em Rust, e te chama quando algum precisa de você.",
-    "dl.direct": "Grátis e de código aberto. Também na <a href=\"https://apps.microsoft.com/detail/9NC7S6DTB6CP\">Microsoft Store</a> e para <a href=\"?os=linux\" data-os-pick=\"linux\">Linux</a>. Em breve para macOS.",
-    "dl.direct.store": "Grátis e de código aberto. Também com <a href=\"/download/Raya-setup.exe\" download>instalador direto</a> e para <a href=\"?os=linux\" data-os-pick=\"linux\">Linux</a>. Em breve para macOS.",
-    "dl.linuxMeta": "Grátis e de código aberto. Este é o .deb; também tem <a href=\"/download/raya.x86_64.rpm\" download>.rpm</a>, <a href=\"/download/Raya.AppImage\" download>AppImage</a> e a <a href=\"?os=windows\" data-os-pick=\"windows\">versão para Windows</a>. Em breve para macOS.",
-    "dl.macMeta": "Grátis e de código aberto. Já disponível para <a href=\"?os=windows\" data-os-pick=\"windows\">Windows</a> e <a href=\"?os=linux\" data-os-pick=\"linux\">Linux</a>.",
+    "dl.direct": "Também na <a href=\"https://apps.microsoft.com/detail/9NC7S6DTB6CP\">Microsoft Store</a> e para <a href=\"?os=linux\" data-os-pick=\"linux\">Linux</a>. Em breve para macOS.",
+    "dl.direct.store": "Também com <a href=\"/download/Raya-setup.exe\" download>instalador direto</a> e para <a href=\"?os=linux\" data-os-pick=\"linux\">Linux</a>. Em breve para macOS.",
+    "dl.linuxMeta": "Este é o .deb; também tem <a href=\"/download/raya.x86_64.rpm\" download>.rpm</a>, <a href=\"/download/Raya.AppImage\" download>AppImage</a> e a <a href=\"?os=windows\" data-os-pick=\"windows\">versão para Windows</a>. Em breve para macOS.",
+    "dl.macMeta": "Já disponível para <a href=\"?os=windows\" data-os-pick=\"windows\">Windows</a> e <a href=\"?os=linux\" data-os-pick=\"linux\">Linux</a>.",
     "ray.n0": "Pix no checkout",
     "ray.n1": "Corrigir o login",
     "ray.n2": "Tipos da API",
@@ -140,14 +90,48 @@ var STRINGS = {
     "ray.work": "trabalhando",
     "ray.wait": "esperando você",
     "ray.done": "pronto",
-    "view.t0": "Um agente lidera. Os outros nadam junto.",
-    "view.p0": "Na tela livre, puxe uma linha de um agente para outro. Você conversa com o líder, ele divide o trabalho e recebe só as respostas finais.",
-    "view.t1": "Os cards andam sozinhos.",
-    "view.p1": "Nas raias, cada projeto é um quadro. O card muda de coluna quando o agente começa a trabalhar, pergunta algo ou termina.",
-    "view.t2": "O terminal de verdade, e o que mudou.",
-    "view.p2": "Nas abas, você vê o terminal de cada agente com os arquivos que ele mudou logo ao lado.",
-    "st.title": "Você só volta à superfície quando precisa.",
-    "end.title": "Solte o primeiro."
+    "app.example": "Projeto de exemplo.",
+    "end.p": "A Raya se atualiza sozinha quando sai versão nova.",
+    "foot.privacy": "Privacidade",
+    "foot.by": "Feito por <a href=\"https://www.linkedin.com/in/matheus-figueiredo1207\" target=\"_blank\" rel=\"noopener\">Matheus Figueiredo</a>",
+    "meta.title": "Raya: vários agentes de código em um app leve e rápido",
+    "meta.description": "Raya é um app leve, rápido e grátis, feito em Rust, que divide o seu pedido em tarefas e dá cada uma para um agente de código. Para Windows, WSL e Linux. Em breve para macOS.",
+    "hero.title": "Rode vários agentes de código em um app leve e rápido.",
+    "hero.sub": "Diga o que precisa. A Raya divide em tarefas, dá cada uma para um agente e te chama quando algum tem uma pergunta.",
+    "light.title": "Feita em Rust, sem Electron.",
+    "light.p": "<b>4 MB</b> para baixar no Windows. Cerca de <b>100 MB</b> de memória e menos de <b>1%</b> de um núcleo do processador com o app parado.",
+    "s0.t": "Diga o que precisa",
+    "s0.p": "Escreva ou fale. A Raya põe no quadro do projeto, ao lado do que já está em andamento.",
+    "s1.t": "Responda o que importa",
+    "s1.p": "A Raya lê o código antes e só pergunta o que muda o resultado. Escolha uma resposta ou escreva a sua.",
+    "s2.t": "Veja o plano andar",
+    "s2.p": "Cada tarefa vai para um agente. Se algum descobrir algo novo, o plano só muda depois do seu sim.",
+    "s3.t": "Entre em qualquer terminal",
+    "s3.p": "Todo agente roda em um terminal de verdade. A barra lateral te leva de um projeto a outro.",
+    "d1.t": "Só um terminal",
+    "d1.p": "Um clique abre na pasta do projeto. Sem tarefa, sem agente, sem perguntas.",
+    "d2.t": "Uma mudança pequena",
+    "d2.p": "A skill Rasante combina com você o que muda e como provar. Um agente só faz o trabalho e testa esse comportamento.",
+    "d3.t": "Uma feature grande",
+    "d3.p": "A skill Mergulho te entrevista, anota as decisões e divide o trabalho entre os agentes. Ninguém começa antes de você mandar.",
+    "kit.title": "O que toda tarefa ganha",
+    "k.own.t": "Branch e pasta próprias",
+    "k.own.p": "Um agente não mexe nos arquivos do outro. O seu <code>.env</code> já vai junto.",
+    "k.port.t": "Porta própria",
+    "k.port.p": "Dois servidores de desenvolvimento não brigam pela 3000.",
+    "k.voice.t": "Sua voz fica com você",
+    "k.voice.p": "A fala vira texto no seu computador. O áudio nunca sai dele.",
+    "k.ship.t": "Do diff ao pull request",
+    "k.ship.p": "Veja o que mudou, abra no VS Code, junte na main ou abra o PR no GitHub ou no Azure DevOps.",
+    "k.back.t": "Volta de onde parou",
+    "k.back.p": "Feche a Raya e abra de novo: cada agente retoma a sessão dele.",
+    "k.agents.t": "Os agentes que você já usa",
+    "k.agents.p": "Claude Code, Codex, Antigravity, OpenCode e GitHub Copilot, com os seus próprios logins.",
+    "k.sys.t": "Windows, WSL e Linux",
+    "k.sys.p": "O mesmo app em todos eles. Projetos no WSL rodam na velocidade máxima, na mesma janela. Em breve, macOS.",
+    "k.priv.t": "Sem conta e sem telemetria",
+    "k.priv.p": "Sozinha, a Raya só vai à internet para procurar versão nova.",
+    "end.title": "A Raya é grátis e de código aberto."
   }
 };
 
@@ -155,16 +139,73 @@ var STRINGS = {
    false: the other way around, for when the version in the Store is behind. */
 var STORE_FIRST = false;
 
+/* The app's four screens, drawn in HTML so that they are sharp at any size, follow the language and
+   cost no image download. d(en, pt) picks the text. */
+var MIC = '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+var SCREENS = [
+  function board(d) {
+    function card(title, sub, cls) { return '<div class="a-card ' + (cls || '') + '"><b>' + title + '</b><span>' + sub + '</span></div>'; }
+    function lane(name, cards) { return '<div class="a-lane"><h4>' + name + ' <span>' + cards.length + '</span></h4>' + cards.join('') + '</div>'; }
+    return '<div class="a-ask"><p data-type="' + d('Customers should be able to use a coupon at checkout and see the total drop', 'O cliente precisa usar um cupom no checkout e ver o total cair') + '"></p>' +
+      '<i class="a-btn">' + MIC + d('Talk', 'Falar') + '</i><i class="a-btn a-btn--2">Terminal</i></div>' +
+      '<div class="a-lanes">' +
+      lane('Backlog', [card(d('Export orders to CSV', 'Exportar pedidos em CSV'), 'Codex'), card(d('Pricing page', 'Página de preços'), 'Claude Code')]) +
+      lane(d('In progress', 'Em progresso'), [card(d('Gateway webhook', 'Webhook do gateway'), 'Codex'), card(d('API types', 'Tipos da API'), 'OpenCode')]) +
+      lane(d('Waiting for you', 'Esperando você'), [card(d('Fix the login loop', 'Corrigir o loop do login'), d('Does the token last 1h or 24h?', 'O token expira em 1h ou 24h?'), 'wait')]) +
+      lane('Review', [card(d('Free shipping over $50', 'Frete grátis acima de R$ 50'), 'Claude Code')]) + '</div>';
+  },
+  function questions(d) {
+    function q(ask, opts) {
+      return '<div class="a-q"><h4>' + ask + '</h4>' + opts.map(function (o, i) {
+        return '<p class="' + (i ? '' : 'on') + '"><i></i>' + o + (i ? '' : '<span>' + d('Recommended', 'Recomendado') + '</span>') + '</p>';
+      }).join('') + '<p><i></i><u>' + d('Write another answer', 'Escrever outra resposta') + '</u></p></div>';
+    }
+    return '<h3>' + d('2 questions', '2 perguntas') + '</h3>' +
+      q(d('Shipping is only calculated at the end. Does the discount cover it?', 'O frete só é calculado no fim. O desconto pega o frete?'), [d('Products only', 'Só os produtos'), d('Products and shipping', 'Produtos e frete')]) +
+      q(d('Ana applies a coupon at 11:58 pm and pays at 12:03 am. It expired at midnight. How much does she pay?', 'A Ana aplica um cupom às 23h58 e paga à 0h03. Ele venceu à meia-noite. Quanto ela paga?'), [d('Full price, with a notice', 'Preço cheio, com aviso'), d('The discounted price', 'Com desconto')]) +
+      '<i class="a-btn">' + d('Build the plan', 'Montar o plano') + '</i>';
+  },
+  function plan(d) {
+    function node(x, y, title, sub, cls) { return '<div class="a-card a-node ' + (cls || '') + '" style="left:' + x + '%;top:' + y + '%"><b>' + title + '</b><span>' + sub + '</span></div>'; }
+    return '<div class="a-map"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M20 22H80M33.5 22V78H50"/></svg>' +
+      node(0, 0, d('Apply a coupon and see the total drop', 'Aplicar um cupom e ver o total cair'), d('In main', 'Na main')) +
+      node(35.5, 0, d('Refuse a coupon that isn’t valid', 'Recusar cupom que não vale'), d('Waiting for you', 'Esperando você'), 'wait now') +
+      node(71, 0, d('Show the discount in the summary', 'Mostrar o desconto no resumo'), d('Queued', 'Na fila')) +
+      node(0, 56, d('Import coupons from a spreadsheet', 'Cadastrar cupons por planilha'), d('Codex, working', 'Codex, trabalhando')) +
+      node(35.5, 56, d('Discount in the order email', 'Desconto no e-mail do pedido'), d('OpenCode, working', 'OpenCode, trabalhando')) + '</div>' +
+      '<div class="a-reply"><h4>' + d('The gateway locks the amount when the charge is created. Can I create it only when the customer confirms?', 'O gateway trava o valor quando a cobrança é criada. Posso criar só quando o cliente confirmar?') + '</h4>' +
+      '<i class="a-btn">' + d('Answer', 'Responder') + '</i><i class="a-btn a-btn--2">' + d('Open terminal', 'Abrir terminal') + '</i></div>';
+  },
+  function terminals(d) {
+    function pane(title, agent, lines, cls) { return '<div class="a-pane ' + (cls || '') + '"><h4>' + title + '<span>' + agent + '</span></h4><pre>' + lines.join('\n') + '\n<s></s></pre></div>'; }
+    function ed(a, b) { return ' <em>+' + a + '</em> <q>-' + b + '</q>'; }
+    var read = d('Reading ', 'Lendo '), edit = d('Editing ', 'Editando '), run = d('Running ', 'Rodando ');
+    return '<div class="a-panes">' +
+      pane(d('Refuse coupon', 'Recusar cupom'), 'Claude Code', [read + 'PaymentStep.tsx', edit + 'PaymentStep.tsx' + ed(41, 6), run + 'npm test -- coupons', '<span>' + d('9 tests passed', '9 testes passaram') + '</span>', read + 'src/api/gateway.ts', '', d('The gateway locks the amount when the charge is created. Can I create it only when the customer confirms?', 'O gateway trava o valor quando a cobrança é criada. Posso criar só quando o cliente confirmar?')], 'now') +
+      pane(d('Order email', 'E-mail do pedido'), 'OpenCode', [read + 'emails/order.tsx', edit + 'emails/order.tsx' + ed(18, 2), run + 'npm test -- emails']) + '</div>';
+  }
+];
+
+/* The window around a screen: the same top bar and sidebar on all four. */
+function appWindow(i, lang) {
+  function d(en, pt) { return lang === 'pt' ? pt : en; }
+  function item(t, cls) { return '<p class="' + (cls || '') + '">' + t + '</p>'; }
+  var where = i ? d('Coupons at checkout', 'Cupons no checkout') : '';
+  return '<div class="a-bar"><svg class="ray" viewBox="0 0 64 64"><use href="#ray"/></svg><b>shop-web</b>' + (where ? '<span>/</span><b>' + where + '</b>' : '') + '</div>' +
+    '<div class="a-side"><h4>shop-web</h4>' + (i ? item(d('Coupons at checkout', 'Cupons no checkout'), 'on') : '') + item(d('Fix the login loop', 'Corrigir o loop do login'), 'wait') + item(d('Gateway webhook', 'Webhook do gateway')) +
+    '<h4>docs-site</h4>' + item(d('Install guide', 'Guia de instalação')) + item('Terminal') + '<h4>mobile-api</h4>' + item(d('Rate limit', 'Limite de requisições')) + '</div>' +
+    '<div class="a-main a-' + SCREENS[i].name + '">' + SCREENS[i](d) + '</div>';
+}
+
 (function () {
   var KEY = 'raya-lang';
   var root = document.documentElement;
-  var all = function (s) { return Array.prototype.slice.call(document.querySelectorAll(s)); };
+  var all = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
   var reduce = matchMedia('(prefers-reduced-motion: reduce)');
   var lang = 'en';
   var os = 'windows';
   var view = 0;
-  var retag = function () {};
-  var VIEWS = ['view.t0', 'view.t1', 'view.t2'];
+  var typing = 0;
 
   function param(name, allowed) {
     var v = new URLSearchParams(location.search).get(name);
@@ -206,36 +247,58 @@ var STORE_FIRST = false;
     all('[data-i18n-aria]').forEach(function (el) { el.setAttribute('aria-label', text(el.getAttribute('data-i18n-aria'))); });
     all('[data-i18n-content]').forEach(function (el) { el.setAttribute('content', text(el.getAttribute('data-i18n-content'))); });
     all('[data-lang]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-lang') === lang)); });
-    shots();
-    retag();
+    screen(0);
   }
 
-  /* The app's screens: each one is downloaded when it is first shown. */
-  var imgs = all('.frame img[data-shot]');
-  var tabs = all('.tabs button');
-  var views = all('.views > div');
-
-  function shots() {
-    imgs.forEach(function (img, i) {
-      var src = 'assets/app/' + img.getAttribute('data-shot') + '-' + lang + '.webp';
-      if ((i === view || img.hasAttribute('src')) && img.getAttribute('src') !== src) img.src = src;
-      img.alt = text(VIEWS[i]);
-    });
+  /* Draws the current screen. Going forward moves closer (board, plan, terminal); going back moves away. */
+  function screen(dir) {
+    var win = document.querySelector('.win');
+    win.innerHTML = appWindow(view, lang);
+    win.setAttribute('aria-label', text('s' + view + '.t'));
+    if (dir) win.querySelector('.a-main').classList.add(dir > 0 ? 'closer' : 'away');
+    var ask = win.querySelector('[data-type]');
+    clearInterval(typing);
+    if (!ask) return;
+    var words = ask.getAttribute('data-type');
+    var n = 0;
+    ask.textContent = words;
+    if (!dir || reduce.matches) return;
+    typing = setInterval(function () {
+      ask.textContent = words.slice(0, n += 2);
+      if (n >= words.length) clearInterval(typing);
+    }, 40);
   }
 
-  function show(i) {
-    if (i === view) return;
-    var from = view;
-    view = i;
-    shots();
-    views.forEach(function (v, j) { v.className = j === i ? 'on' : ''; });
-    tabs.forEach(function (b, j) { b.setAttribute('aria-selected', String(j === i)); b.tabIndex = j === i ? 0 : -1; });
-    document.getElementById('shots').setAttribute('aria-labelledby', 't' + i);
-    var ready = imgs[i].decode ? imgs[i].decode().catch(function () {}) : Promise.resolve();
-    ready.then(function () {
-      if (view !== i) return;
-      imgs.forEach(function (img, j) { img.className = j === i ? 'on' : j === from ? 'was' : ''; });
-    });
+  /* The step in the middle of the reading area decides the screen, and the ray swims to it. */
+  function tour() {
+    var steps = all('.step');
+    var guide = document.querySelector('.guide');
+    var narrow = matchMedia('(max-width: 900px)');
+    var seen;
+    function go(i) {
+      guide.style.transform = 'translateY(' + steps[i].querySelector('h2').offsetTop + 'px)';
+      if (i === view) return;
+      var dir = i - view;
+      view = i;
+      screen(dir);
+    }
+    function watch() {
+      if (seen) seen.disconnect();
+      // On a phone the window covers the top half of the screen.
+      seen = new IntersectionObserver(function (entries) {
+        entries.forEach(function (e) { if (e.isIntersecting) go(steps.indexOf(e.target)); });
+      }, { rootMargin: narrow.matches ? '-74% 0px -25% 0px' : '-50% 0px -49% 0px' });
+      steps.forEach(function (s) { seen.observe(s); });
+      go(view);
+    }
+    if (!('IntersectionObserver' in window)) return;
+    watch();
+    if (narrow.addEventListener) narrow.addEventListener('change', watch);
+    window.addEventListener('resize', function () { go(view); });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { go(view); });
+    // The water only moves while it is on the screen.
+    var hero = document.querySelector('.hero');
+    new IntersectionObserver(function (e) { hero.classList.toggle('still', !e[e.length - 1].isIntersecting); }).observe(hero);
   }
 
   function init() {
@@ -243,16 +306,7 @@ var STORE_FIRST = false;
     os = pickOs();
     if (STORE_FIRST) all('[data-store-href]').forEach(function (a) { a.href = a.getAttribute('data-store-href'); a.removeAttribute('download'); });
     apply();
-    tabs.forEach(function (b, i) {
-      b.addEventListener('click', function () { show(i); });
-      b.addEventListener('keydown', function (e) {
-        var d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-        if (!d) return;
-        var n = (i + d + tabs.length) % tabs.length;
-        show(n);
-        tabs[n].focus();
-      });
-    });
+    tour();
     document.addEventListener('click', function (e) {
       var pick = e.target.closest('[data-os-pick]');
       if (pick) {
@@ -283,116 +337,6 @@ var STORE_FIRST = false;
         apply();
       });
     });
-    sea();
-  }
-
-  /* The rays: four agents crossing the sea above the title, each with its task and a trail of light.
-     Aqua is working, amber waits for you, white is done. */
-  function sea() {
-    var canvas = document.querySelector('.sea');
-    var g = canvas.getContext && canvas.getContext('2d');
-    if (!g || !window.Path2D) return;
-    var hero = document.querySelector('.hero');
-    var intro = document.querySelector('.intro');
-    var W = 0, H = 0, deep = 0, k = 1;
-    var rays = [
-      { s: 'work', c: '95,240,224', y: .62, z: 1.25, o: .59 },
-      { s: 'wait', c: '255,196,107', y: .9, z: 1, o: .34 },
-      { s: 'done', c: '235,255,252', y: .12, z: .8, o: .09 },
-      { s: 'work', c: '95,240,224', y: .3, z: .95, o: .84 }
-    ];
-    // One pace for all, a quarter of the way apart, so that no name ever crosses another ray;
-    // each one only drifts a little ahead and back.
-    var PACE = .012;
-    var box = document.querySelector('.tags');
-    box.innerHTML = rays.map(function () { return '<div><b></b><span></span></div>'; }).join('');
-    var tags = all('.tags > div');
-    retag = function () {
-      tags.forEach(function (el, i) {
-        el.firstChild.textContent = text('ray.n' + i);
-        el.lastChild.textContent = text('ray.' + rays[i].s);
-      });
-    };
-    retag();
-    var body = new Path2D('M32 12C42 17 53 24 59 33C50 35 41 39 32 47C23 39 14 35 5 33C11 24 22 17 32 12Z');
-    function dot(x, y, r) { g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.fill(); }
-    function at(r, t) {
-      var u = ((r.o + t * PACE + Math.sin(t * .3 + r.o * 40) * .01) % 1 + 1) % 1;
-      return [(u * 1.3 - .15) * W, 110 + r.y * Math.max(60, deep - 230) + Math.sin(u * 9 + r.o * 20) * Math.min(34, deep * .06)];
-    }
-
-    function draw(t) {
-      g.clearRect(0, 0, W, H);
-      rays.forEach(function (r, i) {
-        var n = W < 760 ? 70 : 150, step = 5.6 / (1.3 * W * PACE);
-        for (var j = n; j > 0; j--) {
-          var p = at(r, t - j * step);
-          if (at(r, t)[0] < p[0]) continue; // it came round again: no trail across the screen
-          var f = 1 - j / n, wide = (1 - f) * 46 * r.z * k;
-          for (var m = -1; m <= 1; m++) {
-            var w = Math.sin(j * 1.7 + m * 2 + i) * wide * .5 + m * wide * .6;
-            g.fillStyle = 'rgba(' + r.c + ',' + f * f * (m ? .42 : .8) * (.6 + .4 * Math.sin(j * 2.3 + t * 2)) + ')';
-            dot(p[0], p[1] + w, (.7 + f * 2.6) * r.z * k);
-          }
-        }
-        var q = at(r, t), next = at(r, t + .1), s = 1.7 * r.z * k;
-        g.save();
-        g.translate(q[0], q[1]);
-        g.rotate(Math.atan2(next[1] - q[1], Math.max(next[0] - q[0], .01)) + Math.PI / 2);
-        g.scale(s * (1 + Math.sin(t * 2.4 + i * 2) * .1), s);
-        g.translate(-32, -30);
-        g.strokeStyle = g.fillStyle = 'rgb(' + r.c + ')';
-        g.lineWidth = 2.4;
-        g.lineCap = 'round';
-        g.beginPath();
-        g.moveTo(32, 45);
-        g.quadraticCurveTo(32 + Math.sin(t * 2 + i) * 5, 56, 32 + Math.sin(t * 2 + i - 1) * 9, 70);
-        g.stroke();
-        g.fill(body);
-        // The eyes, as in the logo.
-        g.strokeStyle = '#041a2b';
-        g.lineWidth = 4;
-        g.beginPath();
-        g.moveTo(28, 23); g.lineTo(28, 28);
-        g.moveTo(36, 23); g.lineTo(36, 28);
-        g.stroke();
-        g.restore();
-        tags[i].style.transform = 'translate(' + (q[0] - 30) + 'px,' + (q[1] + 62 * r.z * k) + 'px)';
-      });
-    }
-
-    var clock = 8, last = 0, frame = 0, seen = true;
-    function loop(now) {
-      frame = requestAnimationFrame(loop);
-      if (now - last < 30) return; // about 30 frames a second is enough for this pace
-      clock += Math.min(.1, (now - last) / 1000);
-      last = now;
-      draw(clock);
-    }
-    function run() {
-      cancelAnimationFrame(frame);
-      if (seen && !document.hidden && !reduce.matches) frame = requestAnimationFrame(loop);
-      else draw(clock);
-    }
-    function size() {
-      var d = Math.min(window.devicePixelRatio || 1, 2);
-      W = hero.clientWidth;
-      H = hero.clientHeight;
-      deep = intro.offsetTop + intro.querySelector('h1').offsetTop;
-      k = W < 760 ? .62 : 1;
-      canvas.width = W * d;
-      canvas.height = H * d;
-      g.setTransform(d, 0, 0, d, 0, 0);
-      draw(clock);
-    }
-    size();
-    window.addEventListener('resize', size);
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(size);
-    if ('ResizeObserver' in window) new ResizeObserver(size).observe(intro);
-    if ('IntersectionObserver' in window) new IntersectionObserver(function (e) { seen = e[e.length - 1].isIntersecting; run(); }).observe(canvas);
-    document.addEventListener('visibilitychange', run);
-    if (reduce.addEventListener) reduce.addEventListener('change', run);
-    run();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
