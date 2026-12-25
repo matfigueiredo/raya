@@ -102,7 +102,8 @@ pub struct Plan {
     /// What the user asked, in their own words.
     pub ask: String,
     pub skill: Skill,
-    /// "pt" or "en": the language the agent talks to the user in.
+    /// "pt" or "en": the window's language, for the skill's text. The agent writes in the
+    /// language of the request, and in this one only when the request shows none.
     pub lang: String,
     /// The agent the new tasks get unless the user picks another.
     pub agent: Agent,
@@ -136,12 +137,41 @@ pub struct Plan {
     /// A new list of tasks for a plan already running: applied only when the user says so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposal: Option<Vec<PlanTask>>,
-    /// The user's own notes.
+    /// What the user wrote besides the request: for the agents, or only for themselves.
     #[serde(default)]
+    pub context: Vec<Note>,
+    /// 0.9.0 kept a single private note here (see `tidy`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub notes: String,
     /// The tasks whose agent already ran `raya plan`: it got past its own first screens.
     #[serde(default)]
     pub heard: Vec<String>,
+    /// Started in a terminal that already had a name: the agent does not change it.
+    #[serde(default)]
+    pub named: bool,
+}
+
+/// One note of the user: words, files, or both.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Note {
+    pub id: String,
+    pub text: String,
+    /// Paths as the project's programs see them.
+    pub files: Vec<String>,
+    /// Only for the user: no agent gets it.
+    pub private: bool,
+}
+
+impl Note {
+    fn say(&self) -> String {
+        let mut out: Vec<String> = Vec::new();
+        if !self.text.trim().is_empty() {
+            out.push(self.text.trim().to_string());
+        }
+        out.extend(self.files.iter().map(|f| format!("File: {f}")));
+        out.join("\n  ")
+    }
 }
 
 /// A question that was missing from an interview: asked in the project's next plans.
@@ -275,13 +305,14 @@ impl Plan {
     pub fn unheard(&self, task_id: &str) -> bool {
         self.has(task_id) && !self.heard.iter().any(|t| t == task_id)
     }
+
     pub fn has(&self, task_id: &str) -> bool {
         self.lead == task_id || self.task_of(task_id).is_some()
     }
 
     fn set_title(&mut self, title: &str) {
         let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
-        if !title.is_empty() {
+        if !title.is_empty() && !self.named {
             self.title = title;
         }
     }
@@ -550,6 +581,37 @@ impl Plan {
         }
     }
 
+    /// A plan saved by 0.9.0: its note becomes one of the user's own.
+    pub fn tidy(&mut self) {
+        let text = std::mem::take(&mut self.notes);
+        self.keep_note("n0".into(), &text, vec![]);
+    }
+
+    /// Keeps a note, for the user only until it is sent. False when there is nothing in it.
+    pub fn keep_note(&mut self, id: String, text: &str, files: Vec<String>) -> bool {
+        let note = Note { id, text: text.trim().to_string(), files: clean(files), private: true };
+        let any = !note.text.is_empty() || !note.files.is_empty();
+        if any {
+            self.context.push(note);
+        }
+        any
+    }
+
+    /// Gives a note to the agents. Returns the message for whoever is on the plan now; the
+    /// others read it in `raya plan guide`.
+    pub fn send_note(&mut self, id: &str) -> Option<String> {
+        let note = self.context.iter_mut().find(|n| n.id == id && n.private)?;
+        note.private = false;
+        let said = note.say();
+        let then = match (self.phase, self.skill) {
+            (Phase::Running, _) => "If it matters to what you are doing, take it in; otherwise go on.",
+            (Phase::Ready, Skill::Rasante) => "Take it in. If it changes what was agreed, show the agreement again with `raya plan agree`.",
+            (Phase::Ready, Skill::Mergulho) => "Take it in. If it changes the tasks, show the whole list again with `raya plan tasks`.",
+            (Phase::Talking, _) => "Take it in. If it changes the questions on screen, ask the round again with `raya plan ask`.",
+        };
+        Some(format!("[Raya] The user adds context to the plan:\n{said}\n\n{then}"))
+    }
+
     /// The tasks as the agent wrote them, without what Raya keeps for itself.
     fn brief(&self) -> Vec<serde_json::Value> {
         self.tasks
@@ -567,7 +629,7 @@ impl Plan {
         // A worker of a big plan follows Rasante from step 3: the agreement is already made.
         out.push(method.text(if worker { Skill::Rasante } else { self.skill }, en).trim().to_string());
         out.push("---\n\n# How this works in Raya".into());
-        out.push(format!("Talk to the user in {}. Everything you write in the JSON is read by them, on a screen: plain words, short, no file dumps.", if en { "English" } else { "Brazilian Portuguese" }));
+        out.push(format!("Write to the user in the language of their own request, under \"The user asked\" below, even though this guide and Raya's messages may be in another one. That goes for every text in the JSON and for the final report. Only if the request does not show a language, use {}.\n\nEverything you write in the JSON is read by them, on a screen: plain words, short, no file dumps.", if en { "English" } else { "Brazilian Portuguese" }));
         if worker {
             out.push("You have one task of a bigger plan, and the user already agreed to it: skip steps 1's questions and step 2 of the skill, and start from step 3. Commit your work in your branch when it is proven; the user merges it.".into());
             out.push(FOUND_HELP.into());
@@ -584,6 +646,10 @@ impl Plan {
         }
         out.push(STDIN_HELP.into());
         out.push(format!("# This plan\n\nThe user asked:\n{}", self.ask));
+        let list: Vec<String> = self.context.iter().filter(|n| !n.private).map(Note::say).collect();
+        if !list.is_empty() {
+            out.push(format!("Context the user gave (read the files that matter to your part):\n{}", bullets(&list)));
+        }
         let decided: Vec<String> = self.questions.iter().filter_map(|q| q.answer.as_ref().map(|a| format!("{} → {a}", q.text))).collect();
         if !decided.is_empty() {
             out.push(format!("Already decided:\n{}", bullets(&decided)));
@@ -784,6 +850,40 @@ mod tests {
         list.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
     }
     #[test]
+    fn context_reaches_who_is_on_it_and_who_comes_later() {
+        let mut p = plan(Skill::Mergulho);
+        p.notes = "de antes".into();
+        p.tidy();
+        assert!(!p.keep_note("n9".into(), "  ", vec![" ".into()]));
+        assert!(p.keep_note("n1".into(), " Só no Pix ", vec!["/home/me/tela.png".into()]));
+        assert!(!p.guide("lead", &Methods::default(), &[]).contains("Só no Pix"), "a note is the user's own until sent");
+        let said = p.send_note("n1").unwrap();
+        assert!(p.send_note("n1").is_none(), "sent once");
+        assert!(said.contains("Só no Pix") && said.contains("File: /home/me/tela.png") && said.contains("raya plan ask"));
+        assert!(p.notes.is_empty() && p.context[0].private);
+        p.receive("lead", "tasks", TASKS).unwrap();
+        p.tasks[0].task_id = Some("ta".into());
+        for who in ["lead", "ta"] {
+            let guide = p.guide(who, &Methods::default(), &[]);
+            assert!(guide.contains("Só no Pix") && guide.contains("/home/me/tela.png") && !guide.contains("de antes"));
+        }
+        p.context.clear();
+        assert!(!p.guide("ta", &Methods::default(), &[]).contains("Só no Pix"));
+    }
+
+    #[test]
+    fn a_terminal_that_had_a_name_keeps_it() {
+        let agree = r#"{"title":"Outro nome","change":"x","proofs":["y"]}"#;
+        let mut p = plan(Skill::Rasante);
+        p.named = true;
+        p.receive("lead", "agree", agree).unwrap();
+        assert_eq!((p.title.as_str(), p.phase), ("Cupom", Phase::Ready));
+        p.named = false;
+        p.receive("lead", "agree", agree).unwrap();
+        assert_eq!(p.title, "Outro nome");
+    }
+
+    #[test]
     fn an_agent_is_unheard_until_it_runs_a_plan_command() {
         let mut p = plan(Skill::Mergulho);
         assert!(p.unheard("lead") && !p.unheard("another task"));
@@ -888,6 +988,8 @@ mod tests {
         p.tasks[1].task_id = Some("tb".into());
         let worker = p.guide("tb", &Methods::default(), &kept);
         assert!(worker.contains("# Rasante") && worker.contains("raya plan found") && !worker.contains("raya plan tasks <<") && worker.contains("vencido: avisa"));
+        // The agent answers in the request's language, not the window's.
+        assert!(worker.contains("in the language of their own request") && worker.contains("The user asked:\nquero cupom"));
         // A skill the user rewrote is the one the agent gets; Raya's own text is not kept twice.
         let mut mine = Methods::default();
         mine.set(Skill::Mergulho, "# Meu jeito");

@@ -4,7 +4,7 @@
   import { cubicOut } from "svelte/easing";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { ask } from "@tauri-apps/plugin-dialog";
+  import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { Channel } from "@tauri-apps/api/core";
   import { Recorder, MAX_SECONDS } from "./lib/voice.svelte";
@@ -15,7 +15,7 @@
   import DiffModal from "./lib/DiffModal.svelte";
   import SettingsDialog from "./lib/SettingsDialog.svelte";
   import CommandPalette, { type PaletteItem } from "./lib/CommandPalette.svelte";
-  import { api, agentLabel, baseName, errorText, hasGit, isMulti, locationLabel, shellPath, type ClaudeUsage, type Column, type FileChange, type LinkView, type MdFile, type Plan, type PlanStep, type Project, type Status, type Task } from "./lib/api";
+  import { api, agentLabel, baseName, errorText, hasGit, insidePath, isMulti, locationLabel, shellPath, type ClaudeUsage, type Column, type FileChange, type LinkView, type MdFile, type Plan, type PlanStep, type Project, type Status, type Task } from "./lib/api";
   import { settings } from "./lib/settings.svelte";
   import { isPreview } from "./lib/env";
   import { i18n, t, listOf, taskName } from "./lib/i18n.svelte";
@@ -109,7 +109,7 @@
       const audio = await recorder.stop();
       const text = await api.voiceTranscribe(audio, i18n.lang, settings.voice_language);
       if (!text.trim()) say(t("voice.nothing"));
-      else if (voice.target === ASK) boardText = boardText.trim() ? `${boardText.trimEnd()} ${text.trim()}` : text.trim();
+      else if (voice.target === ASK) setAsk(startTask?.id, joined(asked(startTask?.id), text.trim()));
       else if (voice.target === PLAN) planSink?.(text.trim());
       else if (voice.target && tabs.some((tb) => tb.id === voice.target)) {
         window.dispatchEvent(new CustomEvent("raya:paste", { detail: { id: voice.target, text } }));
@@ -711,17 +711,67 @@
   // ---------- Plans: a request becomes questions, then tasks, each with its agent ----------
   let plans = $state<Plan[]>([]);
   /** In the board's place: choosing the skill for what was written, or one plan. */
-  let planScreen = $state<"start" | { plan: string } | null>(null);
-  let openPlan = $derived(planScreen && planScreen !== "start" ? (plans.find((p) => p.id === (planScreen as { plan: string }).plan) ?? null) : null);
+  let planScreen = $state<{ start: string | null; from?: string } | { plan: string; from?: string } | null>(null);
+  let openPlan = $derived(planScreen && "plan" in planScreen ? (plans.find((p) => p.id === (planScreen as { plan: string }).plan) ?? null) : null);
+  let starting = $derived(!!planScreen && "start" in planScreen);
+  /** The task whose terminal gets the plan being written; none: the plan opens a terminal. */
+  let startTask = $derived(planScreen && "start" in planScreen && planScreen.start ? (tasks.find((tk) => tk.id === (planScreen as { start: string }).start) ?? null) : null);
+  /** The task on screen, as its terminal or as its plan: the switch beside its name. */
+  let hereTask = $derived(mode === "tabs" ? selectedTask : (startTask ?? tasks.find((tk) => tk.id === (planScreen?.from ?? openPlan?.lead)) ?? null));
+  /** What is being written to start a plan in each terminal. */
+  let taskAsks = $state<Record<string, string>>({});
+  const asked = (id?: string) => (id ? (taskAsks[id] ?? "") : boardText);
+  function setAsk(id: string | undefined, text: string) {
+    if (id) taskAsks[id] = text;
+    else boardText = text;
+  }
+  const joined = (a: string, b: string) => (a.trim() ? `${a.trimEnd()} ${b}` : b);
   let leads = $derived(new Map(plans.map((p) => [p.lead, p])));
   /** The plan of the task in the terminals: the way back to it. */
   let taskPlan = $derived(selectedTask ? (plans.find((p) => p.lead === selectedTask!.id || p.tasks.some((x) => x.task_id === selectedTask!.id)) ?? null) : null);
+  let herePlan = $derived(mode === "tabs" ? taskPlan : openPlan);
   const talkState = $derived({ phase: voice.phase, seconds: recorder.seconds, percent: voice.total ? Math.round((voice.got / voice.total) * 100) : 0 });
 
-  function showPlan(p: Plan) {
+  function showPlan(p: Plan, from?: string) {
     boardProjectId = p.project_id;
-    planScreen = { plan: p.id };
+    planScreen = { plan: p.id, from };
     setMode("board");
+  }
+  /** The other side of a terminal: its plan, or the place to ask for one. */
+  function toPlan() {
+    if (mode !== "tabs") return;
+    if (taskPlan) return showPlan(taskPlan, selectedTask?.id);
+    if (!selectedProject) return;
+    boardProjectId = selectedProject.id;
+    // A task without an agent cannot lead a plan: the plan gets a terminal of its own.
+    const leads = selectedTask && !selectedTask.draft && selectedTask.agent !== "shell";
+    planScreen = { start: leads ? selectedTask!.id : null, from: selectedTask?.id };
+    setMode("board");
+  }
+  function toTerminal() {
+    if (hereTask) openTask(hereTask);
+  }
+  /** A plan led by the agent of a terminal that is already there. */
+  async function attachPlan(task: Task, skill: Plan["skill"]) {
+    openTask(task, true);
+    await follow(await api.planAttach(task.id, asked(task.id), skill, i18n.lang));
+    delete taskAsks[task.id];
+    const p = plans.find((x) => x.lead === task.id);
+    if (p) showPlan(p);
+  }
+  /** Files for a plan's context, as its agents name them. */
+  async function pickFiles(projectId: string): Promise<string[]> {
+    const loc = projects.find((p) => p.id === projectId)?.location;
+    if (isPreview) return ["/home/dev/shop-web/docs/cupons.md"];
+    const got = await openDialog({ multiple: true, title: t("note.attach") }).catch(() => null);
+    return loc && got ? (Array.isArray(got) ? got : [got]).map((p) => insidePath(p, loc)) : [];
+  }
+  /** One of the user's own skills, in a terminal that is already there: the message is left in it. */
+  function askThere(task: Task, text: string) {
+    delete taskAsks[task.id];
+    openTask(task);
+    const tab = tabs.find((tb) => tb.kind === "agent" && tb.taskId === task.id && tb.alive);
+    if (tab) window.dispatchEvent(new CustomEvent("raya:paste", { detail: { id: tab.id, text } }));
   }
   /** A task picked anywhere: the plan it leads, while there is something to see there, or its
    *  terminal. */
@@ -1454,7 +1504,7 @@
         if (view === "start") {
           boardText = tasks[0].prompt;
           setMode("board");
-          return (planScreen = "start");
+          return (planScreen = { start: null });
         }
         if (view?.startsWith("plan") && plans[0]) return showPlan(plans[0]);
         if (view === "multi-new") return newTask(projects[0]);
@@ -1565,6 +1615,12 @@
           if (ev.payload.type !== "drop" || document.querySelector('.backdrop [role="dialog"]')) return;
           const { paths, position } = ev.payload;
           const el = document.elementFromPoint(position.x / devicePixelRatio, position.y / devicePixelRatio);
+          const field = el?.closest?.("[data-drop-files]");
+          if (field && openPlan) {
+            const loc = projects.find((p) => p.id === openPlan!.project_id)?.location;
+            if (loc) field.dispatchEvent(new CustomEvent("raya:files", { detail: paths.map((p) => insidePath(p, loc)) }));
+            return;
+          }
           const id = el?.closest?.(".pane")?.getAttribute("data-tab");
           const tab = tabs.find((tb) => tb.id === id);
           const project = projects.find((p) => p.id === tab?.projectId);
@@ -1678,16 +1734,19 @@
       <button class="brand" onclick={() => showBoard(hereProject)}>{@render logo(20)}Raya</button>
       {#if hereProject}
         <button class="crumb" aria-current={mode === "board" && !planScreen ? "page" : undefined} use:tip={mode === "tabs" ? `${t("where.toBoard")} · Ctrl+Shift+L` : ""} onclick={() => showBoard(hereProject)}>{hereProject.name}</button>
-        {#if mode === "tabs"}
-          {#if taskPlan}
+        {#if mode === "tabs" || starting || openPlan}
+          {#if mode === "tabs" && taskPlan && taskPlan.lead !== selectedTask?.id}
             <span class="crumb-sep" aria-hidden="true">/</span>
-            <button class="crumb" onclick={() => showPlan(taskPlan!)}>{taskPlan.lead === selectedTask?.id ? t("plan.crumb") : taskPlan.title}</button>
+            <button class="crumb" onclick={() => showPlan(taskPlan!, selectedTask?.id)}>{taskPlan.title}</button>
           {/if}
           <span class="crumb-sep" aria-hidden="true">/</span>
-          <span class="crumb" aria-current="page">{selectedTask ? taskName(selectedTask) : t("where.terminals")}</span>
-        {:else if planScreen === "start" || openPlan}
-          <span class="crumb-sep" aria-hidden="true">/</span>
-          <span class="crumb" aria-current="page">{openPlan?.title ?? t("plan.new")}</span>
+          <span class="crumb" aria-current="page">{mode === "tabs" ? (selectedTask ? taskName(selectedTask) : t("where.terminals")) : (openPlan?.title ?? (startTask ? taskName(startTask) : t("plan.new")))}</span>
+          {#if hereTask ? !hereTask.draft : mode === "tabs" && selectedProject}
+            <span class="ways" role="group" aria-label={t("where.ways")}>
+              <button aria-pressed={mode === "tabs"} onclick={toTerminal}>{t("ask.terminal")}</button>
+              <button aria-pressed={mode !== "tabs"} class:waits={!!herePlan && waitsUser(herePlan)} onclick={toPlan}>{t("plan.crumb")}</button>
+            </span>
+          {/if}
         {/if}
       {/if}
     </nav>
@@ -1809,7 +1868,7 @@
                 {#each projectTasks as task (task.id)}
                   {@const st = statusOf(task.id)}
                   {@const line = leads.has(task.id) ? brief(leads.get(task.id)!, project.base_branch) : null}
-                  <div class="task" class:selected={mode === "tabs" ? task.id === selectedTaskId : task.id === openPlan?.lead} in:fly={{ x: -8, duration: d(200), easing: cubicOut }}>
+                  <div class="task" class:selected={mode === "tabs" ? task.id === selectedTaskId : task.id === hereTask?.id} in:fly={{ x: -8, duration: d(200), easing: cubicOut }}>
                     {#if renaming?.id === task.id}
                     <div class="task-main">
                       <span class="dot {st}"></span>
@@ -1910,11 +1969,20 @@
     <main class="center" class:lanes={onBoard}>
       {#if onBoard && boardProject}
         <div class="lanes-area">
-          {#if planScreen === "start"}
+          {#if starting}
             {#await import("./lib/plan/Start.svelte") then { default: Start }}
               {@const project = boardProject}
-              {#key project.id}
-                <Start {project} bind:text={boardText} talk={talkState} onTalk={toggleVoice} onPlan={(skill, agent) => newPlan(project, skill, agent)} onTask={(text) => newTask(project, "new", null, text)} />
+              {@const own = startTask}
+              {#key own?.id ?? project.id}
+                <Start
+                  {project}
+                  task={own}
+                  bind:text={() => asked(own?.id), (v) => setAsk(own?.id, v)}
+                  talk={talkState}
+                  onTalk={toggleVoice}
+                  onPlan={(skill, agent) => (own ? attachPlan(own, skill) : newPlan(project, skill, agent))}
+                  onTask={(text) => (own ? askThere(own, text) : newTask(project, "new", null, text))}
+                />
               {/key}
             {/await}
           {:else if openPlan}
@@ -1931,11 +1999,11 @@
                   talk={talkState}
                   onTalk={toggleVoice}
                   onSink={(sink) => (planSink = sink)}
-                  onNotes={(text) => {
-                    const own = plans.find((x) => x.id === p.id);
-                    if (own) own.notes = text;
-                    api.planNotes(p.id, text).catch((e) => say(errorText(e), true));
-                  }}
+                  onNote={(text, files, send) => decide(() => api.planNoteAdd(p.id, text, files, send), send && p.phase !== "running" ? [p.lead] : [])}
+                  onNoteSend={(id) => decide(() => api.planNoteSend(p.id, id), p.phase !== "running" ? [p.lead] : [])}
+                  onNoteRemove={(id) => decide(() => api.planNoteRemove(p.id, id))}
+                  onPickFiles={() => pickFiles(p.project_id)}
+                  onImage={(bytes, ext) => api.pasteImage(p.project_id, bytes, ext, true).catch((e) => (say(errorText(e), true), ""))}
                   onAnswer={(answers) => decide(() => api.planAnswer(p.id, answers), [p.lead])}
                   onSay={(text) => decide(() => api.planSay(p.id, text).then(() => ({ plans, tasks: [], gone: [], start: [] })), [p.lead])}
                   onStart={(list, proofs, answers) => decide(() => api.planStart(p.id, list, proofs, answers, settings.install_deps), p.skill === "rasante" ? [p.lead] : [])}
@@ -1963,7 +2031,7 @@
               bind:text={boardText}
               talk={talkState}
               onTalk={toggleVoice}
-              onAsk={() => (planScreen = "start")}
+              onAsk={() => (planScreen = { start: null })}
               onTerminal={newShell}
               onOpen={openFromBoard}
               onMove={moveCard}
@@ -2539,6 +2607,36 @@
   }
   .crumb-sep {
     color: var(--muted);
+  }
+  /* A terminal and its plan: two sides of the same task. */
+  .ways {
+    display: flex;
+    flex-shrink: 0;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--line-2);
+    border-radius: 8px;
+    background: var(--raised);
+  }
+  .where .ways button {
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 6px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .where .ways button:hover {
+    color: var(--text);
+  }
+  .where .ways button.waits {
+    color: var(--amber);
+  }
+  .where .ways button[aria-pressed="true"] {
+    background: #262b33;
+    color: var(--text);
+    box-shadow: 0 0 0 1px var(--line-2) inset;
   }
   .sr {
     position: absolute;

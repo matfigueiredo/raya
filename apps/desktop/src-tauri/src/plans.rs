@@ -85,16 +85,11 @@ fn step(app: &App) -> Step {
     Step { plans: app.state.lock().unwrap().plans.clone(), ..Default::default() }
 }
 
-#[allow(clippy::too_many_arguments)]
-#[tauri::command]
-pub async fn plan_create(app: State<'_, App>, project_id: String, ask: String, skill: Skill, agent: Agent, lang: String, in_project: bool, install_deps: bool) -> CmdResult<Step> {
-    let ask = ask.trim().to_string();
-    if ask.is_empty() || agent == Agent::Shell {
-        return Err("escreva o pedido e escolha um agente".into());
-    }
-    let mut p = Plan {
+/// A plan with nothing in it but the request.
+fn blank(project_id: String, ask: String, skill: Skill, agent: Agent, lang: &str) -> Plan {
+    Plan {
         id: tasks::new_id(),
-        project_id: project_id.clone(),
+        project_id,
         title: tasks::title_from_prompt(&ask),
         ask,
         skill,
@@ -113,9 +108,21 @@ pub async fn plan_create(app: State<'_, App>, project_id: String, ask: String, s
         tasks: vec![],
         finding: None,
         proposal: None,
+        context: vec![],
         notes: String::new(),
         heard: vec![],
-    };
+        named: false,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn plan_create(app: State<'_, App>, project_id: String, ask: String, skill: Skill, agent: Agent, lang: String, in_project: bool, install_deps: bool) -> CmdResult<Step> {
+    let ask = ask.trim().to_string();
+    if ask.is_empty() || agent == Agent::Shell {
+        return Err("escreva o pedido e escolha um agente".into());
+    }
+    let mut p = blank(project_id.clone(), ask, skill, agent, &lang);
     // Mergulho only reads: it needs no copy of the project of its own.
     let talk_only = skill == Skill::Mergulho;
     let input = NewTask {
@@ -136,6 +143,40 @@ pub async fn plan_create(app: State<'_, App>, project_id: String, ask: String, s
     app.save(&st)?;
     let plans = st.plans.clone();
     Ok(Step { plans, start: vec![], tasks: vec![task], gone: vec![] })
+}
+
+/// A plan in a terminal that is already there: its own agent leads, knowing what was said so far.
+#[tauri::command]
+pub async fn plan_attach(app: State<'_, App>, task_id: String, ask: String, skill: Skill, lang: String) -> CmdResult<Step> {
+    let ask = ask.trim().to_string();
+    if ask.is_empty() {
+        return Err("escreva o pedido".into());
+    }
+    let up = bus::started_up(&app, &task_id);
+    let text = {
+        let mut st = app.state.lock().unwrap();
+        let task = st.tasks.iter().find(|t| t.id == task_id).ok_or("tarefa não encontrada")?;
+        if task.agent == Agent::Shell || task.draft.is_some() {
+            return Err("esta tarefa não tem um agente aberto".into());
+        }
+        if st.plans.iter().any(|p| p.has(&task_id)) {
+            return Err("este terminal já tem um plano".into());
+        }
+        let mut p = blank(task.project_id.clone(), ask, skill, task.agent, &lang);
+        p.title = task.title.clone();
+        p.named = true;
+        p.lead = task_id.clone();
+        // An agent at work is past its own first screens (trust, sign in).
+        if up {
+            p.heard.push(task_id.clone());
+        }
+        let text = p.lead_prompt();
+        st.plans.push(p);
+        app.save(&st)?;
+        text
+    };
+    tell(&app, &task_id, &text);
+    Ok(step(&app))
 }
 
 /// Answers the questions on screen (question id → text).
@@ -339,11 +380,62 @@ pub async fn plan_change(app: State<'_, App>, plan_id: String, apply: bool, inst
     Ok(out)
 }
 
+/// Keeps a note of the user, only for them (`send` false) or for the agents too.
 #[tauri::command]
-pub async fn plan_notes(app: State<'_, App>, plan_id: String, text: String) -> CmdResult<()> {
-    let mut st = app.state.lock().unwrap();
-    find(&mut st, &plan_id)?.notes = text;
-    app.save(&st)
+pub async fn plan_note_add(app: State<'_, App>, plan_id: String, text: String, files: Vec<String>, send: bool) -> CmdResult<Step> {
+    let id = tasks::new_id();
+    {
+        let mut st = app.state.lock().unwrap();
+        if !find(&mut st, &plan_id)?.keep_note(id.clone(), &text, files) {
+            return Err("escreva algo ou escolha um arquivo".into());
+        }
+        app.save(&st)?;
+    }
+    if send {
+        give(&app, &plan_id, &id)?;
+    }
+    Ok(step(&app))
+}
+
+/// Gives the agents a note that was only the user's.
+#[tauri::command]
+pub async fn plan_note_send(app: State<'_, App>, plan_id: String, id: String) -> CmdResult<Step> {
+    give(&app, &plan_id, &id)?;
+    Ok(step(&app))
+}
+
+/// Said now to who is on the plan at this moment; who starts later reads it in the guide.
+fn give(app: &App, plan_id: &str, id: &str) -> CmdResult<()> {
+    let (who, text) = {
+        let mut st = app.state.lock().unwrap();
+        let p = find(&mut st, plan_id)?;
+        let Some(text) = p.send_note(id) else { return Ok(()) };
+        let mut who = vec![p.lead.clone()];
+        if p.phase == Phase::Running {
+            if p.skill == Skill::Mergulho {
+                who = p.tasks.iter().filter(|t| !t.landed).filter_map(|t| t.task_id.clone()).collect();
+            }
+            // Agents that stopped are left alone: waking each one would spend a turn for nothing.
+            who.retain(|id| app.statuses.lock().unwrap().get(id).is_some_and(|s| s == "working" || s == "waiting"));
+        }
+        app.save(&st)?;
+        (who, text)
+    };
+    for id in &who {
+        tell(app, id, &text);
+    }
+    Ok(())
+}
+
+/// Takes it out of the plan: who starts from now on does not get it.
+#[tauri::command]
+pub async fn plan_note_remove(app: State<'_, App>, plan_id: String, id: String) -> CmdResult<Step> {
+    {
+        let mut st = app.state.lock().unwrap();
+        find(&mut st, &plan_id)?.context.retain(|n| n.id != id);
+        app.save(&st)?;
+    }
+    Ok(step(&app))
 }
 
 // ---------- The skills ----------

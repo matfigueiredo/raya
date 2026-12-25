@@ -108,6 +108,10 @@ the user can rewrite them. A plan is saved in the app's state (`AppState.plans`)
   files the `raya` command uses for linked agents. The skill comes in the answer to `guide`: it is never installed.
 - After showing something, the agent ends its turn. The user's decision is typed into its terminal. Nothing polls and no
   tokens are spent in between.
+- The user's notes in a plan (`Plan.context`) are theirs until sent. A note sent is typed to who is on the plan and stays
+  in `guide` for the agents that start later. Pasted images live in `~/.raya/context/` for 90 days.
+- Every terminal has the switch "Terminal | Plan" beside its name. A task without a plan asks for one there, and its own
+  agent leads it (`plan_attach`): one plan per terminal, and the name the user gave stays.
 - Rasante: the task's own agent agrees on the change and its proofs, then does it. Mergulho: one agent interviews in the
   project folder without changing files, and its tasks become cards only when the user starts them.
 - A task that depends on others waits until their work reaches the base branch (`plans::note_landed`).

@@ -350,7 +350,6 @@
     gap: 8px;
     width: 100%;
     max-width: 760px;
-    margin: 0 auto;
   }
   .ask label {
     font-size: 15px;
@@ -390,6 +389,8 @@
     margin-left: auto;
   }
   .cols {
+    /* The cards' edge lines up with the title and the box above. */
+    margin: 0 -4px;
     flex: 1;
     min-height: 0;
     display: flex;

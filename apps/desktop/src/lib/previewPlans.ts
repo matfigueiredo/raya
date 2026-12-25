@@ -29,7 +29,11 @@ export function samplePlan(view: string, L: (pt: string, en: string) => string):
     tasks: [],
     finding: null,
     proposal: null,
-    notes: "",
+    context: [
+      { id: "n1", text: L("Regras de cupom que o time de vendas usa: https://docs.shop.dev/cupons", "The coupon rules sales works with: https://docs.shop.dev/coupons"), files: [], private: false },
+      { id: "n3", text: L("Lembrar de avisar o time de vendas quando for ao ar.", "Remember to tell sales when it goes live."), files: [], private: true },
+      { id: "n2", text: L("O campo tem que ficar igual a este print.", "The field has to look like this screenshot."), files: ["/home/dev/.raya/context/checkout.png"], private: false },
+    ],
   };
   if (view === "plan") return plan;
   const questions = [
