@@ -57,27 +57,27 @@ Raya updates itself. You can turn that off in Settings.
 Type it or talk, on the project's board. Speech becomes text on your computer: the audio never leaves it.
 Cards move by themselves when an agent starts, asks you something or finishes.
 
-<img src="docs/img/board.webp" alt="The board of a project: a field to type or talk, a Terminal button and the columns Backlog, In progress, Waiting for you and Review" width="960" />
+<img src="docs/img/board.webp" alt="The board of a project: a field to type or talk, a Terminal button and the columns Backlog, In progress, Waiting for you, Review and Done" width="960" />
 
 ### 2. Answer what matters
 
 Raya reads the code first and asks only what changes the result. Pick an answer or write your own.
 
-<img src="docs/img/questions.webp" alt="Two questions about the request, each with suggested answers and a field to write another one" width="960" />
+<img src="docs/img/questions.webp" alt="Two questions about the request, each with suggested answers and a field to write another one, beside what Raya already knows" width="960" />
 
 ### 3. Watch the plan move
 
 Each task goes to one agent, and no agent starts before you say so. If one of them finds something new, it stops and
 asks: the plan changes only after your yes.
 
-<img src="docs/img/plan.webp" alt="The plan as a map of five tasks, one of them waiting for an answer" width="960" />
+<img src="docs/img/plan.webp" alt="The plan as a map of tasks, and the question of an agent that found something new" width="960" />
 
 ### 4. Step into any terminal
 
 Every agent runs in a real terminal. The sidebar takes you from one project to another. When a task is done, read the
 diff, open it in VS Code, merge it or open a pull request on GitHub or Azure DevOps.
 
-<img src="docs/img/terminals.webp" alt="Two agents' terminals side by side, with the projects in the sidebar" width="960" />
+<img src="docs/img/terminals.webp" alt="Two agents' terminals side by side, with the projects on the left and the changed files on the right" width="960" />
 
 ## Not everything needs a plan
 

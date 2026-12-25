@@ -147,7 +147,7 @@ var SCREENS = [
     function card(title, sub, cls) { return '<div class="a-card ' + (cls || '') + '"><b>' + title + '</b><span>' + sub + '</span></div>'; }
     function lane(name, cards) { return '<div class="a-lane"><h4>' + name + ' <span>' + cards.length + '</span></h4>' + cards.join('') + '</div>'; }
     return '<div class="a-ask"><p data-type="' + d('Customers should be able to use a coupon at checkout and see the total drop', 'O cliente precisa usar um cupom no checkout e ver o total cair') + '"></p>' +
-      '<i class="a-btn">' + MIC + d('Talk', 'Falar') + '</i><i class="a-btn a-btn--2">Terminal</i></div>' +
+      '<i class="a-btn a-btn--2">' + MIC + d('Talk', 'Falar') + '</i><i class="a-btn a-btn--2">Terminal</i><i class="a-btn">' + d('Continue', 'Continuar') + '</i></div>' +
       '<div class="a-lanes">' +
       lane('Backlog', [card(d('Export orders to CSV', 'Exportar pedidos em CSV'), 'Codex'), card(d('Pricing page', 'Página de preços'), 'Claude Code')]) +
       lane(d('In progress', 'Em progresso'), [card(d('Gateway webhook', 'Webhook do gateway'), 'Codex'), card(d('API types', 'Tipos da API'), 'OpenCode')]) +
@@ -163,7 +163,7 @@ var SCREENS = [
     return '<h3>' + d('2 questions', '2 perguntas') + '</h3>' +
       q(d('Shipping is only calculated at the end. Does the discount cover it?', 'O frete só é calculado no fim. O desconto pega o frete?'), [d('Products only', 'Só os produtos'), d('Products and shipping', 'Produtos e frete')]) +
       q(d('Ana applies a coupon and pays five minutes after it expires. How much does she pay?', 'A Ana aplica um cupom e paga cinco minutos depois de ele vencer. Quanto ela paga?'), [d('Full price, with a notice', 'Preço cheio, com aviso'), d('The discounted price', 'Com desconto')]) +
-      '<i class="a-btn">' + d('Build the plan', 'Montar o plano') + '</i>';
+      '<div class="a-acts"><i class="a-btn">' + d('Answer', 'Responder') + '</i><i class="a-btn a-btn--2">' + MIC + d('Talk', 'Falar') + '</i></div>';
   },
   function plan(d) {
     function node(n, title, sub, cls) { return '<div class="a-card a-node n' + n + ' ' + (cls || '') + '"><b>' + title + '</b><span>' + sub + '</span></div>'; }
@@ -174,7 +174,7 @@ var SCREENS = [
       node(4, d('Import coupons', 'Cadastrar cupons'), d('Working', 'Trabalhando')) +
       node(5, d('Email the discount', 'Avisar por e-mail'), d('Working', 'Trabalhando')) + '</div>' +
       '<div class="a-reply"><h4>' + d('Can I create the charge only when the customer confirms?', 'Posso criar a cobrança só quando o cliente confirmar?') + '</h4>' +
-      '<i class="a-btn">' + d('Answer', 'Responder') + '</i><i class="a-btn a-btn--2">' + d('Open terminal', 'Abrir terminal') + '</i></div>';
+      '<i class="a-btn">' + d('Answer', 'Responder') + '</i><i class="a-btn a-btn--2">' + MIC + d('Talk', 'Falar') + '</i></div>';
   },
   function terminals(d) {
     function pane(title, agent, lines, cls) { return '<div class="a-pane ' + (cls || '') + '"><h4>' + title + '<span>' + agent + '</span></h4><pre>' + lines.join('\n') + '\n<s></s></pre></div>'; }
