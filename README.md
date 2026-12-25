@@ -21,7 +21,8 @@
 Raya is a desktop app for running several coding agents at once on Windows, WSL and Linux. Say what you need: Raya
 splits it into tasks, gives each one to an agent and calls you when one has a question.
 
-- **Light and fast.** Built in Rust, with no Electron: 4 MB to download on Windows, about 100 MB of memory when idle.
+- **Light and fast.** Built in Rust, with no Electron: under 5 MB to download on Windows, and under 1% of
+  one processor core when idle.
 - **Nobody steps on anybody.** Each task gets its own git worktree, branch, port and terminal.
 - **Your agents, your logins.** Claude Code, Codex, Antigravity, OpenCode and GitHub Copilot.
 - **Free, open source and private.** No account and no telemetry.
