@@ -389,8 +389,11 @@ impl Plan {
         }
         if self.lead == task_id {
             self.add_said(false, text);
-        } else if let Some(t) = self.tasks.iter_mut().find(|t| t.task_id.as_deref() == Some(task_id)) {
-            t.report = text.trim().chars().take(MAX_SAID).collect();
+        } else {
+            // In a new list waiting for the user's yes too: it takes the place of this one.
+            for t in self.tasks.iter_mut().chain(self.proposal.iter_mut().flatten()).filter(|t| t.task_id.as_deref() == Some(task_id)) {
+                t.report = text.trim().chars().take(MAX_SAID).collect();
+            }
         }
         true
     }
@@ -979,6 +982,10 @@ mod tests {
         assert!(p.turn_ended("ta", "Feito.") && p.talk.is_empty());
         assert_eq!(p.carry_over(p.tasks.clone())[0].report, "Feito.");
         assert_eq!(p.tasks[0].report, "Feito.");
+        // A new list the user has not answered yet does not lose what is said meanwhile.
+        p.proposal = Some(p.tasks.clone());
+        p.turn_ended("ta", "Refeito.");
+        assert_eq!(p.proposal.unwrap()[0].report, "Refeito.");
     }
 
     #[test]

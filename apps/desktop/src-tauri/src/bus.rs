@@ -495,8 +495,9 @@ pub fn tick(handle: &AppHandle) {
         if owed.contains(&task_id) {
             continue;
         }
-        let told = planned.get(&task_id).filter(|_| !app.bus.lock().unwrap().notices.contains_key(&task_id));
-        let said = told.and_then(|agent| links::answer_from_turn(*agent, &std::fs::read_to_string(&turns).ok()?));
+        let said = planned.get(&task_id).and_then(|agent| links::answer_from_turn(*agent, &std::fs::read_to_string(&turns).ok()?));
+        // Nothing to show of that one, but its turn did end.
+        let said = if app.bus.lock().unwrap().notices.contains_key(&task_id) { said.map(|_| String::new()) } else { said };
         let _ = std::fs::remove_file(turns);
         if let Some(text) = said {
             crate::plans::turn_ended(handle, &app, &task_id, &text);

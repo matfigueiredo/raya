@@ -104,10 +104,13 @@ A request on the board starts with a skill: **Rasante** (a small change, one age
 tasks). The rules are pure Rust in `crates/raya-core/src/plan.rs`; the texts are in `crates/raya-core/src/skills/` and
 the user can rewrite them. A plan is saved in the app's state (`AppState.plans`).
 
-- The agent talks to the screen with `raya plan guide|ask|agree|tasks|found|keep`, JSON on standard input, over the same
+- The agent talks to the screen with `raya plan guide|ask|agree|tasks|found|keep|answer`, JSON on standard input, over the same
   files the `raya` command uses for linked agents. The skill comes in the answer to `guide`: it is never installed.
 - After showing something, the agent ends its turn. The user's decision is typed into its terminal. Nothing polls and no
   tokens are spent in between.
+- The final message of a turn goes to the plan's screen (`Plan.talk`, or `PlanTask.report` for a task's agent), unless the
+  agent showed something with a command in that turn. Raya reads it from the end-of-turn report (Claude Code, Codex outside
+  Windows); the other agents send it with `raya plan answer`. A request that only asks something ends there.
 - The user's notes in a plan (`Plan.context`) are theirs until sent. A note sent is typed to who is on the plan and stays
   in `guide` for the agents that start later. Pasted images live in `~/.raya/context/` for 90 days.
 - Every terminal has the switch "Terminal | Plan" beside its name. A task without a plan asks for one there, and its own
