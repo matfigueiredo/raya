@@ -1235,7 +1235,7 @@ async fn paste_image(app: State<'_, App>, request: tauri::ipc::Request<'_>) -> C
         let st = app.state.lock().unwrap();
         st.projects.iter().find(|p| p.id == project_id).map(|p| p.location.clone()).ok_or("projeto não encontrado")?
     };
-    let (inside, host) = tasks::paste_file(&loc, &ext).map_err(err)?;
+    let (inside, host) = tasks::paste_file(&loc, &ext, header("x-keep") == "1").map_err(err)?;
     std::fs::write(&host, bytes).map_err(|e| format!("não deu para salvar a imagem: {e}"))?;
     Ok(inside)
 }
@@ -2053,6 +2053,7 @@ pub fn run() {
             let store = Store::new(&dir);
             let mut state = store.load();
             raya_core::usage::set_enabled(state.settings.claude_usage);
+            state.plans.iter_mut().for_each(|p| p.tidy());
             // Older lists: give every project its columns and every task its card's place.
             if board::migrate(&mut state) {
                 let _ = store.save(&state);
@@ -2138,7 +2139,9 @@ pub fn run() {
             plans::plan_start,
             plans::plan_answer_finding,
             plans::plan_change,
-            plans::plan_notes,
+            plans::plan_note_add,
+            plans::plan_note_send,
+            plans::plan_note_remove,
             plans::method_get,
             plans::method_set,
             plans::user_skills,

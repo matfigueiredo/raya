@@ -7,6 +7,9 @@ export class PlanDraft {
   pick = $state<Record<string, number | "own">>({});
   own = $state<Record<string, string>>({});
   say = $state("");
+  /** A note being written, and the files that go with it. */
+  note = $state("");
+  files = $state<string[]>([]);
   /** Rasante: which proofs stay, and one of the user's. */
   drop = $state<Record<string, boolean>>({});
   proof = $state("");

@@ -143,6 +143,14 @@ export interface PlanTask {
   base: string;
   landed: boolean;
 }
+/** A note of the user: words, files (paths as the agent sees them), or both. */
+export interface Note {
+  id: string;
+  text: string;
+  files: string[];
+  /** Only the user's: no agent has it. */
+  private: boolean;
+}
 export interface Plan {
   id: string;
   project_id: string;
@@ -168,7 +176,7 @@ export interface Plan {
   finding?: { by: string; found: string; question: Question } | null;
   /** A new list of tasks, waiting for the user's yes. */
   proposal?: PlanTask[] | null;
-  notes: string;
+  context: Note[];
 }
 /** What a decision left behind: cards made or changed, cards gone, cards to start now. */
 export interface PlanStep {
@@ -372,7 +380,8 @@ export const api = {
   /** The last internal error, once, if one happened since the last time (null: none). */
   crashReport: () => invoke<string | null>("crash_report"),
   /** Saves a pasted image on the project's side; answers its path there. */
-  pasteImage: (projectId: string, bytes: Uint8Array, ext: string) => invoke<string>("paste_image", bytes, { headers: { "x-project": projectId, "x-ext": ext } }),
+  /** `keep`: context of a plan, read later too. */
+  pasteImage: (projectId: string, bytes: Uint8Array, ext: string, keep = false) => invoke<string>("paste_image", bytes, { headers: { "x-project": projectId, "x-ext": ext, "x-keep": keep ? "1" : "" } }),
   stopWaiting: (taskId: string) => invoke<Task>("task_stop_waiting", { taskId }),
   syncBase: (taskId: string) => invoke<SyncOutcome>("task_sync_base", { taskId }),
   askSync: (taskId: string) => invoke<void>("task_ask_sync", { taskId }),
@@ -389,7 +398,9 @@ export const api = {
     invoke<PlanStep>("plan_start", { planId, tasks, proofs, answers, installDeps }),
   planAnswerFinding: (planId: string, answer: string, keep: boolean) => invoke<PlanStep>("plan_answer_finding", { planId, answer, keep }),
   planChange: (planId: string, apply: boolean, installDeps: boolean) => invoke<PlanStep>("plan_change", { planId, apply, installDeps }),
-  planNotes: (planId: string, text: string) => invoke<void>("plan_notes", { planId, text }),
+  planNoteAdd: (planId: string, text: string, files: string[], send: boolean) => invoke<PlanStep>("plan_note_add", { planId, text, files, send }),
+  planNoteSend: (planId: string, id: string) => invoke<PlanStep>("plan_note_send", { planId, id }),
+  planNoteRemove: (planId: string, id: string) => invoke<PlanStep>("plan_note_remove", { planId, id }),
   methodGet: (skill: Skill, lang: string) => invoke<{ text: string; mine: boolean }>("method_get", { skill, lang }),
   /** Empty text: back to Raya's own. */
   methodSet: (skill: Skill, text: string) => invoke<void>("method_set", { skill, text }),
@@ -414,6 +425,12 @@ export const api = {
  *  takes it: inside WSL, `C:\x` is `/mnt/c/x` and the distro's own files lose their
  *  `\\wsl.localhost\<distro>` start; quoted when it has spaces or shell characters. */
 export function shellPath(path: string, loc: Location): string {
+  const p = insidePath(path, loc);
+  if (!/[\s'"()&;$`!*?[\]{}<>|#~]/.test(p)) return p;
+  return loc.kind === "windows" ? `"${p}"` : `'${p.replace(/'/g, `'\\''`)}'`;
+}
+/** The same path, as the project's programs name it. */
+export function insidePath(path: string, loc: Location): string {
   let p = path;
   if (loc.kind === "wsl") {
     const unc = p.match(/^\\\\wsl(?:\.localhost|\$)\\([^\\]+)\\?(.*)$/i);
@@ -421,8 +438,7 @@ export function shellPath(path: string, loc: Location): string {
     if (unc && unc[1].toLowerCase() === loc.distro.toLowerCase()) p = "/" + unc[2].replace(/\\/g, "/");
     else if (drive) p = `/mnt/${drive[1].toLowerCase()}/${drive[2].replace(/\\/g, "/")}`;
   }
-  if (!/[\s'"()&;$`!*?[\]{}<>|#~]/.test(p)) return p;
-  return loc.kind === "windows" ? `"${p}"` : `'${p.replace(/'/g, `'\\''`)}'`;
+  return p;
 }
 
 export function locationLabel(loc: Location): string {

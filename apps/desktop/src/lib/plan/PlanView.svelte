@@ -2,11 +2,12 @@
   // One plan, from the first question to the last task merged. What to decide comes first; the
   // map shows the tasks; the right side holds what is known, or the task picked on the map.
   import "./plan.css";
-  import { onDestroy, onMount, untrack } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { api, agentLabel, type Agent, type Plan, type PlanTask, type Status, type Task } from "../api";
   import { t } from "../i18n.svelte";
   import { compare, layout, line, NODE, waitsUser, without } from "./map";
   import { draftOf } from "./drafts.svelte";
+  import Notes from "./Notes.svelte";
   import Questions from "./Questions.svelte";
   import Talk, { type TalkState } from "./Talk.svelte";
 
@@ -21,7 +22,11 @@
     onTalk: () => void;
     /** Where dictated words go while this plan is on screen, and after (its message to the agent). */
     onSink: (sink: (text: string) => void) => void;
-    onNotes: (text: string) => void;
+    onNote: (text: string, files: string[], send: boolean) => Promise<boolean>;
+    onNoteSend: (id: string) => Promise<boolean>;
+    onNoteRemove: (id: string) => void;
+    onPickFiles: () => Promise<string[]>;
+    onImage: (bytes: Uint8Array, ext: string) => Promise<string>;
     onAnswer: (answers: Record<string, string>) => Promise<boolean>;
     onSay: (text: string) => Promise<boolean>;
     onStart: (tasks: PlanTask[], proofs: string[], answers: Record<string, string>) => Promise<boolean>;
@@ -30,7 +35,7 @@
     onOpen: (taskId: string) => void;
     onStartTask: (taskId: string) => void;
   }
-  let { plan, tasks, statuses, base, leadOpen, talk, onTalk, onSink, onNotes, onAnswer, onSay, onStart, onFinding, onChange, onOpen, onStartTask }: Props = $props();
+  let { plan, tasks, statuses, base, leadOpen, talk, onTalk, onSink, onNote, onNoteSend, onNoteRemove, onPickFiles, onImage, onAnswer, onSay, onStart, onFinding, onChange, onOpen, onStartTask }: Props = $props();
 
   let d = $derived(draftOf(plan));
   let busy = $state(false);
@@ -158,14 +163,6 @@
     if (preview?.port === port) preview.up = up;
   }
 
-  // ---------- The user's own notes ----------
-  let notes = $state(untrack(() => plan.notes));
-  let saved = untrack(() => plan.notes);
-  function saveNotes() {
-    if (notes !== saved) onNotes((saved = notes));
-  }
-  onDestroy(saveNotes);
-
   // ---------- Voice: into the field last used here, or the one to tell the agent something ----------
   let root: HTMLElement;
   let last: HTMLInputElement | HTMLTextAreaElement | null = null;
@@ -185,7 +182,7 @@
   onMount(() => {
     onSink(sink);
     const draft = d;
-    return () => onSink((text) => (draft.say = draft.say.trim() ? `${draft.say.trimEnd()} ${text}` : text));
+    return () => onSink((text) => (draft.note = draft.note.trim() ? `${draft.note.trimEnd()} ${text}` : text));
   });
 </script>
 
@@ -219,11 +216,8 @@
   </form>
 {/snippet}
 
-{#snippet notesField()}
-  <div class="part">
-    <label for="plan-notes"><h2>{t("plan.notes")}</h2></label>
-    <textarea id="plan-notes" class="box" rows="3" data-say bind:value={notes} onblur={saveNotes}></textarea>
-  </div>
+{#snippet notes()}
+  <Notes notes={plan.context ?? []} draft={d} {busy} {talk} onTalk={talkIn} onAdd={(text, files, send) => act(() => onNote(text, files, send))} onSend={(id) => act(() => onNoteSend(id))} onRemove={onNoteRemove} onPick={onPickFiles} {onImage} />
 {/snippet}
 
 {#snippet leadLine()}
@@ -357,7 +351,7 @@
         {@render sayForm(t("plan.changeIt"), t("plan.send"))}
         {#if leadStuck || told}{@render leadLine()}{/if}
       {/if}
-      {#if !current}{@render notesField()}{/if}
+      {#if !current}{@render notes()}{/if}
     </aside>
   {:else}
     <div class="main">
@@ -408,13 +402,12 @@
       {/if}
     </div>
     <aside class="side" aria-label={t("plan.sofar")}>
+      {@render notes()}
       {@render facts(t("plan.known"), plan.known)}
       {@render facts(t("plan.assumed"), plan.assumed)}
       {@render facts(t("plan.open"), plan.open)}
       {@render facts(t("plan.out"), plan.out)}
       {@render answersList()}
-      {#if plan.phase !== "running"}{@render sayForm(t("plan.addSomething"), t("plan.send"))}{/if}
-      {@render notesField()}
     </aside>
   {/if}
 </div>

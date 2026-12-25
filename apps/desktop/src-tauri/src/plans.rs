@@ -108,6 +108,7 @@ fn blank(project_id: String, ask: String, skill: Skill, agent: Agent, lang: &str
         tasks: vec![],
         finding: None,
         proposal: None,
+        context: vec![],
         notes: String::new(),
         heard: vec![],
         named: false,
@@ -379,11 +380,62 @@ pub async fn plan_change(app: State<'_, App>, plan_id: String, apply: bool, inst
     Ok(out)
 }
 
+/// Keeps a note of the user, only for them (`send` false) or for the agents too.
 #[tauri::command]
-pub async fn plan_notes(app: State<'_, App>, plan_id: String, text: String) -> CmdResult<()> {
-    let mut st = app.state.lock().unwrap();
-    find(&mut st, &plan_id)?.notes = text;
-    app.save(&st)
+pub async fn plan_note_add(app: State<'_, App>, plan_id: String, text: String, files: Vec<String>, send: bool) -> CmdResult<Step> {
+    let id = tasks::new_id();
+    {
+        let mut st = app.state.lock().unwrap();
+        if !find(&mut st, &plan_id)?.keep_note(id.clone(), &text, files) {
+            return Err("escreva algo ou escolha um arquivo".into());
+        }
+        app.save(&st)?;
+    }
+    if send {
+        give(&app, &plan_id, &id)?;
+    }
+    Ok(step(&app))
+}
+
+/// Gives the agents a note that was only the user's.
+#[tauri::command]
+pub async fn plan_note_send(app: State<'_, App>, plan_id: String, id: String) -> CmdResult<Step> {
+    give(&app, &plan_id, &id)?;
+    Ok(step(&app))
+}
+
+/// Said now to who is on the plan at this moment; who starts later reads it in the guide.
+fn give(app: &App, plan_id: &str, id: &str) -> CmdResult<()> {
+    let (who, text) = {
+        let mut st = app.state.lock().unwrap();
+        let p = find(&mut st, plan_id)?;
+        let Some(text) = p.send_note(id) else { return Ok(()) };
+        let mut who = vec![p.lead.clone()];
+        if p.phase == Phase::Running {
+            if p.skill == Skill::Mergulho {
+                who = p.tasks.iter().filter(|t| !t.landed).filter_map(|t| t.task_id.clone()).collect();
+            }
+            // Agents that stopped are left alone: waking each one would spend a turn for nothing.
+            who.retain(|id| app.statuses.lock().unwrap().get(id).is_some_and(|s| s == "working" || s == "waiting"));
+        }
+        app.save(&st)?;
+        (who, text)
+    };
+    for id in &who {
+        tell(app, id, &text);
+    }
+    Ok(())
+}
+
+/// Takes it out of the plan: who starts from now on does not get it.
+#[tauri::command]
+pub async fn plan_note_remove(app: State<'_, App>, plan_id: String, id: String) -> CmdResult<Step> {
+    {
+        let mut st = app.state.lock().unwrap();
+        find(&mut st, &plan_id)?.context.retain(|n| n.id != id);
+        app.save(&st)?;
+    }
+    Ok(step(&app))
 }
 
 // ---------- The skills ----------

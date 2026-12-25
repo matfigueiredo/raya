@@ -188,13 +188,25 @@ if (isPreview) {
         const a = args as { projectId: string; ask: string; skill: "rasante" | "mergulho" };
         const made = { ...task("lead2", a.projectId, a.ask, "claude", 3130, "", "progress", 0), in_project: a.skill === "mergulho" };
         tasks.push(made);
-        plans.push({ ...samplePlan("plan", L)!, id: "plan2", lead: made.id, title: a.ask, ask: a.ask, skill: a.skill, questions: [], known: [], assumed: [], open: [] });
+        plans.push({ ...samplePlan("plan", L)!, id: "plan2", lead: made.id, title: a.ask, ask: a.ask, skill: a.skill, questions: [], known: [], assumed: [], open: [], context: [] });
         return { plans, tasks: [made], gone: [], start: [] };
+      }
+      case "paste_image":
+        return `/home/dev/.raya/context/image-${Date.now()}.png`;
+      case "plan_note_add":
+      case "plan_note_send":
+      case "plan_note_remove": {
+        const a = args as { planId: string; text: string; files: string[]; id: string; send: boolean };
+        const p = plans.find((x) => x.id === a.planId)!;
+        if (cmd === "plan_note_add") p.context = [...p.context, { id: `n${Date.now()}`, text: a.text, files: a.files, private: !a.send }];
+        else if (cmd === "plan_note_send") p.context = p.context.map((n) => (n.id === a.id ? { ...n, private: false } : n));
+        else p.context = p.context.filter((n) => n.id !== a.id);
+        return { plans: structuredClone(plans), tasks: [], gone: [], start: [] };
       }
       case "plan_attach": {
         const a = args as { taskId: string; ask: string; skill: "rasante" | "mergulho" };
         const lead = tasks.find((x) => x.id === a.taskId)!;
-        plans.push({ ...samplePlan("plan", L)!, id: "plan3", lead: lead.id, title: lead.title, ask: a.ask, skill: a.skill, questions: [], known: [], assumed: [], open: [] });
+        plans.push({ ...samplePlan("plan", L)!, id: "plan3", lead: lead.id, title: lead.title, ask: a.ask, skill: a.skill, questions: [], known: [], assumed: [], open: [], context: [] });
         return { plans, tasks: [], gone: [], start: [] };
       }
       case "plan_answer": {

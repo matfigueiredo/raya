@@ -4,7 +4,7 @@
   import { cubicOut } from "svelte/easing";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { ask } from "@tauri-apps/plugin-dialog";
+  import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { Channel } from "@tauri-apps/api/core";
   import { Recorder, MAX_SECONDS } from "./lib/voice.svelte";
@@ -15,7 +15,7 @@
   import DiffModal from "./lib/DiffModal.svelte";
   import SettingsDialog from "./lib/SettingsDialog.svelte";
   import CommandPalette, { type PaletteItem } from "./lib/CommandPalette.svelte";
-  import { api, agentLabel, baseName, errorText, hasGit, isMulti, locationLabel, shellPath, type ClaudeUsage, type Column, type FileChange, type LinkView, type MdFile, type Plan, type PlanStep, type Project, type Status, type Task } from "./lib/api";
+  import { api, agentLabel, baseName, errorText, hasGit, insidePath, isMulti, locationLabel, shellPath, type ClaudeUsage, type Column, type FileChange, type LinkView, type MdFile, type Plan, type PlanStep, type Project, type Status, type Task } from "./lib/api";
   import { settings } from "./lib/settings.svelte";
   import { isPreview } from "./lib/env";
   import { i18n, t, listOf, taskName } from "./lib/i18n.svelte";
@@ -758,6 +758,13 @@
     delete taskAsks[task.id];
     const p = plans.find((x) => x.lead === task.id);
     if (p) showPlan(p);
+  }
+  /** Files for a plan's context, as its agents name them. */
+  async function pickFiles(projectId: string): Promise<string[]> {
+    const loc = projects.find((p) => p.id === projectId)?.location;
+    if (isPreview) return ["/home/dev/shop-web/docs/cupons.md"];
+    const got = await openDialog({ multiple: true, title: t("note.attach") }).catch(() => null);
+    return loc && got ? (Array.isArray(got) ? got : [got]).map((p) => insidePath(p, loc)) : [];
   }
   /** One of the user's own skills, in a terminal that is already there: the message is left in it. */
   function askThere(task: Task, text: string) {
@@ -1608,6 +1615,12 @@
           if (ev.payload.type !== "drop" || document.querySelector('.backdrop [role="dialog"]')) return;
           const { paths, position } = ev.payload;
           const el = document.elementFromPoint(position.x / devicePixelRatio, position.y / devicePixelRatio);
+          const field = el?.closest?.("[data-drop-files]");
+          if (field && openPlan) {
+            const loc = projects.find((p) => p.id === openPlan!.project_id)?.location;
+            if (loc) field.dispatchEvent(new CustomEvent("raya:files", { detail: paths.map((p) => insidePath(p, loc)) }));
+            return;
+          }
           const id = el?.closest?.(".pane")?.getAttribute("data-tab");
           const tab = tabs.find((tb) => tb.id === id);
           const project = projects.find((p) => p.id === tab?.projectId);
@@ -1986,11 +1999,11 @@
                   talk={talkState}
                   onTalk={toggleVoice}
                   onSink={(sink) => (planSink = sink)}
-                  onNotes={(text) => {
-                    const own = plans.find((x) => x.id === p.id);
-                    if (own) own.notes = text;
-                    api.planNotes(p.id, text).catch((e) => say(errorText(e), true));
-                  }}
+                  onNote={(text, files, send) => decide(() => api.planNoteAdd(p.id, text, files, send), send && p.phase !== "running" ? [p.lead] : [])}
+                  onNoteSend={(id) => decide(() => api.planNoteSend(p.id, id), p.phase !== "running" ? [p.lead] : [])}
+                  onNoteRemove={(id) => decide(() => api.planNoteRemove(p.id, id))}
+                  onPickFiles={() => pickFiles(p.project_id)}
+                  onImage={(bytes, ext) => api.pasteImage(p.project_id, bytes, ext, true).catch((e) => (say(errorText(e), true), ""))}
                   onAnswer={(answers) => decide(() => api.planAnswer(p.id, answers), [p.lead])}
                   onSay={(text) => decide(() => api.planSay(p.id, text).then(() => ({ plans, tasks: [], gone: [], start: [] })), [p.lead])}
                   onStart={(list, proofs, answers) => decide(() => api.planStart(p.id, list, proofs, answers, settings.install_deps), p.skill === "rasante" ? [p.lead] : [])}
