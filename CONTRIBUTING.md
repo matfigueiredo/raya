@@ -71,17 +71,20 @@ can see your change without real agents. A few query parameters open a specific 
 | Parameter | What it shows |
 |---|---|
 | `?view=welcome` | the welcome screen |
-| *(none)* | Tabs, with the first task open |
-| `?view=split` | Tabs split in two, with two tasks side by side |
-| `?view=canvas` | Canvas, with two agents, a terminal, a note and a preview |
-| `?view=raias` | Lanes, with the first task's terminal open beside the board |
-| `?view=raias-cols` | Lanes, with the column editor open |
+| *(none)* | the terminals, with the first task open |
+| `?view=split` | the terminals split in two, with two tasks side by side |
+| `?view=raias` | the board |
+| `?view=raias-cols` | the board, with the column editor open |
 | `?view=raias-new` / `?view=raias-draft` | the new task dialog / a new Backlog idea |
+| `?view=start` | choosing the skill for a request |
+| `?view=plan` / `plan-questions` / `plan-tasks` | a plan: the agent reading, its questions, the tasks to start |
+| `?view=plan-running` / `plan-found` / `plan-change` | a plan running, a question from an agent, a change to accept |
+| `?view=plan-rasante` | what a small change will do, and how it is proved |
 | `?lang=en` or `?lang=pt` | the interface language |
 | `?update=1` | an available update in Settings |
 | `?missing=codex` | an agent shown as not installed in the agent picker |
 
-Parameters combine, for example `?view=canvas&lang=en`.
+Parameters combine, for example `?view=raias&lang=en`.
 
 ## Before a pull request
 

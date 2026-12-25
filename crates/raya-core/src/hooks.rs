@@ -422,13 +422,13 @@ pub fn remove(loc: &Location) -> Result<()> {
 /// this to the other agent". It applies only inside Raya's terminals (`RAYA_TASK_ID` set).
 pub const SKILL: &str = r#"---
 name: raya
-description: Talk to the other coding agents running in Raya - send one a request, ask it a question, wait for its answer, list who you can reach. Use it whenever RAYA_TASK_ID is set in the environment (a terminal opened by the Raya app) and the user asks you to message, ask, delegate to, wait for or check on another agent. Inside Raya, other agent orchestrators (Maestri and the like) cannot reach these agents.
+description: Talk to the other coding agents running in Raya - send one a request, ask it a question, wait for its answer, list who you can reach. Use it whenever RAYA_TASK_ID is set in the environment (a terminal opened by the Raya app) and the user asks you to message, ask, delegate to, wait for or check on another agent, or a message says to run `raya plan guide`. Inside Raya, other agent orchestrators (Maestri and the like) cannot reach these agents.
 ---
 
 # Raya: agents linked to this one
 
 You are running in a terminal of the Raya app (`$RAYA_TASK_ID` is set). The user links
-agents on Raya's canvas; the `raya` command reaches the ones linked to you, each working in
+agents in Raya (right-click on a task); the `raya` command reaches the ones linked to you, each working in
 its own branch and terminal. Use it for anything about other agents here, never another
 orchestrator's command or skill: those do not see Raya's agents.
 
@@ -444,6 +444,9 @@ If `RAYA_TASK_ID` is not set, this skill does not apply.
 - `--max <seconds>` limits how long `wait` and `ask` block (default 540).
 - A message of `-` is read from stdin: `printf '%s' "$text" | raya send <name> -` keeps long
   or multi-line text (Markdown, code) intact.
+
+- `raya plan guide`: when your first message mentions a plan or one of Raya's skills
+  (Mergulho, Rasante), run this first and follow what it prints.
 
 Names come from `raya list` (with or without `@`). Only an agent's final answer comes back,
 so keep requests short and self-contained: say what to do and what to report.
@@ -476,6 +479,40 @@ pub fn install_skill(loc: &Location) -> Result<()> {
     Ok(())
 }
 
+/// A skill the user already has, for the list where a request starts.
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+pub struct UserSkill {
+    pub name: String,
+    pub description: String,
+}
+
+/// The skills on the project's side: the project's own first, then the user's.
+pub fn user_skills(project: &Location) -> Result<Vec<UserSkill>> {
+    let mut out: Vec<UserSkill> = Vec::new();
+    for root in [crate::tasks::host_view(project, project.path()), home(project)?] {
+        for d in [".claude/skills", ".agents/skills"] {
+            let Ok(dirs) = std::fs::read_dir(host_path(&root, d)) else { continue };
+            for e in dirs.flatten().take(200) {
+                let Ok(text) = std::fs::read_to_string(e.path().join("SKILL.md")) else { continue };
+                if let Some(s) = skill_front(&text).filter(|s| s.name != "raya" && !out.iter().any(|o| o.name == s.name)) {
+                    out.push(s);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn skill_front(text: &str) -> Option<UserSkill> {
+    let text = text.replace("\r\n", "\n");
+    let front = text.strip_prefix("---\n")?.split_once("\n---")?.0;
+    let field = |k: &str| front.lines().find_map(|l| l.strip_prefix(k)).map(|v| v.trim().trim_matches(['"', '\'']).to_string());
+    let name = field("name:").filter(|n| !n.is_empty())?;
+    // A description on the lines below ("description: >") is left out rather than half read.
+    let description = field("description:").filter(|d| !d.starts_with(['>', '|'])).unwrap_or_default();
+    Some(UserSkill { name, description })
+}
+
 /// Takes Raya's skill out again (only a file that is Raya's own, and its folder once empty).
 fn remove_skill(loc: &Location, errors: &mut Vec<String>) {
     let Ok(files) = skill_files(loc) else { return };
@@ -504,6 +541,14 @@ pub fn known_locations(distros: &[String]) -> Vec<Location> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_users_skill_is_read_from_its_front_matter() {
+        let s = skill_front("---\r\nname: revisar-api\r\ndescription: \"Revisa rotas\"\r\n---\r\ntexto").unwrap();
+        assert_eq!((s.name.as_str(), s.description.as_str()), ("revisar-api", "Revisa rotas"));
+        assert_eq!(skill_front("---\nname: x\ndescription: >\n  longa\n---\n").unwrap().description, "");
+        assert_eq!(skill_front("# sem cabeçalho"), None);
+    }
 
     #[test]
     fn the_skill_says_when_it_applies() {

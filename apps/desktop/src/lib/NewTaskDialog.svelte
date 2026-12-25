@@ -20,6 +20,8 @@
     /** "draft": jot a task down in Backlog (no agent, no branch yet). "start": start such a draft. */
     variant?: "new" | "draft" | "start";
     draftTask?: Task | null;
+    /** Already written (or said) on the board: the message starts with it. */
+    text?: string;
     /** A task already working right in this project's folder (its title), if any. */
     hereTask?: string | null;
     /** Tasks of this project the new one may wait for (started, with a branch of their own). */
@@ -27,14 +29,14 @@
     onClose: () => void;
     onCreated: (task: Task) => void;
   }
-  let { project, variant = "new", draftTask = null, hereTask = null, waitable = [], onClose, onCreated }: Props = $props();
+  let { project, variant = "new", draftTask = null, text = "", hereTask = null, waitable = [], onClose, onCreated }: Props = $props();
   /** "": start now. A task id: wait in Backlog until that task reaches the base branch. */
   let after = $state("");
   const waiting = $derived(variant === "new" && after !== "");
   /** Written down for later (no branch, no folder yet): an idea, or a task that waits. */
   const asDraft = $derived(variant === "draft" || waiting);
 
-  let prompt = $state(draftTask?.prompt || draftTask?.title || "");
+  let prompt = $state(draftTask?.prompt || draftTask?.title || text);
   let agent = $state<Agent>(draftTask?.agent ?? settings.default_agent);
   let agentTouched = false;
   let branch = $state("");

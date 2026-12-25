@@ -120,7 +120,7 @@ exit 0\n";
 /// The `raya` command the lead agent runs. POSIX sh: works in WSL and in Git Bash on Windows
 /// (which is what Claude Code uses there). It only writes a request file and waits for the reply.
 pub const CLI_SH: &str = r#"#!/bin/sh
-# raya: message the agents linked to this one on the Raya canvas.
+# raya: message the agents linked to this one in Raya.
 usage() {
   cat <<'EOF'
 usage:
@@ -128,6 +128,8 @@ usage:
   raya wait [agent...]          block until a linked agent finishes (or needs the user)
   raya ask <agent> <message>    send, then wait for that agent's answer
   raya list                     linked agents and what they are doing
+  raya plan guide               how to lead (or work in) the plan of this task
+  raya plan ask|agree|tasks|found|keep    show it to the user (JSON on stdin, or --file <path>)
 options: --max <seconds>        how long wait/ask may block (default 540)
 A message of "-" is read from stdin.
 EOF
@@ -142,11 +144,28 @@ op="$1"
 [ $# -gt 0 ] && shift
 max=540
 to=""
+plan_json=""
 case "$op" in
   send|ask)
     [ $# -ge 2 ] || { usage >&2; exit 2; }
     to="$1"; shift ;;
   wait|list) ;;
+  plan)
+    [ $# -ge 1 ] || { usage >&2; exit 2; }
+    case "$1" in -h|--help|help) usage; exit 0 ;; esac
+    op="plan-$1"; shift
+    file=""
+    if [ "$1" = "--file" ]; then
+      file="$2"
+      [ -r "$file" ] || { echo "raya: cannot read $file" >&2; exit 2; }
+    fi
+    case "$op" in
+      plan-guide|plan-keep) set -- --max 30 ;;
+      plan-ask|plan-agree|plan-tasks|plan-found)
+        if [ -n "$file" ]; then plan_json="$(cat "$file")"; else plan_json="$(cat)"; fi
+        set -- --max 30 ;;
+      *) usage >&2; exit 2 ;;
+    esac ;;
   -h|--help|help|"") usage; exit 0 ;;
   *) usage >&2; exit 2 ;;
 esac
@@ -160,6 +179,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ "$msg" = "-" ] && msg="$(cat)"
+[ -n "$plan_json" ] && msg="$plan_json"
 id="$(date +%s)-$$"
 tmp="$bus/out/$id.tmp"
 {
@@ -278,7 +298,7 @@ pub fn lead_notice(targets: &[(String, String)]) -> String {
     )
 }
 
-/// Rough token count used for the counters on the canvas (about 4 characters per token).
+/// Rough token count used for the link counters (about 4 characters per token).
 pub fn approx_tokens(text: &str) -> u64 {
     (text.chars().count() as u64).div_ceil(4)
 }

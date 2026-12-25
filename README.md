@@ -113,8 +113,9 @@ Raya lists the agents it finds installed and can install a missing one with its 
 WSL, that means installed inside that distro.
 
 Each agent reports its state through its own hooks or notifications. For Antigravity, Gemini CLI, OpenCode and GitHub
-Copilot this takes a small entry in their global configuration, which does nothing outside Raya's terminals. Turn it off
-in **Settings** and Raya removes it.
+Copilot this takes a small entry in their global configuration. Raya also installs one skill, `raya`, which teaches the
+agents to talk to the app. Neither does anything outside Raya's terminals. **Settings** lists every file; turn the
+integration off there and Raya removes them. Rasante and Mergulho stay inside Raya and are not installed.
 
 ## Privacy
 

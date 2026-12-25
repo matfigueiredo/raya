@@ -115,6 +115,73 @@ export interface TaskPrEvent {
   pr: PrInfo | null;
 }
 
+// ---------- Plans: a request becomes questions, then tasks, each with its agent ----------
+export type Skill = "rasante" | "mergulho";
+export interface Fact {
+  text: string;
+  source: string;
+}
+export interface Question {
+  id: string;
+  text: string;
+  options: { text: string; note: string }[];
+  /** Index of the option the agent would pick. */
+  recommended: number | null;
+  /** null: on the screen now. */
+  answer: string | null;
+}
+export interface PlanTask {
+  key: string;
+  title: string;
+  what: string;
+  proofs: string[];
+  /** Keys of the tasks that must reach the base branch first. */
+  after: string[];
+  agent: Agent | null;
+  /** The card made from it, once the plan started. */
+  task_id: string | null;
+  base: string;
+  landed: boolean;
+}
+export interface Plan {
+  id: string;
+  project_id: string;
+  title: string;
+  ask: string;
+  skill: Skill;
+  lang: string;
+  agent: Agent;
+  /** The task whose agent interviews (in Rasante, the one that does the work too). */
+  lead: string;
+  phase: "talking" | "ready" | "running";
+  created_at: number;
+  known: Fact[];
+  assumed: Fact[];
+  open: Fact[];
+  questions: Question[];
+  /** Rasante: what will change, how it is proved, what is left out. */
+  change: string;
+  proofs: string[];
+  out: Fact[];
+  tasks: PlanTask[];
+  /** An agent found something that may change the plan. */
+  finding?: { by: string; found: string; question: Question } | null;
+  /** A new list of tasks, waiting for the user's yes. */
+  proposal?: PlanTask[] | null;
+  notes: string;
+}
+/** What a decision left behind: cards made or changed, cards gone, cards to start now. */
+export interface PlanStep {
+  plans: Plan[];
+  tasks: Task[];
+  gone: string[];
+  start: string[];
+}
+export interface UserSkill {
+  name: string;
+  description: string;
+}
+
 export interface LinkView {
   id: string;
   /** The lead: it can message `to`. */
@@ -146,6 +213,7 @@ export interface StateView {
   links: LinkView[];
   handles: Record<string, string>;
   links_paused: boolean;
+  plans: Plan[];
   /** Installed from the Microsoft Store (updates come from the Store). */
   packaged: boolean;
   /** The system Raya runs on. */
@@ -313,6 +381,18 @@ export const api = {
   openFolder: (taskId: string) => invoke<void>("open_folder", { taskId }),
   openVscode: (taskId: string) => invoke<void>("open_vscode", { taskId }),
   memoryMb: () => invoke<number>("memory_mb"),
+  planCreate: (a: { projectId: string; ask: string; skill: Skill; agent: Agent; lang: string; inProject: boolean; installDeps: boolean }) => invoke<PlanStep>("plan_create", a),
+  planAnswer: (planId: string, answers: Record<string, string>) => invoke<PlanStep>("plan_answer", { planId, answers }),
+  planSay: (planId: string, text: string) => invoke<void>("plan_say", { planId, text }),
+  planStart: (planId: string, tasks: PlanTask[], proofs: string[], answers: Record<string, string>, installDeps: boolean) =>
+    invoke<PlanStep>("plan_start", { planId, tasks, proofs, answers, installDeps }),
+  planAnswerFinding: (planId: string, answer: string, keep: boolean) => invoke<PlanStep>("plan_answer_finding", { planId, answer, keep }),
+  planChange: (planId: string, apply: boolean, installDeps: boolean) => invoke<PlanStep>("plan_change", { planId, apply, installDeps }),
+  planNotes: (planId: string, text: string) => invoke<void>("plan_notes", { planId, text }),
+  methodGet: (skill: Skill, lang: string) => invoke<{ text: string; mine: boolean }>("method_get", { skill, lang }),
+  /** Empty text: back to Raya's own. */
+  methodSet: (skill: Skill, text: string) => invoke<void>("method_set", { skill, text }),
+  userSkills: (projectId: string) => invoke<UserSkill[]>("user_skills", { projectId }),
   linkCreate: (from: string, to: string) => invoke<LinksPayload>("link_create", { from, to }),
   linkRemove: (id: string) => invoke<void>("link_remove", { id }),
   linksPause: (paused: boolean) => invoke<void>("links_pause", { paused }),

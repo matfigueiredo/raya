@@ -39,6 +39,8 @@ struct Paths {
     inside: String,
     win: String,
     turns_win: String,
+    /// When its terminal opened: an agent still starting would lose what is typed.
+    opened: Instant,
 }
 
 struct Owed {
@@ -111,7 +113,7 @@ pub fn prepare(app: &App, task: &Task, loc: &Location) {
         for e in std::fs::read_dir(raya_core::exec::host_path(&win, "out")).into_iter().flatten().flatten() {
             let _ = std::fs::remove_file(e.path());
         }
-        app.bus.lock().unwrap().paths.insert(task.id.clone(), Paths { loc: loc.clone(), inside, win, turns_win });
+        app.bus.lock().unwrap().paths.insert(task.id.clone(), Paths { loc: loc.clone(), inside, win, turns_win, opened: Instant::now() });
     }
 }
 
@@ -227,6 +229,28 @@ fn with_lead_note(before: &str, note: &str) -> String {
     lines.join("\n")
 }
 
+/// How long an agent gets to start before anything is typed into it.
+const START_UP: Duration = Duration::from_secs(8);
+
+/// How long ago this task's terminal opened.
+pub fn open_for(app: &App, task_id: &str) -> Option<Duration> {
+    app.bus.lock().unwrap().paths.get(task_id).map(|p| p.opened.elapsed())
+}
+
+fn started_up(app: &App, task_id: &str) -> bool {
+    app.bus.lock().unwrap().paths.get(task_id).is_none_or(|p| p.opened.elapsed() >= START_UP)
+}
+
+/// The user's decision was sent to this agent: it is working from now on, whatever its last
+/// report said. Only for agents that report, whose next report takes it from here.
+pub fn mark_working(app: &App, task: &Task) {
+    let reports = task.agent == Agent::Claude || app.activity.lock().unwrap().get(&task.id).is_some_and(|a| a.file_status.is_some());
+    let file = app.watched.lock().unwrap().get(&task.id).cloned();
+    if let Some(file) = file.filter(|_| reports) {
+        let _ = std::fs::write(file, "working");
+    }
+}
+
 /// Tells a task's agent something. `now` false: Claude Code gets it along with the user's
 /// next message (no extra turn); the others get it typed in once, when the agent is quiet.
 /// `now` true (the user asked): typed in right away if the agent is quiet, else when it is.
@@ -248,7 +272,7 @@ pub fn tell(app: &App, task: &Task, loc: &Location, text: &str, now: bool) {
         let term = app.agent_terms.lock().unwrap().get(&task.id).cloned();
         let quiet = app.activity.lock().unwrap().get(&task.id).map(|a| a.last_output.elapsed() >= QUIET_AFTER).unwrap_or(true);
         if let Some(term) = term {
-            if quiet && !links::screen_asks_user(&screen_text(app, &task.id)) && type_message(app, &term, text) {
+            if quiet && started_up(app, &task.id) && !links::screen_asks_user(&screen_text(app, &task.id)) && type_message(app, &term, text) {
                 return;
             }
         }
@@ -263,7 +287,7 @@ fn deliver_notices(app: &App) {
     for (lead, text) in pending {
         let Some(term) = app.agent_terms.lock().unwrap().get(&lead).cloned() else { continue };
         let quiet = app.activity.lock().unwrap().get(&lead).map(|a| a.last_output.elapsed() >= QUIET_AFTER * 2).unwrap_or(true);
-        if !quiet || links::screen_asks_user(&screen_text(app, &lead)) {
+        if !quiet || !started_up(app, &lead) || links::screen_asks_user(&screen_text(app, &lead)) {
             continue;
         }
         app.bus.lock().unwrap().notices.remove(&lead);
@@ -541,11 +565,16 @@ fn handle_request(
     paused: bool,
 ) -> bool {
     let reply = |ok: bool, text: &str| write_reply(&paths.win, &req.id, ok, text);
+    if req.op.starts_with("plan-") {
+        let (ok, text) = crate::plans::handle_request(handle, app, lead, req);
+        reply(ok, &text);
+        return false;
+    }
     let targets: Vec<&Task> = all.iter().filter(|l| l.from == lead).filter_map(|l| tasks.iter().find(|t| t.id == l.to)).collect();
     let h = |id: &str| handles.get(id).cloned().unwrap_or_default();
     let linked_list = || {
         if targets.is_empty() {
-            "none (the user links agents on the Raya canvas)".to_string()
+            "none (the user links agents in Raya)".to_string()
         } else {
             targets.iter().map(|t| format!("@{}", h(&t.id))).collect::<Vec<_>>().join(", ")
         }
@@ -680,7 +709,7 @@ mod tests {
         let mut bus = Bus::default();
         for id in ["a", "b", "gone"] {
             let loc = Location::Local { path: "/x".into() };
-            bus.paths.insert(id.into(), Paths { loc, inside: String::new(), win: String::new(), turns_win: String::new() });
+            bus.paths.insert(id.into(), Paths { loc, inside: String::new(), win: String::new(), turns_win: String::new(), opened: Instant::now() });
             bus.notices.insert(id.into(), "note".into());
             bus.inbox.insert(id.into(), vec![]);
             bus.sends_since_user.insert(id.into(), 1);
