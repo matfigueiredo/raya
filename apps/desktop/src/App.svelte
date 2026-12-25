@@ -22,7 +22,7 @@
   import { loadSettings } from "./lib/settings.svelte";
   import { tip } from "./lib/tip";
   import { brief } from "./lib/plan/brief";
-  import { sideNeeded, waitsUser } from "./lib/plan/map";
+  import { delivered, sideNeeded, waitsUser } from "./lib/plan/map";
   import { platform } from "./lib/platform.svelte";
   import { updater, initUpdater, installUpdate, checkForUpdate, releaseNotes } from "./lib/updater.svelte";
 
@@ -786,7 +786,7 @@
    *  terminal. */
   function openCard(task: Task) {
     const p = leads.get(task.id);
-    if (p && (p.skill === "mergulho" || p.phase !== "running" || waitsUser(p))) showPlan(p);
+    if (p && (p.skill === "mergulho" || p.phase !== "running" || waitsUser(p) || delivered(p))) showPlan(p);
     else openTask(task);
   }
   /** Runs a decision on a plan and follows it: new cards, and the tasks that start now. */
@@ -1884,7 +1884,7 @@
               <div class="tasks" transition:fly={{ y: -4, duration: d(160) }}>
                 {#each projectTasks as task (task.id)}
                   {@const st = statusOf(task.id)}
-                  {@const line = leads.has(task.id) ? brief(leads.get(task.id)!, project.base_branch) : null}
+                  {@const line = leads.has(task.id) ? brief(leads.get(task.id)!, project.base_branch, st !== "working") : null}
                   <div class="task" class:selected={mode === "tabs" ? task.id === selectedTaskId : task.id === hereTask?.id} in:fly={{ x: -8, duration: d(200), easing: cubicOut }}>
                     {#if renaming?.id === task.id}
                     <div class="task-main">
@@ -2024,13 +2024,19 @@
                   onPickFiles={() => pickFiles(p.project_id)}
                   onImage={(bytes, ext) => api.pasteImage(p.project_id, bytes, ext, true).catch((e) => (say(errorText(e), true), ""))}
                   onAnswer={(answers) => decide(() => api.planAnswer(p.id, answers), [p.lead])}
-                  onSay={(text) => decide(() => api.planSay(p.id, text).then(() => ({ plans, tasks: [], gone: [], start: [] })), [p.lead])}
+                  onSay={(text) => decide(() => api.planSay(p.id, text), [p.lead])}
                   onStart={(list, proofs, answers) => decide(() => api.planStart(p.id, list, proofs, answers, settings.install_deps), p.skill === "rasante" ? [p.lead] : [])}
                   onFinding={(answer, keep) => decide(() => api.planAnswerFinding(p.id, answer, keep), wake)}
                   onChange={(apply) => decide(() => api.planChange(p.id, apply, settings.install_deps))}
                   onOpen={(id) => {
                     const tk = tasks.find((x) => x.id === id);
                     if (tk) openTask(tk);
+                  }}
+                  onChanges={(id) => {
+                    const tk = tasks.find((x) => x.id === id);
+                    if (!tk) return;
+                    openTask(tk);
+                    if (!panelOpen) togglePanel();
                   }}
                   onStartTask={(id) => {
                     const tk = tasks.find((x) => x.id === id);

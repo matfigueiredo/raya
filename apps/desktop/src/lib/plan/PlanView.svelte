@@ -5,8 +5,9 @@
   import { onMount, untrack } from "svelte";
   import { api, agentLabel, type Agent, type Plan, type PlanTask, type Status, type Task } from "../api";
   import { t } from "../i18n.svelte";
-  import { compare, layout, line, NODE, waitsUser, without } from "./map";
-  import { draftOf } from "./drafts.svelte";
+  import { compare, layout, line, NODE, spoke, waitsUser, without } from "./map";
+  import { draftOf, sawTalk } from "./drafts.svelte";
+  import Conversation from "./Conversation.svelte";
   import Notes from "./Notes.svelte";
   import Questions from "./Questions.svelte";
   import Side from "./Side.svelte";
@@ -35,11 +36,13 @@
     onChange: (apply: boolean) => Promise<boolean>;
     onOpen: (taskId: string) => void;
     onStartTask: (taskId: string) => void;
+    /** Its terminal, with what it changed beside it. */
+    onChanges: (taskId: string) => void;
     /** The right column is closed. */
     closed: boolean;
     onShowSide: () => void;
   }
-  let { plan, tasks, statuses, base, leadOpen, talk, onTalk, onSink, onNote, onNoteSend, onNoteRemove, onPickFiles, onImage, onAnswer, onSay, onStart, onFinding, onChange, onOpen, onStartTask, closed, onShowSide }: Props = $props();
+  let { plan, tasks, statuses, base, leadOpen, talk, onTalk, onSink, onNote, onNoteSend, onNoteRemove, onPickFiles, onImage, onAnswer, onSay, onStart, onFinding, onChange, onOpen, onStartTask, onChanges, closed, onShowSide }: Props = $props();
 
   let d = $derived(draftOf(plan));
   let busy = $state(false);
@@ -111,8 +114,34 @@
   /** What the user asked for went to the agent; until the next thing it shows. */
   let told = $state(false);
   $effect(() => {
-    void [plan.phase, plan.questions.length, plan.tasks.length, plan.proposal];
+    void [plan.phase, plan.questions.length, plan.tasks.length, plan.proposal, spoke(plan)];
     untrack(() => (told = false));
+  });
+
+  // ---------- The conversation ----------
+  /** Rasante, started, and there is talk since: the agent delivered, or is at what was said next. */
+  let since = $derived(plan.skill === "rasante" && plan.phase === "running" && (plan.talk?.length ?? 0) > plan.before);
+  let talkNow = $derived(since ? plan.talk.slice(plan.before) : (plan.talk ?? []));
+  let talkBefore = $derived(since ? plan.talk.slice(0, plan.before) : []);
+  /** The agent ended its turn and nothing of it came here: what it said is in its terminal. */
+  let silent = $state(false);
+  $effect(() => {
+    silent = false;
+    if (statuses[plan.lead] !== "done" || spoke(plan)) return;
+    // Its words may come a moment after its status.
+    const id = setTimeout(() => (silent = true), 2500);
+    return () => clearTimeout(id);
+  });
+  let main = $state<HTMLElement>();
+  let heard = untrack(() => plan.talk?.length ?? 0);
+  $effect(() => {
+    sawTalk(plan);
+    const n = plan.talk?.length ?? 0;
+    if (n === heard) return;
+    const next = n > heard && n > 1;
+    heard = n;
+    // A new message is read from its beginning; the ones before it stay above.
+    if (next) requestAnimationFrame(() => main?.querySelector(".now > .talk > :last-child")?.scrollIntoView({ block: "start" }));
   });
 
   // ---------- Rasante ----------
@@ -221,21 +250,50 @@
   </form>
 {/snippet}
 
+{#snippet goOn()}
+  <form class="part" onsubmit={say}>
+    <label for="plan-say"><h2>{t("ask.go")}</h2></label>
+    <textarea
+      id="plan-say"
+      class="box"
+      rows="3"
+      data-say
+      placeholder={t("plan.goOn")}
+      bind:value={d.say}
+      onkeydown={(e) => {
+        if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+        e.preventDefault();
+        e.currentTarget.form?.requestSubmit();
+      }}
+    ></textarea>
+    <div class="acts">
+      <button type="submit" class="btn" class:primary={!since} disabled={busy || !d.say.trim()}>{t("plan.send")}</button>
+      <Talk {talk} onTalk={talkIn} />
+    </div>
+  </form>
+{/snippet}
+
+{#snippet earlier(list: Plan["talk"], open: boolean)}
+  {#if list?.length}
+    <details {open}><summary>{t("plan.talk")}</summary><Conversation talk={list} /></details>
+  {/if}
+{/snippet}
+
 {#snippet notes()}
   <Notes notes={plan.context ?? []} draft={d} {busy} {talk} onTalk={talkIn} onAdd={(text, files, send) => act(() => onNote(text, files, send))} onSend={(id) => act(() => onNoteSend(id))} onRemove={onNoteRemove} onPick={onPickFiles} {onImage} />
 {/snippet}
 
 {#snippet leadLine()}
-  {#if leadStuck || !leadOpen}
-    <p class:warn={leadStuck}>{leadStuck ? t("plan.leadAsks") : t("plan.leadClosed")}</p>
+  {#if leadStuck || !leadOpen || silent}
+    <p class:warn={leadStuck}>{leadStuck ? t("plan.leadAsks") : !leadOpen ? t("plan.leadClosed") : t("plan.inTerminal")}</p>
   {/if}
-  <div class="acts"><button type="button" class="btn" class:primary={leadStuck || !leadOpen} onclick={() => onOpen(plan.lead)}>{t("plan.openTerminal")}</button></div>
+  <div class="acts"><button type="button" class="btn" class:primary={leadStuck || !leadOpen || silent} onclick={() => onOpen(plan.lead)}>{t("plan.openTerminal")}</button></div>
 {/snippet}
 
 <div class="plan-screen" bind:this={root} onfocusin={(e) => (e.target as HTMLElement).matches?.("[data-say]") && (last = e.target as HTMLInputElement)}>
   {#if big && plan.phase !== "talking"}
     <!-- The map: tasks from left to right, in the order they can happen. -->
-    <div class="main">
+    <div class="main" bind:this={main}>
       {#if pending.length}
         <form class="form ask" onsubmit={sendAnswers}>
           <h1>{pending.length === 1 ? t("plan.question1") : t("plan.questions", { n: pending.length })}</h1>
@@ -341,6 +399,7 @@
           {#if x.what}<p class="pre">{x.what}</p>{/if}
           {#if holding(x).length && !x.landed}<p class="muted">{t("plan.afterLanding", { list: holding(x).map(titleOf).join(", "), base })}</p>{/if}
         </div>
+        {#if x.report}<section><h2>{t("plan.delivery")}</h2><Conversation talk={[{ user: false, text: x.report }]} /></section>{/if}
         {#if x.proofs.length}<section><h2>{t("plan.proofs")}</h2><ul class="facts">{#each x.proofs as p (p)}<li>{p}</li>{/each}</ul></section>{/if}
         {#if c}
           <div class="acts">
@@ -356,6 +415,7 @@
         {@render answersList()}
       {/if}
 
+      {#if !current}{@render earlier(plan.talk, spoke(plan))}{/if}
       {#if !findingOpen && !plan.proposal && !current}
         {@render sayForm(t("plan.changeIt"), t("plan.send"))}
         {#if leadStuck || told}{@render leadLine()}{/if}
@@ -363,8 +423,27 @@
       {#if !current}{@render notes()}{/if}
     </Side>
   {:else}
-    <div class="main">
-      {#if !big && plan.phase !== "talking"}
+    <div class="main" bind:this={main}>
+      {#if since && !findingOpen}
+        <!-- Rasante, delivered: what the agent says it did, and what to do next. -->
+        <div class="form now">
+          <h1>{plan.title}</h1>
+          <details>
+            <summary>{t("plan.agreed")}</summary>
+            <div class="agreed"><p class="pre">{plan.change}</p><ul class="facts">{#each plan.proofs as p (p)}<li>{p}</li>{/each}</ul></div>
+          </details>
+          {@render earlier(talkBefore, false)}
+          <Conversation talk={talkNow} />
+          {#if spoke(plan)}
+            {#if leadStuck}{@render leadLine()}{/if}
+            <div class="acts"><button type="button" class="btn primary" onclick={() => onChanges(plan.lead)}>{t("plan.seeChanges")}</button></div>
+            {@render goOn()}
+          {:else}
+            {#if !leadStuck && leadOpen && !silent}<p class="muted" role="status">{t("plan.replying")}</p>{/if}
+            {@render leadLine()}
+          {/if}
+        </div>
+      {:else if !big && plan.phase !== "talking"}
         <!-- Rasante: what changes and how it is proved, agreed on one page. -->
         <form class="form" onsubmit={startSmall}>
           <h1>{plan.title}</h1>
@@ -389,9 +468,20 @@
               <Questions questions={[finding.question]} draft={d} />
               <div class="acts"><button type="button" class="btn primary" disabled={busy || !said(finding.question)} onclick={sendFinding as never}>{t("plan.answer")}</button></div>
             {/if}
-            <div class="acts"><button type="button" class="btn" onclick={() => onOpen(plan.lead)}>{t("plan.openTerminal")}</button></div>
+            {#if !findingOpen}
+              {#if !leadStuck && leadOpen && !silent}<p class="muted" role="status">{t("plan.working")}</p>{/if}
+              {@render leadLine()}
+            {:else}
+              <div class="acts"><button type="button" class="btn" onclick={() => onOpen(plan.lead)}>{t("plan.openTerminal")}</button></div>
+            {/if}
           {/if}
         </form>
+        {#if plan.talk?.length}
+          <div class="form after">
+            {@render earlier(plan.talk, spoke(plan) && plan.phase === "ready")}
+            {#if spoke(plan) && plan.phase === "ready"}{@render goOn()}{/if}
+          </div>
+        {/if}
       {:else if pending.length}
         <form class="form" onsubmit={sendAnswers}>
           <h1>{pending.length === 1 ? t("plan.question1") : t("plan.questions", { n: pending.length })}</h1>
@@ -402,11 +492,17 @@
           </div>
         </form>
       {:else}
-        <div class="form">
+        <div class="form now">
           <h1>{plan.title}</h1>
-          <p class="pre">{plan.ask}</p>
-          {#if !leadStuck && leadOpen}<p class="muted" role="status">{decided.length ? t("plan.thinking") : t("plan.reading")}</p>{/if}
-          {@render leadLine()}
+          {#if plan.ask.trim() !== plan.title}<p class="pre">{plan.ask}</p>{/if}
+          {#if plan.talk?.length}<Conversation talk={plan.talk} />{/if}
+          {#if spoke(plan)}
+            {#if leadStuck}{@render leadLine()}{/if}
+            {@render goOn()}
+          {:else}
+            {#if !leadStuck && leadOpen && !silent}<p class="muted" role="status">{plan.talk?.length ? t("plan.replying") : decided.length ? t("plan.thinking") : t("plan.reading")}</p>{/if}
+            {@render leadLine()}
+          {/if}
         </div>
       {/if}
     </div>
@@ -422,6 +518,28 @@
 </div>
 
 <style>
+  details {
+    min-width: 0;
+  }
+  summary {
+    width: fit-content;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  summary:hover {
+    color: var(--text);
+  }
+  details[open] > summary {
+    margin-bottom: 12px;
+  }
+  .agreed {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .after {
+    margin-top: 28px;
+  }
   .pre {
     white-space: pre-wrap;
   }

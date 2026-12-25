@@ -262,7 +262,7 @@
             {@const st = statusOf(tk)}
             {@const pr = prText(tk)}
             {@const plan = plans.find((p) => p.lead === tk.id)}
-            {@const line = plan ? brief(plan, baseName(project, t("base.word"))) : null}
+            {@const line = plan ? brief(plan, baseName(project, t("base.word")), st !== "working") : null}
             <li data-card={tk.id} class:ghosted={drag?.id === tk.id}>
               <button class="card" class:draft={!!tk.draft} onpointerdown={(e) => pointerDown(e, tk)} onclick={() => click(tk)} onkeydown={(e) => cardKey(e, tk)}>
                 <span class="title">{taskName(tk)}</span>

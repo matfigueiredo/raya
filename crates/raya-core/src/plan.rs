@@ -83,6 +83,17 @@ pub struct PlanTask {
     /// Its work is in the base branch.
     #[serde(default)]
     pub landed: bool,
+    /// The last thing its agent said at the end of a turn, as Markdown.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub report: String,
+}
+
+/// One message between the user and the agent that leads the plan. The agent's are Markdown.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Said {
+    pub user: bool,
+    pub text: String,
 }
 
 /// Something found on the way that may change the plan.
@@ -149,6 +160,15 @@ pub struct Plan {
     /// Started in a terminal that already had a name: the agent does not change it.
     #[serde(default)]
     pub named: bool,
+    /// What was said on the plan's screen after the request, in order.
+    #[serde(default)]
+    pub talk: Vec<Said>,
+    /// Rasante: how much of `talk` came before the user said to start.
+    #[serde(default)]
+    pub before: usize,
+    /// The tasks whose agent showed something in this turn: its closing words only repeat it.
+    #[serde(skip)]
+    pub showed: Vec<String>,
 }
 
 /// One note of the user: words, files, or both.
@@ -265,6 +285,9 @@ struct FoundIn {
 const SHOWN: &str = "Shown to the user in Raya. End your turn now: what they decide arrives here as a message.";
 const MAX_QUESTIONS: usize = 8;
 const MAX_TASKS: usize = 20;
+/// Kept of a plan's conversation: the state file is written whole at every change.
+const MAX_TALK: usize = 60;
+const MAX_SAID: usize = 20_000;
 
 fn read<T: for<'a> Deserialize<'a>>(json: &str) -> Result<T, String> {
     // A code fence around the JSON is a common slip.
@@ -349,9 +372,49 @@ impl Plan {
         }
     }
 
+    fn add_said(&mut self, user: bool, text: &str) {
+        self.talk.push(Said { user, text: text.trim().chars().take(MAX_SAID).collect() });
+        let extra = self.talk.len().saturating_sub(MAX_TALK);
+        self.talk.drain(..extra);
+        self.before = self.before.saturating_sub(extra);
+    }
+
+    /// What an agent said to the user at the end of a turn. True when there is something new to
+    /// show: closing words after a command that showed something are left out.
+    pub fn turn_ended(&mut self, task_id: &str, text: &str) -> bool {
+        let showed = self.showed.iter().any(|t| t == task_id);
+        self.showed.retain(|t| t != task_id);
+        if showed || text.trim().is_empty() || !self.has(task_id) {
+            return false;
+        }
+        if self.lead == task_id {
+            self.add_said(false, text);
+        } else if let Some(t) = self.tasks.iter_mut().find(|t| t.task_id.as_deref() == Some(task_id)) {
+            t.report = text.trim().chars().take(MAX_SAID).collect();
+        }
+        true
+    }
+
     /// A `raya plan <op>` from the agent of `task_id`. The text goes back to the agent; Err
     /// tells it what to fix.
     pub fn receive(&mut self, task_id: &str, op: &str, json: &str) -> Result<String, String> {
+        // For the agents whose final message Raya cannot read: words, not JSON.
+        if op == "answer" {
+            self.showed.retain(|t| t != task_id);
+            if !self.turn_ended(task_id, json) {
+                return Err("Nothing came in. Send the text on standard input or with --file <path>.".into());
+            }
+            self.showed.push(task_id.to_string());
+            return Ok(SHOWN.into());
+        }
+        let done = self.receive_json(task_id, op, json);
+        if done.is_ok() && !self.showed.iter().any(|t| t == task_id) {
+            self.showed.push(task_id.to_string());
+        }
+        done
+    }
+
+    fn receive_json(&mut self, task_id: &str, op: &str, json: &str) -> Result<String, String> {
         let lead = self.lead == task_id;
         match op {
             "ask" | "agree" | "tasks" | "keep" if !lead => {
@@ -447,6 +510,7 @@ impl Plan {
                 t.task_id = old.task_id.clone();
                 t.base = old.base.clone();
                 t.landed = old.landed;
+                t.report = old.report.clone();
                 t.agent = t.agent.or(old.agent);
             }
         }
@@ -491,6 +555,7 @@ impl Plan {
         let said = self.note_answers(answers)?;
         self.proofs = clean(proofs);
         self.phase = Phase::Running;
+        self.before = self.talk.len();
         let answers = if said.is_empty() { String::new() } else { format!("\n\nAnswers:\n{said}") };
         Some(format!("[Raya] The user agreed: start now, from step 3 of the skill.\n\nProve exactly these situations:\n{}{answers}", bullets(&self.proofs)))
     }
@@ -563,19 +628,21 @@ impl Plan {
         ))
     }
 
-    /// The user wants something different, in their own words.
-    pub fn change_message(&self, text: &str) -> String {
+    /// The user asks or wants something, in their own words. Returns the message for the agent.
+    pub fn user_says(&mut self, text: &str) -> String {
         let text = text.trim();
+        self.add_said(true, text);
+        const ONLY_ASKS: &str = "If it only asks something, answer it and change nothing.";
         if self.skill == Skill::Rasante {
             return match self.phase {
-                Phase::Running => format!("[Raya] The user adds: {text}"),
-                _ => format!("[Raya] The user adds: {text}\n\nTake it in and show the agreement again with `raya plan agree`."),
+                Phase::Running => format!("[Raya] The user says: {text}\n\n{ONLY_ASKS} If it changes what was agreed, that is their yes: do it and prove it the same way."),
+                _ => format!("[Raya] The user says: {text}\n\n{ONLY_ASKS} If it asks for a change, show the agreement with `raya plan agree`, with this in it, and wait."),
             };
         }
         match self.phase {
-            Phase::Talking => format!("[Raya] The user adds: {text}\n\nTake it in: if it changes the questions, ask the round again with `raya plan ask`."),
+            Phase::Talking => format!("[Raya] The user says: {text}\n\n{ONLY_ASKS} If it asks for a change or changes the questions, go on from step 1 of the skill: `raya plan ask`, or `raya plan tasks` with nothing left to decide."),
             _ => format!(
-                "[Raya] The user wants to change the plan: {text}\n\nToday's tasks: {}\n\nAsk with `raya plan ask` only if something is left to decide. Then show the whole new list with `raya plan tasks` (same key for the ones that stay).",
+                "[Raya] The user says about the plan: {text}\n\n{ONLY_ASKS} If it changes the plan: today's tasks are {}\n\nAsk with `raya plan ask` only if something is left to decide. Then show the whole new list with `raya plan tasks` (same key for the ones that stay).",
                 serde_json::to_string(&self.brief()).unwrap_or_default()
             ),
         }
@@ -621,7 +688,8 @@ impl Plan {
     }
 
     /// What `raya plan guide` prints: the method, where this plan is, and how to show things.
-    pub fn guide(&self, task_id: &str, method: &Methods, kept: &[Kept]) -> String {
+    /// `reads`: Raya gets this agent's final message by itself.
+    pub fn guide(&self, task_id: &str, method: &Methods, kept: &[Kept], reads: bool) -> String {
         let en = self.lang == "en";
         let lead = self.lead == task_id;
         let mut out = Vec::new();
@@ -634,7 +702,8 @@ impl Plan {
             out.push("You have one task of a bigger plan, and the user already agreed to it: skip steps 1's questions and step 2 of the skill, and start from step 3. Commit your work in your branch when it is proven; the user merges it.".into());
             out.push(FOUND_HELP.into());
         } else {
-            out.push("You show things with the commands below, not by asking in the terminal. After each one, end your turn: the answer arrives as a message. Only the final report goes in the terminal.".into());
+            out.push("You show things with the commands below, not by asking in the terminal. After each one, end your turn: the answer arrives as a message.".into());
+            out.push("If the request only asks something, with nothing to build or change, just answer it: no agreement, no questions, no tasks, no file changed. The user may ask more, or then ask for a change: that is when the skill's steps start.".into());
             out.push(match self.skill {
                 Skill::Mergulho => format!("{ASK_HELP}\n\n{TASKS_HELP}\n\nDo not change any file, create branches or start the work yourself: other agents do each task."),
                 Skill::Rasante => format!("{AGREE_HELP}\n\nWait for the message saying the user agreed before changing any file. If the work turns out to need Mergulho, say so in \"change\".\n\n{FOUND_HELP}"),
@@ -644,6 +713,7 @@ impl Plan {
                 out.push(format!("Questions that were missing in this project's earlier plans. Ask them again when they apply:\n{}", bullets(&mine)));
             }
         }
+        out.push(if reads { SAY_HELP.into() } else { format!("{SAY_HELP_SEND}\n\n{ANSWER_HELP}") });
         out.push(STDIN_HELP.into());
         out.push(format!("# This plan\n\nThe user asked:\n{}", self.ask));
         let list: Vec<String> = self.context.iter().filter(|n| !n.private).map(Note::say).collect();
@@ -724,7 +794,12 @@ EOF
 
 Only for what changes the agreement or another task. Everything else, solve or mention at the end."#;
 
-const STDIN_HELP: &str = "The `raya plan` commands read JSON on standard input. In PowerShell, write the JSON to a UTF-8 file outside the project and add `--file <path>` to the command instead. If a sandbox hides the home folder, run `raya` outside it. The texts are shown as they are, without Markdown.";
+const STDIN_HELP: &str = "The `raya plan` commands read JSON on standard input. In PowerShell, write the JSON to a UTF-8 file outside the project and add `--file <path>` to the command instead. If a sandbox hides the home folder, run `raya` outside it. The texts in the JSON are shown as they are, without Markdown.";
+
+/// Where the user reads the agent: on the plan's screen, not in the terminal.
+const SAY_HELP: &str = "The user reads you on the plan's screen, not in the terminal. When you answer a question or finish the work, your final message of the turn is shown there: make it complete by itself, in simple Markdown (headings, lists, `code`), without tables.";
+const SAY_HELP_SEND: &str = "The user reads you on the plan's screen, not in the terminal. When you answer a question or finish the work, send that text with `raya plan answer`: complete by itself, in simple Markdown (headings, lists, `code`), without tables. Then end your turn.";
+const ANSWER_HELP: &str = "raya plan answer <<'EOF'\nyour answer or final report\nEOF";
 
 /// The two skills' texts: Raya's own, unless the user rewrote one.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -856,7 +931,7 @@ mod tests {
         p.tidy();
         assert!(!p.keep_note("n9".into(), "  ", vec![" ".into()]));
         assert!(p.keep_note("n1".into(), " Só no Pix ", vec!["/home/me/tela.png".into()]));
-        assert!(!p.guide("lead", &Methods::default(), &[]).contains("Só no Pix"), "a note is the user's own until sent");
+        assert!(!p.guide("lead", &Methods::default(), &[], true).contains("Só no Pix"), "a note is the user's own until sent");
         let said = p.send_note("n1").unwrap();
         assert!(p.send_note("n1").is_none(), "sent once");
         assert!(said.contains("Só no Pix") && said.contains("File: /home/me/tela.png") && said.contains("raya plan ask"));
@@ -864,11 +939,46 @@ mod tests {
         p.receive("lead", "tasks", TASKS).unwrap();
         p.tasks[0].task_id = Some("ta".into());
         for who in ["lead", "ta"] {
-            let guide = p.guide(who, &Methods::default(), &[]);
+            let guide = p.guide(who, &Methods::default(), &[], true);
             assert!(guide.contains("Só no Pix") && guide.contains("/home/me/tela.png") && !guide.contains("de antes"));
         }
         p.context.clear();
-        assert!(!p.guide("ta", &Methods::default(), &[]).contains("Só no Pix"));
+        assert!(!p.guide("ta", &Methods::default(), &[], true).contains("Só no Pix"));
+    }
+
+    #[test]
+    fn a_question_is_answered_on_the_plans_screen() {
+        let mut p = plan(Skill::Rasante);
+        assert!(p.guide("lead", &Methods::default(), &[], true).contains("just answer it"));
+        assert!(p.guide("lead", &Methods::default(), &[], false).contains("raya plan answer <<"));
+        assert!(p.turn_ended("lead", " É uma loja. ") && !p.turn_ended("other", "x") && !p.turn_ended("lead", " "));
+        let said = p.user_says("e o checkout?");
+        assert!(said.contains("e o checkout?") && said.contains("raya plan agree"));
+        // Without a hook, the agent sends it; its closing words are not shown again.
+        p.receive("lead", "answer", "Fica em `src`.").unwrap();
+        assert!(!p.turn_ended("lead", "Respondi na tela."));
+        assert_eq!(p.talk.iter().map(|s| (s.user, s.text.as_str())).collect::<Vec<_>>(), [(false, "É uma loja."), (true, "e o checkout?"), (false, "Fica em `src`.")]);
+        // The same agent goes on to a change: what it shows is not repeated as an answer.
+        p.receive("lead", "agree", r#"{"title":"Checkout","change":"x","proofs":["y"]}"#).unwrap();
+        assert!(!p.turn_ended("lead", "Mostrei o combinado."));
+        p.start_rasante(vec!["y".into()], &answers(&[])).unwrap();
+        assert!(p.turn_ended("lead", "Pronto."));
+        assert_eq!((p.before, p.talk.len()), (3, 4));
+        for n in 0..MAX_TALK {
+            p.turn_ended("lead", &n.to_string());
+        }
+        assert_eq!((p.before, p.talk.len()), (0, MAX_TALK));
+    }
+
+    #[test]
+    fn a_task_of_the_plan_keeps_its_agents_report() {
+        let mut p = plan(Skill::Mergulho);
+        p.receive("lead", "tasks", TASKS).unwrap();
+        p.set_tasks(p.tasks.clone()).unwrap();
+        p.tasks[0].task_id = Some("ta".into());
+        assert!(p.turn_ended("ta", "Feito.") && p.talk.is_empty());
+        assert_eq!(p.carry_over(p.tasks.clone())[0].report, "Feito.");
+        assert_eq!(p.tasks[0].report, "Feito.");
     }
 
     #[test]
@@ -982,18 +1092,18 @@ mod tests {
     fn the_guide_fits_who_asks() {
         let mut p = plan(Skill::Mergulho);
         let kept = [Kept { project_id: "shop".into(), text: "E no parcelado?".into() }, Kept { project_id: "other".into(), text: "não é daqui".into() }];
-        let lead = p.guide("lead", &Methods::default(), &kept);
+        let lead = p.guide("lead", &Methods::default(), &kept, true);
         assert!(lead.contains("# Mergulho") && lead.contains("raya plan ask <<") && lead.contains("E no parcelado?") && !lead.contains("não é daqui"));
         p.receive("lead", "tasks", TASKS).unwrap();
         p.tasks[1].task_id = Some("tb".into());
-        let worker = p.guide("tb", &Methods::default(), &kept);
+        let worker = p.guide("tb", &Methods::default(), &kept, true);
         assert!(worker.contains("# Rasante") && worker.contains("raya plan found") && !worker.contains("raya plan tasks <<") && worker.contains("vencido: avisa"));
         // The agent answers in the request's language, not the window's.
         assert!(worker.contains("in the language of their own request") && worker.contains("The user asked:\nquero cupom"));
         // A skill the user rewrote is the one the agent gets; Raya's own text is not kept twice.
         let mut mine = Methods::default();
         mine.set(Skill::Mergulho, "# Meu jeito");
-        assert!(p.guide("lead", &mine, &[]).starts_with("# Meu jeito"));
+        assert!(p.guide("lead", &mine, &[], true).starts_with("# Meu jeito"));
         mine.set(Skill::Mergulho, original(Skill::Mergulho, true));
         assert_eq!(mine, Methods::default());
     }
@@ -1002,6 +1112,8 @@ mod tests {
     fn what_was_saved_comes_back_the_same() {
         let mut p = plan(Skill::Mergulho);
         p.receive("lead", "ask", r#"{"known":["a"],"questions":[{"text":"q?","options":["x"]}]}"#).unwrap();
+        p.turn_ended("lead", "ok");
+        p.turn_ended("lead", "Uma resposta.");
         let back: Plan = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
         assert_eq!(back, p);
     }
