@@ -1611,7 +1611,7 @@ async fn task_ask_sync(app: State<'_, App>, task_id: String) -> CmdResult<()> {
     if task.agent == Agent::Shell {
         return Err("esta tarefa não tem agente: use \"Trazer a base\"".into());
     }
-    if !app.agent_terms.lock().unwrap().contains_key(&task_id) {
+    if !app.agent_terms.lock().unwrap().contains_key(&task_id) || bus::has_ended(&app, &task_id) {
         return Err("o terminal do agente está fechado: abra a tarefa e peça de novo".into());
     }
     let base = &project.base_branch;

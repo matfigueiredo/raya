@@ -27,6 +27,8 @@ pub struct Bus {
     sends_since_user: HashMap<String, u32>,
     /// Leads without a prompt hook (not Claude Code): the note to type into them once they are idle.
     notices: HashMap<String, String>,
+    /// Tasks just sent something after their agent exited: the window tells the user.
+    unheard: HashSet<String>,
     /// Link id -> messages and approximate tokens that went through it.
     counts: HashMap<String, (u32, u64)>,
     logs: HashMap<String, Vec<LogEntry>>,
@@ -268,7 +270,12 @@ pub fn tell(app: &App, task: &Task, loc: &Location, text: &str, now: bool) {
         }
         return;
     }
-    if now {
+    // Only the shell is left in there: it waits for the agent to be opened again.
+    let ended = raya_core::tasks::agent_ended(loc, &task.id);
+    if now && ended && app.agent_terms.lock().unwrap().contains_key(&task.id) {
+        app.bus.lock().unwrap().unheard.insert(task.id.clone());
+    }
+    if now && !ended {
         let term = app.agent_terms.lock().unwrap().get(&task.id).cloned();
         let quiet = app.activity.lock().unwrap().get(&task.id).map(|a| a.last_output.elapsed() >= QUIET_AFTER).unwrap_or(true);
         if let Some(term) = term {
@@ -281,13 +288,19 @@ pub fn tell(app: &App, task: &Task, loc: &Location, text: &str, now: bool) {
     app.bus.lock().unwrap().notices.entry(task.id.clone()).and_modify(|n| *n = format!("{n}\n{text}")).or_insert_with(|| text.to_string());
 }
 
+/// The agent of this task has exited, whether its terminal is still open or not.
+pub fn has_ended(app: &App, task_id: &str) -> bool {
+    let loc = app.bus.lock().unwrap().paths.get(task_id).map(|p| p.loc.clone());
+    loc.is_some_and(|loc| raya_core::tasks::agent_ended(&loc, task_id))
+}
+
 /// Types one pending note into an idle lead (agents without a prompt hook).
 fn deliver_notices(app: &App) {
     let pending: Vec<(String, String)> = app.bus.lock().unwrap().notices.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     for (lead, text) in pending {
         let Some(term) = app.agent_terms.lock().unwrap().get(&lead).cloned() else { continue };
         let quiet = app.activity.lock().unwrap().get(&lead).map(|a| a.last_output.elapsed() >= QUIET_AFTER * 2).unwrap_or(true);
-        if !quiet || !started_up(app, &lead) || links::screen_asks_user(&screen_text(app, &lead)) {
+        if !quiet || !started_up(app, &lead) || has_ended(app, &lead) || links::screen_asks_user(&screen_text(app, &lead)) {
             continue;
         }
         app.bus.lock().unwrap().notices.remove(&lead);
@@ -343,6 +356,10 @@ pub fn tick(handle: &AppHandle) {
     let task = |id: &str| tasks.iter().find(|t| t.id == id);
     let mut changed = false;
     deliver_notices(&app);
+    let unheard = std::mem::take(&mut app.bus.lock().unwrap().unheard);
+    for task_id in unheard {
+        let _ = handle.emit("agent-ended", task_id);
+    }
 
     // 1. New requests from leads. Only a task whose terminal is open can ask for something or
     // report: the folders of the others are not looked at.
@@ -369,7 +386,7 @@ pub fn tick(handle: &AppHandle) {
             continue;
         };
         let paths = app.bus.lock().unwrap().paths.get(&target).cloned();
-        let open = app.agent_terms.lock().unwrap().contains_key(&target);
+        let open = !has_ended(&app, &target) && app.agent_terms.lock().unwrap().contains_key(&target);
         if !open {
             let mut bus = app.bus.lock().unwrap();
             bus.owed.remove(&target);
@@ -649,6 +666,10 @@ fn handle_request(
                 reply(false, &format!("@{name} is not open in Raya. Ask the user to open that task."));
                 return false;
             };
+            if has_ended(app, &target.id) {
+                reply(false, &format!("@{name} has exited; only its terminal is still open. Ask the user to close that terminal and open the task again."));
+                return false;
+            }
             if app.bus.lock().unwrap().owed.get(&target.id).is_some_and(|o| o.lead != lead) {
                 reply(false, &format!("@{name} is busy with another agent's request. Try again later."));
                 return false;
