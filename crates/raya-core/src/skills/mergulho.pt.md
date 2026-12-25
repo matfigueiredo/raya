@@ -1,6 +1,6 @@
 # Mergulho
 
-Para uma feature com várias decisões, que vai virar mais de uma tarefa.
+Para uma feature com várias decisões, que pode virar mais de uma tarefa.
 
 ## 1. Descobrir antes de perguntar
 
@@ -33,7 +33,7 @@ Mostre à parte o que você **já sabe**, o que **assumiu** e o que **falta deci
 
 ## 4. Dividir em tarefas
 
-A entrevista acaba quando não sobra decisão aberta e a pessoa confirma o entendimento. Então divida:
+A entrevista acaba quando não sobra decisão aberta. Então divida e mostre as tarefas: é nessa tela que a pessoa confirma o entendimento.
 
 - **use o menor número de tarefas que resolve; uma só é uma boa resposta.** Cada tarefa é um agente a mais lendo o mesmo código. Só separe o que pode andar ao mesmo tempo ou é grande demais para um agente;
 - passos seguidos do mesmo assunto, testes e ajustes pequenos ficam dentro da tarefa a que pertencem, nunca em uma tarefa própria;

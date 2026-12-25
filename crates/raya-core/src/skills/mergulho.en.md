@@ -1,6 +1,6 @@
 # Mergulho
 
-For a feature with several decisions, which will become more than one task.
+For a feature with several decisions, which may become more than one task.
 
 ## 1. Find out before asking
 
@@ -33,7 +33,7 @@ Keep apart what you **already know**, what you **assumed** and what is **still t
 
 ## 4. Split into tasks
 
-The interview ends when no decision is open and the person confirms the understanding. Then split:
+The interview ends when no decision is open. Then split and show the tasks: that screen is where the person confirms the understanding.
 
 - **use the fewest tasks that solve it; just one is a good answer.** Each task is one more agent reading the same code. Separate only what can run at the same time or is too big for one agent;
 - consecutive steps on the same subject, tests and small touch-ups stay inside the task they belong to, never in a task of their own;

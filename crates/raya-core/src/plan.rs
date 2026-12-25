@@ -572,7 +572,7 @@ impl Plan {
             out.push("You have one task of a bigger plan, and the user already agreed to it: skip steps 1's questions and step 2 of the skill, and start from step 3. Commit your work in your branch when it is proven; the user merges it.".into());
             out.push(FOUND_HELP.into());
         } else {
-            out.push("You show things with the commands below, not by asking in the terminal. After each one, end your turn: the answer arrives as a message.".into());
+            out.push("You show things with the commands below, not by asking in the terminal. After each one, end your turn: the answer arrives as a message. Only the final report goes in the terminal.".into());
             out.push(match self.skill {
                 Skill::Mergulho => format!("{ASK_HELP}\n\n{TASKS_HELP}\n\nDo not change any file, create branches or start the work yourself: other agents do each task."),
                 Skill::Rasante => format!("{AGREE_HELP}\n\nWait for the message saying the user agreed before changing any file. If the work turns out to need Mergulho, say so in \"change\".\n\n{FOUND_HELP}"),
@@ -616,12 +616,14 @@ raya plan ask <<'EOF'
 }
 EOF
 
-The screen always adds a field for the user to write their own answer: do not add an "other" option."#;
+"recommended" is the position of the option you recommend, counting from 0, or null. The screen always adds a field for the user to write their own answer: do not add an "other" option.
+If the user leaves the rest to you, decide it and say what you decided in the "what" of the tasks."#;
 
 const TASKS_HELP: &str = r#"**The tasks**, once no decision is open
 
 raya plan tasks <<'EOF'
 {
+  "title": "short name of the plan",
   "tasks": [
     {"key": "apply", "title": "Apply a coupon and see the total drop", "what": "what this agent has to do, self-contained", "proofs": ["I type a valid coupon: the total drops"], "after": []},
     {"key": "refuse", "title": "Refuse a coupon, saying why", "what": "...", "proofs": ["..."], "after": ["apply"]}
@@ -645,7 +647,8 @@ raya plan agree <<'EOF'
 }
 EOF
 
-"questions" is often empty. The screen always adds a field for the user to write their own answer."#;
+"questions" is often empty. "recommended" counts from 0, or is null. The screen always adds a field for the user to write their own answer.
+If the user asks for a change, show the agreement again with `raya plan agree`."#;
 
 const FOUND_HELP: &str = r#"**If you find something that changes the plan**, stop the part it affects and tell the user:
 
@@ -655,7 +658,7 @@ EOF
 
 Only for what changes the agreement or another task. Everything else, solve or mention at the end."#;
 
-const STDIN_HELP: &str = "The `raya plan` commands read JSON on standard input. In PowerShell, write the JSON to a UTF-8 file outside the project and use `raya plan ask --file <path>`. If a sandbox hides the home folder, run `raya` outside it.";
+const STDIN_HELP: &str = "The `raya plan` commands read JSON on standard input. In PowerShell, write the JSON to a UTF-8 file outside the project and add `--file <path>` to the command instead. If a sandbox hides the home folder, run `raya` outside it. The texts are shown as they are, without Markdown.";
 
 /// The two skills' texts: Raya's own, unless the user rewrote one.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]

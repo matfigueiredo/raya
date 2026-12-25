@@ -152,6 +152,7 @@ case "$op" in
   wait|list) ;;
   plan)
     [ $# -ge 1 ] || { usage >&2; exit 2; }
+    case "$1" in -h|--help|help) usage; exit 0 ;; esac
     op="plan-$1"; shift
     file=""
     if [ "$1" = "--file" ]; then
