@@ -133,7 +133,8 @@ code { font: 500 .88em/1.5 var(--mono); }
 .a-btn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
 .a-ask { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; padding: 12px; border-radius: 10px; background: #1a1d23; }
 .a-ask p { flex: 1 1 100%; min-height: 48px; font-size: 16px; line-height: 24px; }
-.a-ask p + .a-btn { margin-left: auto; }
+.a-ask .a-btn:last-child { margin-left: auto; }
+.a-acts { display: flex; gap: 8px; }
 .a-lanes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .a-lane { display: flex; flex-direction: column; gap: 8px; }
 .a-lane h4 { white-space: nowrap; }
@@ -185,6 +186,7 @@ code { font: 500 .88em/1.5 var(--mono); }
 }
 
 @container win (max-width: 330px) {
+  .a-btn { padding: 0 10px; }
   .a-node span { font-size: 10.5px; }
   .a-main { gap: 9px; padding: 11px; }
   .a-bar { font-size: 13px; }
