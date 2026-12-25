@@ -1078,7 +1078,13 @@ pub fn task_launch(project: &Project, task: &Task, resume: bool, shared_folder: 
         Location::Wsl { .. } | Location::Local { .. } => format!(r#": > "$RAYA_STATUS_FILE{ENDED}""#),
         Location::Windows { .. } => format!("New-Item -Force -ItemType File -Path ($env:RAYA_STATUS_FILE + '{ENDED}') | Out-Null"),
     });
-    let steps: Vec<String> = grab.into_iter().chain(installs).chain(agent_cmd).chain(ended).collect();
+    let steps: Vec<String> = grab.into_iter().chain(installs).chain(agent_cmd).collect();
+    let steps = match (loc, ended) {
+        // In PowerShell, a Ctrl+C that kills the agent also cancels what comes after it. In
+        // WSL and Linux it ends the whole script, and the terminal closes.
+        (Location::Windows { .. }, Some(e)) => vec![format!("try {{ {} }} finally {{ {e} }}", steps.join("; "))],
+        (_, e) => steps.into_iter().chain(e).collect(),
+    };
 
     let mut env = task_env(loc, task);
     if let Location::Windows { .. } = loc {
