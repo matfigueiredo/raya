@@ -148,11 +148,13 @@ code { font: 500 .88em/1.5 var(--mono); }
 .a-q .on i { border: 5px solid #7dd3a8; background: #0b1a12; }
 .a-q span { margin-left: auto; color: #9aa3b2; font-size: 12px; }
 .a-q u { flex: 1; padding: 5px 10px; border: 1px solid #2e343d; border-radius: 6px; color: #9aa3b2; }
-.a-map { position: relative; flex: 1; margin: 2px; }
-.a-map svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: #4a525f; stroke-width: 2; }
-.a-map path { vector-effect: non-scaling-stroke; }
-.a-node { position: absolute; width: 29%; height: 44%; }
+/* Rows grow with their text; the lines hang from the cards, so they always meet them. */
+.a-map { isolation: isolate; --gap: 40px; --row: 28px; flex: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: var(--row) var(--gap); margin: 2px; }
+.a-node { position: relative; }
 .a-node span { margin-top: auto; }
+.n5 { grid-area: 2 / 2; }
+.n2::before, .n3::before, .n5::before { content: ""; z-index: -1; position: absolute; right: 100%; top: calc(50% - 1px); width: var(--gap); border-top: 2px solid #4a525f; }
+.n5::before { top: auto; bottom: 50%; width: calc(var(--gap) / 2); height: calc(100% + var(--row) - 1px); border: solid #4a525f; border-width: 0 0 2px 2px; }
 .a-reply { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 16px; border-top: 1px solid #23272e; }
 .a-reply h4 { flex: 1 1 100%; margin-bottom: 4px; font-size: 15px; }
 .a-panes { flex: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 2px; }
@@ -165,17 +167,32 @@ code { font: 500 .88em/1.5 var(--mono); }
   .a-side { display: none; }
   .a-main { grid-column: 1 / -1; gap: 14px; padding: 14px; }
   .a-lanes { grid-template-columns: repeat(4, 150px); }
-  .a-node { padding: 8px; font-size: 11.5px; }
+  .a-map { --gap: 18px; --row: 12px; }
+  .a-node { padding: 9px; font-size: 12px; }
   .a-node span { font-size: 11px; }
   .a-ask p, .a-q h4, .a-reply h4 { font-size: 14px; line-height: 1.35; }
   .a-ask p { min-height: 38px; }
   .a-q { padding-bottom: 8px; }
-  .a-q p { min-height: 27px; }
+  .a-q p { min-height: 26px; }
+  .a-btn { min-height: 32px; }
+  .a-bar { gap: 7px; padding: 0 14px; }
+  .a-reply { padding-top: 12px; }
   .a-q u { padding-block: 3px; }
   .a-questions { gap: 10px; }
   .a-reply h4 { margin-bottom: 0; }
   .a-panes { grid-template-columns: minmax(0, 1fr); }
   .a-pane + .a-pane, .a-questions h3 { display: none; }
+}
+
+@container win (max-width: 330px) {
+  .a-node span { font-size: 10.5px; }
+  .a-main { gap: 9px; padding: 11px; }
+  .a-bar { font-size: 13px; }
+  .a-node { padding: 7px; font-size: 11px; }
+  .a-map { --gap: 14px; --row: 10px; }
+  .a-ask p, .a-q h4, .a-reply h4, .a-q p { font-size: 13px; }
+  .a-q span { display: none; }
+  .a-pane pre { font-size: 11.5px; }
 }
 
 /* Three depths: how much you ask of it */
@@ -207,6 +224,7 @@ html body { background: linear-gradient(var(--shore) 50%, var(--abyss) 50%); }
 
 @media (max-width: 1100px) {
   .kit dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .win { grid-template-columns: 150px 1fr; }
   .tour > .w { gap: 36px; grid-template-columns: minmax(0, 280px) minmax(0, 1fr); }
   .r1 { --z: 260px; right: 4%; top: 30%; } .r2 { --z: 140px; right: 36px; } .r3 { right: 16px; } .r4 { display: none; }
   .intro > * { max-width: 56%; }
@@ -224,7 +242,8 @@ html body { background: linear-gradient(var(--shore) 50%, var(--abyss) 50%); }
   .light .w { grid-template-columns: minmax(0, 1fr); }
   .tour > .w { display: block; }
   .stage { z-index: 1; top: 0; margin: 0 -20px; padding: 16px 20px 10px; background: var(--lagoon); }
-  .win { height: min(430px, 52svh); grid-template-rows: 42px 1fr; }
+  .cap { margin-top: 8px; font-size: 14px; }
+  .win { height: clamp(390px, 54svh, 430px); grid-template-rows: 42px 1fr; }
   .step { min-height: 44svh; justify-content: flex-start; padding: 28px 0 0 56px; }
   .step:last-child { min-height: 32svh; }
   .step h2 { font-size: 27px; }
@@ -235,6 +254,9 @@ html body { background: linear-gradient(var(--shore) 50%, var(--abyss) 50%); }
   .depth p { margin-top: 14px; font-size: 18px; }
   .depth .ray { width: 100px; top: 80px; }
 }
+@media (min-width: 601px) and (max-width: 900px) { .win { height: 500px; } }
+/* A phone on its side has no room for a window that stays. */
+@media (max-width: 900px) and (max-height: 560px) and (orientation: landscape) { .stage { position: static; } .step, .step:last-child { min-height: 0; } }
 @media (max-width: 600px) {
   .btn { width: 100%; padding: 0 12px; }
   .kit dl { grid-template-columns: minmax(0, 1fr); gap: 28px; }

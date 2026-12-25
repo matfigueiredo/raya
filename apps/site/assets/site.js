@@ -162,18 +162,18 @@ var SCREENS = [
     }
     return '<h3>' + d('2 questions', '2 perguntas') + '</h3>' +
       q(d('Shipping is only calculated at the end. Does the discount cover it?', 'O frete só é calculado no fim. O desconto pega o frete?'), [d('Products only', 'Só os produtos'), d('Products and shipping', 'Produtos e frete')]) +
-      q(d('Ana applies a coupon at 11:58 pm and pays at 12:03 am. It expired at midnight. How much does she pay?', 'A Ana aplica um cupom às 23h58 e paga à 0h03. Ele venceu à meia-noite. Quanto ela paga?'), [d('Full price, with a notice', 'Preço cheio, com aviso'), d('The discounted price', 'Com desconto')]) +
+      q(d('Ana applies a coupon and pays five minutes after it expires. How much does she pay?', 'A Ana aplica um cupom e paga cinco minutos depois de ele vencer. Quanto ela paga?'), [d('Full price, with a notice', 'Preço cheio, com aviso'), d('The discounted price', 'Com desconto')]) +
       '<i class="a-btn">' + d('Build the plan', 'Montar o plano') + '</i>';
   },
   function plan(d) {
-    function node(x, y, title, sub, cls) { return '<div class="a-card a-node ' + (cls || '') + '" style="left:' + x + '%;top:' + y + '%"><b>' + title + '</b><span>' + sub + '</span></div>'; }
-    return '<div class="a-map"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M20 22H80M33.5 22V78H50"/></svg>' +
-      node(0, 0, d('Apply a coupon and see the total drop', 'Aplicar um cupom e ver o total cair'), d('In main', 'Na main')) +
-      node(35.5, 0, d('Refuse a coupon that isn’t valid', 'Recusar cupom que não vale'), d('Waiting for you', 'Esperando você'), 'wait now') +
-      node(71, 0, d('Show the discount in the summary', 'Mostrar o desconto no resumo'), d('Queued', 'Na fila')) +
-      node(0, 56, d('Import coupons from a spreadsheet', 'Cadastrar cupons por planilha'), d('Codex, working', 'Codex, trabalhando')) +
-      node(35.5, 56, d('Discount in the order email', 'Desconto no e-mail do pedido'), d('OpenCode, working', 'OpenCode, trabalhando')) + '</div>' +
-      '<div class="a-reply"><h4>' + d('The gateway locks the amount when the charge is created. Can I create it only when the customer confirms?', 'O gateway trava o valor quando a cobrança é criada. Posso criar só quando o cliente confirmar?') + '</h4>' +
+    function node(n, title, sub, cls) { return '<div class="a-card a-node n' + n + ' ' + (cls || '') + '"><b>' + title + '</b><span>' + sub + '</span></div>'; }
+    return '<div class="a-map">' +
+      node(1, d('Apply a coupon', 'Aplicar o cupom'), d('In main', 'Na main')) +
+      node(2, d('Refuse invalid coupons', 'Recusar cupom inválido'), d('Waiting for you', 'Esperando você'), 'wait now') +
+      node(3, d('Show the discount', 'Mostrar o desconto'), d('Queued', 'Na fila')) +
+      node(4, d('Import coupons', 'Cadastrar cupons'), d('Working', 'Trabalhando')) +
+      node(5, d('Email the discount', 'Avisar por e-mail'), d('Working', 'Trabalhando')) + '</div>' +
+      '<div class="a-reply"><h4>' + d('Can I create the charge only when the customer confirms?', 'Posso criar a cobrança só quando o cliente confirmar?') + '</h4>' +
       '<i class="a-btn">' + d('Answer', 'Responder') + '</i><i class="a-btn a-btn--2">' + d('Open terminal', 'Abrir terminal') + '</i></div>';
   },
   function terminals(d) {
