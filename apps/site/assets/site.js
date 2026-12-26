@@ -137,7 +137,7 @@ var STRINGS = {
 
 /* true: the main Windows button goes to the Microsoft Store and the direct installer comes second.
    false: the other way around, for when the version in the Store is behind. */
-var STORE_FIRST = false;
+var STORE_FIRST = true;
 
 /* The app's four screens, drawn in HTML so that they are sharp at any size, follow the language and
    cost no image download. d(en, pt) picks the text. */
