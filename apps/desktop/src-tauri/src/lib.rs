@@ -1,6 +1,7 @@
 mod bus;
 mod memory;
 mod crash;
+mod deals;
 mod md;
 mod plans;
 mod voice;
@@ -31,6 +32,8 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 
 struct App {
     store: Store,
+    /// The folder with the pictures agents showed for the user to judge.
+    looks: String,
     state: Mutex<AppState>,
     pty: PtyManager,
     /// task id -> status file Windows can read.
@@ -53,6 +56,8 @@ struct App {
     /// What the changes panel and the diff window are showing.
     changes_turn: helper::Turn,
     diff_turn: helper::Turn,
+    /// Projects whose deals are being tested on the base branch now.
+    checking: Mutex<HashSet<String>>,
     /// The window is in English.
     english: std::sync::atomic::AtomicBool,
 }
@@ -121,6 +126,28 @@ const QUIET_AFTER: Duration = Duration::from_millis(2500);
 const SILENT_START: Duration = Duration::from_secs(15);
 
 impl App {
+    fn new(store: Store, looks: String, state: AppState, handle: Option<AppHandle>) -> Self {
+        App {
+            store,
+            looks,
+            state: Mutex::new(state),
+            pty: PtyManager::new(),
+            watched: Default::default(),
+            statuses: Default::default(),
+            activity: Default::default(),
+            agent_terms: Default::default(),
+            screens: Default::default(),
+            bus: Default::default(),
+            handle: Mutex::new(handle),
+            starting: Default::default(),
+            checking: Default::default(),
+            english: Default::default(),
+            pr: Default::default(),
+            changes_turn: Default::default(),
+            diff_turn: Default::default(),
+        }
+    }
+
     fn save(&self, state: &AppState) -> CmdResult<()> {
         self.store.save(state).map_err(err)
     }
@@ -160,6 +187,7 @@ struct StateView {
     handles: HashMap<String, String>,
     links_paused: bool,
     plans: Vec<raya_core::plan::Plan>,
+    deals: deals::View,
     /// Installed from the Microsoft Store: updates come from the Store, not from the app.
     packaged: bool,
     /// "windows", "linux" or "macos": the interface shows WSL only on Windows.
@@ -202,8 +230,10 @@ struct ExitEvent {
 
 #[tauri::command]
 async fn get_state(app: State<'_, App>) -> CmdResult<StateView> {
+    let deals = deals::view(&app);
     let st = app.state.lock().unwrap().clone();
     Ok(StateView {
+        deals,
         projects: st.projects.clone(),
         tasks: st.tasks.clone(),
         statuses: app.statuses.lock().unwrap().clone(),
@@ -306,13 +336,21 @@ async fn remove_project(app: State<'_, App>, project_id: String) -> CmdResult<()
     // Removes the project and its tasks from Raya's list only. Nothing on disk is touched:
     // the project folder, the task worktrees and their branches stay where they are.
     let mut st = app.state.lock().unwrap();
+    let gone = st.projects.iter().find(|p| p.id == project_id).cloned();
     st.tasks.retain(|t| t.project_id != project_id);
     st.projects.retain(|p| p.id != project_id);
     let tasks: Vec<String> = st.tasks.iter().map(|t| t.id.clone()).collect();
     st.links.retain(|l| tasks.contains(&l.from) && tasks.contains(&l.to));
     st.plans.retain(|p| p.project_id != project_id);
+    st.deals.retain(|d| d.project_id != project_id);
+    st.allowed.retain(|a| a.project_id != project_id);
     app.save(&st)?;
     bus::prune(&app, &st);
+    drop(st);
+    // Raya's own copy, where it ran the tests, is of no use to anybody now.
+    if let Some(p) = gone {
+        std::thread::spawn(move || raya_core::deals::drop_copy(&p));
+    }
     Ok(())
 }
 
@@ -754,6 +792,8 @@ async fn delete_task(app: State<'_, App>, task_id: String) -> CmdResult<()> {
     }
     let (project, task) = app.project_and_task(&task_id)?;
     app.watched.lock().unwrap().remove(&task_id);
+    // Merged and deleted right after: what it delivered is noted while its branch is there.
+    deals::note_arrived(&app, &project);
     tasks::remove_task(&project, &task).map_err(err)?;
     let leads: Vec<String> = {
         let mut st = app.state.lock().unwrap();
@@ -761,12 +801,14 @@ async fn delete_task(app: State<'_, App>, task_id: String) -> CmdResult<()> {
         let leads = st.links.iter().filter(|l| l.to == task_id).map(|l| l.from.clone()).collect();
         st.links.retain(|l| l.from != task_id && l.to != task_id);
         raya_core::plan::forget_task(&mut st, &task_id);
+        raya_core::deals::forget_task(&mut st);
         app.save(&st)?;
         bus::prune(&app, &st);
         leads
     };
     if let Some(h) = app.handle.lock().unwrap().as_ref() {
         plans::emit(h);
+        deals::emit(h);
     }
     for lead in leads {
         bus::notify_lead(&app, &lead);
@@ -1437,6 +1479,8 @@ fn base_status_now(app: &App, project_id: &str) -> CmdResult<BaseStatus> {
         .collect();
 
     let landed = plans::note_landed(app, &project, &list);
+    deals::note_arrived(app, &project);
+    deals::check(app, project_id);
     let in_plan: HashSet<String> = app.state.lock().unwrap().plans.iter().flat_map(|p| p.tasks.iter()).filter_map(|t| t.task_id.clone()).collect();
     // A plan's task may wait for more than one: once one arrives, it waits for the next.
     let next_wait = |t: &Task| plans::next_wait(&app.state.lock().unwrap(), t);
@@ -2058,23 +2102,7 @@ pub fn run() {
             if board::migrate(&mut state) {
                 let _ = store.save(&state);
             }
-            app.manage(App {
-                store,
-                state: Mutex::new(state),
-                pty: PtyManager::new(),
-                watched: Mutex::new(HashMap::new()),
-                statuses: Mutex::new(HashMap::new()),
-                activity: Mutex::new(HashMap::new()),
-                agent_terms: Mutex::new(HashMap::new()),
-                screens: Mutex::new(HashMap::new()),
-                bus: Mutex::new(bus::Bus::default()),
-                handle: Mutex::new(Some(app.handle().clone())),
-                starting: Mutex::new(HashSet::new()),
-                english: Default::default(),
-                pr: Mutex::new(PrQueue::default()),
-                changes_turn: Default::default(),
-                diff_turn: Default::default(),
-            });
+            app.manage(App::new(store, exec::host_path(&dir.to_string_lossy(), "looks"), state, Some(app.handle().clone())));
             app.manage(PendingUpdate::default());
             start_status_watcher(app.handle().clone());
             Ok(())
@@ -2142,6 +2170,12 @@ pub fn run() {
             plans::plan_note_add,
             plans::plan_note_send,
             plans::plan_note_remove,
+            deals::deal_send,
+            deals::deal_retire,
+            deals::deal_judge,
+            deals::deal_again,
+            deals::deal_image,
+            deals::test_allow,
             plans::method_get,
             plans::method_set,
             plans::user_skills,
@@ -2169,6 +2203,7 @@ pub fn run() {
         .run(|handle, event| {
             if let tauri::RunEvent::Exit = event {
                 handle.state::<App>().pty.kill_all();
+                exec::stop_all();
                 helper::close_all();
             }
         });

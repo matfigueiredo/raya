@@ -1,7 +1,7 @@
 //! Plans, app side: what an agent shows through `raya plan` reaches the window, and what the
 //! user decides is typed into that agent's terminal. The rules live in `raya_core::plan`.
 
-use crate::{bus, err, now_secs, App, CmdResult};
+use crate::{bus, deals, err, now_secs, App, CmdResult};
 use raya_core::links::{self, Request};
 use raya_core::plan::{self, Kept, Phase, Plan, PlanTask, Skill};
 use raya_core::tasks::{self, NewTask};
@@ -43,6 +43,10 @@ pub fn turn_ended(handle: &AppHandle, app: &App, task_id: &str, text: &str) {
 /// A `raya plan …` from the terminal of `task_id`.
 pub fn handle_request(handle: &AppHandle, app: &App, task_id: &str, req: &Request) -> (bool, String) {
     let op = req.op.trim_start_matches("plan-");
+    // Asked to put something right that was agreed in a plan of somebody else.
+    if op == "guide" && deals::helps(app, task_id) {
+        return (true, raya_core::deals::PROVE_HELP.into());
+    }
     let answer = {
         let mut st = app.state.lock().unwrap();
         let AppState { plans, methods, kept, tasks, projects, .. } = &mut *st;
@@ -56,7 +60,10 @@ pub fn handle_request(handle: &AppHandle, app: &App, task_id: &str, req: &Reques
         if op == "guide" {
             let agent = tasks.iter().find(|t| t.id == task_id).map_or(p.agent, |t| t.agent);
             let reads = projects.iter().find(|x| x.id == p.project_id).is_some_and(|x| links::exact_answers(agent, &x.location));
-            let text = p.guide(task_id, methods, kept, reads);
+            let mut text = p.guide(task_id, methods, kept, reads);
+            if (p.skill == Skill::Rasante || p.lead != task_id) && projects.iter().any(|x| x.id == p.project_id && x.git) {
+                text = format!("{text}\n\n{}", raya_core::deals::PROVE_HELP);
+            }
             if first {
                 let _ = app.save(&st);
             }
@@ -89,7 +96,7 @@ fn find<'a>(st: &'a mut AppState, id: &str) -> CmdResult<&'a mut Plan> {
 }
 
 /// Says something to a task's agent, now or as soon as it can listen.
-fn tell(app: &App, task_id: &str, text: &str) {
+pub fn tell(app: &App, task_id: &str, text: &str) {
     if let Ok((project, task)) = app.project_and_task(task_id) {
         bus::tell(app, &task, &project.location, text, true);
         if !bus::has_ended(app, task_id) {
@@ -121,6 +128,7 @@ fn blank(project_id: String, ask: String, skill: Skill, agent: Agent, lang: &str
         questions: vec![],
         change: String::new(),
         proofs: vec![],
+        tests: vec![],
         out: vec![],
         tasks: vec![],
         finding: None,
@@ -243,6 +251,7 @@ pub async fn plan_start(app: State<'_, App>, plan_id: String, tasks: Vec<PlanTas
     if p.skill == Skill::Rasante {
         let text = p.start_rasante(proofs, &answers).ok_or("falta responder uma pergunta")?;
         let lead = p.lead.clone();
+        deals::plan_started(&mut st, &plan_id);
         app.save(&st)?;
         drop(st);
         tell(&app, &lead, &text);
@@ -251,6 +260,7 @@ pub async fn plan_start(app: State<'_, App>, plan_id: String, tasks: Vec<PlanTas
     p.set_tasks(tasks)?;
     let lead = p.lead.clone();
     let mut out = lay_cards(&mut st, &plan_id, install_deps)?;
+    deals::plan_started(&mut st, &plan_id);
     // The plan's own card follows its tasks from here on, not its agent.
     if board::apply_status(&mut st, &lead, "working", now_secs()) {
         out.tasks.extend(st.tasks.iter().find(|t| t.id == lead).cloned());
@@ -374,6 +384,7 @@ pub async fn plan_change(app: State<'_, App>, plan_id: String, apply: bool, inst
                     }
                 }
                 let laid = lay_cards(&mut st, &plan_id, install_deps)?;
+                deals::plan_started(&mut st, &plan_id);
                 out.tasks = laid.tasks;
                 out.start = laid.start;
                 let p = find(&mut st, &plan_id)?.clone();

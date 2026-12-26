@@ -104,7 +104,7 @@ A request on the board starts with a skill: **Rasante** (a small change, one age
 tasks). The rules are pure Rust in `crates/raya-core/src/plan.rs`; the texts are in `crates/raya-core/src/skills/` and
 the user can rewrite them. A plan is saved in the app's state (`AppState.plans`).
 
-- The agent talks to the screen with `raya plan guide|ask|agree|tasks|found|keep|answer`, JSON on standard input, over the same
+- The agent talks to the screen with `raya plan guide|ask|agree|tasks|found|prove|keep|answer`, JSON on standard input, over the same
   files the `raya` command uses for linked agents. The skill comes in the answer to `guide`: it is never installed.
 - After showing something, the agent ends its turn. The user's decision is typed into its terminal. Nothing polls and no
   tokens are spent in between.
@@ -120,6 +120,26 @@ the user can rewrite them. A plan is saved in the app's state (`AppState.plans`)
 - A task that depends on others waits until their work reaches the base branch (`plans::note_landed`).
 - `raya plan found` stops for a question. The interviewer may then propose a new list of tasks, applied only on the
   user's yes.
+
+## Agreements (deals)
+
+Every sentence of a plan's "how it is proved" outlives the plan as a deal (`AppState.deals`, rules in
+`crates/raya-core/src/deals.rs`): a test of the project that Raya itself saw fail without the behaviour and pass with it,
+run again whenever the base branch moves. No model is called and nothing runs on a timer.
+
+- `raya plan prove`: the agent says which test stands for a sentence, and Raya runs it in the task's folder. It counts as
+  proven only as red, then green, with the same test in between. A test that does not build, or that was not found, is
+  neither. The test is told apart from the rest of its file (`test_text`), so other changes in the file do not matter.
+- The user allows each test command once per project: by starting the plan that names it, or on the agreements' screen.
+  What picks one test goes as arguments, never read by a shell.
+- What only eyes can judge is a screenshot the user approves (kept in `looks/`, in the app's data folder).
+- After a merge (`deals::check`, from the same place that notes landed tasks) the tests run in a checkout of Raya's own,
+  `~/.raya/check/<project>/<folder>`, made the first time it is needed: the user's folder is never touched. It installs the
+  project's dependencies like a task does, and goes away with the project. Low priority, one project at a time each.
+- Before naming anybody: a failing test runs once more; it has to have held on the base branch before; the test has to be
+  the one that was proven. Then the first-parent commits since it last held are searched by halves, and the commit is
+  matched to a task by its pull request's number or its branch.
+- Projects that group several repositories, and folders without git, have no deals yet.
 
 ## Repository layout
 

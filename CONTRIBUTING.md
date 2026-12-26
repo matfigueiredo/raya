@@ -79,6 +79,7 @@ can see your change without real agents. A few query parameters open a specific 
 | `?view=start` | choosing the skill for a request |
 | `?view=plan` / `plan-questions` / `plan-tasks` | a plan: the agent reading, its questions, the tasks to start |
 | `?view=plan-running` / `plan-found` / `plan-change` | a plan running, a question from an agent, a change to accept |
+| `?view=deals` | what was agreed, and whether it still holds |
 | `?view=plan-rasante` | what a small change will do, and how it is proved |
 | `?lang=en` or `?lang=pt` | the interface language |
 | `?update=1` | an available update in Settings |

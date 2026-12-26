@@ -692,7 +692,7 @@ fn copy_root_files(project: &Location, dest: &str) {
 }
 
 /// Copies `.env*` files from the main checkout into the new worktree (never overwrites).
-fn copy_env_files(repo: &Location, worktree: &str) {
+pub(crate) fn copy_env_files(repo: &Location, worktree: &str) {
     match repo {
         Location::Windows { path } | Location::Local { path } => {
             if let Ok(entries) = std::fs::read_dir(path) {
@@ -896,7 +896,7 @@ fn agy_settings(loc: &Location) -> Result<String> {
     Ok(join(loc, &inside, "agy-settings.json"))
 }
 
-fn install_command(loc: &Location, worktree: &str) -> Option<&'static str> {
+pub(crate) fn install_command(loc: &Location, worktree: &str) -> Option<&'static str> {
     let has = |f: &str| Path::new(&host_view(loc, &join(loc, worktree, f))).exists();
     if !has("package.json") {
         return None;

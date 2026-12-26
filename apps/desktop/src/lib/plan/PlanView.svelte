@@ -279,6 +279,11 @@
   {/if}
 {/snippet}
 
+<!-- Starting is also the yes to these commands. -->
+{#snippet runs()}
+  {#if plan.tests?.length}<p class="muted">{t("plan.runs", { run: plan.tests.join(", ") })}</p>{/if}
+{/snippet}
+
 {#snippet notes()}
   <Notes notes={plan.context ?? []} draft={d} {busy} {talk} onTalk={talkIn} onAdd={(text, files, send) => act(() => onNote(text, files, send))} onSend={(id) => act(() => onNoteSend(id))} onRemove={onNoteRemove} onPick={onPickFiles} {onImage} />
 {/snippet}
@@ -374,6 +379,7 @@
           <ul class="facts">
             {#each d.tasks as x (x.key)}<li>{x.title || t("plan.untitled")}<div class="muted">{x.after.length ? t("plan.afterLanding", { list: x.after.map(titleOf).join(", "), base }) : t("plan.startsNow")}</div></li>{/each}
           </ul>
+          {@render runs()}
           <div class="acts"><button type="button" class="btn primary" disabled={busy || !titled} onclick={startBig}>{t("raias.start")}</button></div>
         </div>
       {:else if current && ready}
@@ -457,6 +463,7 @@
               <label class="row"><input type="checkbox" aria-label={t("plan.ownProof")} checked={!!d.proof.trim()} onclick={(e) => { e.preventDefault(); if (d.proof.trim()) d.proof = ""; }} /><input class="own" type="text" data-say aria-label={t("plan.ownProof")} placeholder={t("plan.ownProof")} bind:value={d.proof} /></label>
             </fieldset>
             {#if pending.length}<Questions questions={pending} draft={d} />{/if}
+            {@render runs()}
             <div class="acts">
               <button type="submit" class="btn primary" disabled={busy || !proofs.length || !answered}>{t("raias.start")}</button>
               <Talk {talk} onTalk={talkIn} />

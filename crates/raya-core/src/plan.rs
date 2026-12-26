@@ -138,6 +138,9 @@ pub struct Plan {
     pub change: String,
     #[serde(default)]
     pub proofs: Vec<String>,
+    /// The project's test commands: starting the plan lets Raya run them.
+    #[serde(default)]
+    pub tests: Vec<String>,
     #[serde(default)]
     pub out: Vec<Fact>,
     /// Mergulho: the tasks, each for one agent.
@@ -260,6 +263,7 @@ struct AgreeIn {
     title: String,
     change: String,
     proofs: Vec<String>,
+    tests: Vec<String>,
     out: Vec<Fact>,
     known: Option<Vec<Fact>>,
     questions: Vec<Question>,
@@ -269,6 +273,7 @@ struct AgreeIn {
 #[serde(default)]
 struct TasksIn {
     title: String,
+    tests: Vec<String>,
     tasks: Vec<PlanTask>,
 }
 
@@ -289,7 +294,7 @@ const MAX_TASKS: usize = 20;
 const MAX_TALK: usize = 60;
 const MAX_SAID: usize = 20_000;
 
-fn read<T: for<'a> Deserialize<'a>>(json: &str) -> Result<T, String> {
+pub(crate) fn read<T: for<'a> Deserialize<'a>>(json: &str) -> Result<T, String> {
     // A code fence around the JSON is a common slip.
     let text = json.trim().trim_start_matches('\u{feff}').trim_start_matches("```json").trim_matches('`').trim();
     if text.is_empty() {
@@ -455,6 +460,7 @@ impl Plan {
                 self.set_facts(a.known, None, None);
                 self.change = a.change.trim().to_string();
                 self.proofs = clean(a.proofs);
+                self.tests = commands(a.tests);
                 self.out = a.out;
                 self.phase = Phase::Ready;
                 Ok(SHOWN.into())
@@ -475,6 +481,7 @@ impl Plan {
                 } else {
                     // Questions left open are given up: the tasks say how the agent sees them.
                     self.questions.retain(|q| q.answer.is_some());
+                    self.tests = commands(t.tests);
                     self.tasks = list;
                     self.phase = Phase::Ready;
                 }
@@ -766,10 +773,12 @@ raya plan tasks <<'EOF'
   "tasks": [
     {"key": "apply", "title": "Apply a coupon and see the total drop", "what": "what this agent has to do, self-contained", "proofs": ["I type a valid coupon: the total drops"], "after": []},
     {"key": "refuse", "title": "Refuse a coupon, saying why", "what": "...", "proofs": ["..."], "after": ["apply"]}
-  ]
+  ],
+  "tests": ["npx vitest run"]
 }
 EOF
 
+"tests" is the command that runs the project's tests, without picking one: Raya runs it itself to see each proof, and the user allows it by starting. More than one only if the project has more than one. Empty if there is none.
 "after" lists the keys that must be merged first. Use it only for a real dependency: the others run at the same time.
 Every task starts one more agent: send the fewest that solve it. One is fine."#;
 
@@ -780,12 +789,14 @@ raya plan agree <<'EOF'
   "title": "short name of the change",
   "change": "what will change, for whoever uses it",
   "proofs": ["I do this: that happens"],
+  "tests": ["npx vitest run"],
   "out": [{"text": "what is left out", "source": "why"}],
   "known": [{"text": "what you found", "source": "src/file.ts"}],
   "questions": [{"text": "One question?", "options": [{"text": "First answer", "note": "what it implies"}, {"text": "Second answer"}], "recommended": 0}]
 }
 EOF
 
+"tests" is the command that runs the project's tests, without picking one: Raya runs it itself to see each proof, and the user allows it by starting. More than one only if the project has more than one. Empty if there is none.
 "questions" is often empty. "recommended" counts from 0, or is null. The screen always adds a field for the user to write their own answer.
 If the user asks for a change, show the agreement again with `raya plan agree`."#;
 
@@ -846,6 +857,10 @@ pub fn original(skill: Skill, en: bool) -> &'static str {
 
 fn clean(list: Vec<String>) -> Vec<String> {
     list.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+}
+
+fn commands(list: Vec<String>) -> Vec<String> {
+    clean(list.iter().map(|t| crate::deals::one_line(t)).collect())
 }
 
 fn bullets<S: AsRef<str>>(list: &[S]) -> String {

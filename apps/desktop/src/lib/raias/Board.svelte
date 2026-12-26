@@ -1,10 +1,11 @@
 <script lang="ts">
   // The Raias (lanes) board: one project's tasks in columns. Loaded only when the view opens.
   import { onMount, tick } from "svelte";
-  import { agentLabel, baseName, hasGit, type Column, type Plan, type Project, type Status, type Task } from "../api";
+  import { agentLabel, baseName, hasGit, type Column, type Deals, type Plan, type Project, type Status, type Task } from "../api";
   import { t, taskName } from "../i18n.svelte";
   import { tip } from "../tip";
   import { brief } from "../plan/brief";
+  import { line as dealLine } from "../plan/deals";
   import Talk, { type TalkState } from "../plan/Talk.svelte";
   import { clock, since, useClock } from "./clock.svelte";
 
@@ -12,6 +13,8 @@
     project: Project;
     tasks: Task[];
     plans: Plan[];
+    deals: Deals;
+    onDeals: () => void;
     statuses: Record<string, Status>;
     /** Task id → new commits on the base branch that the task does not have yet. */
     behind?: Record<string, number>;
@@ -30,13 +33,14 @@
     onEditColumns: () => void;
     onStopWaiting?: (task: Task) => void;
   }
-  let { project, tasks, plans, statuses, behind = {}, text = $bindable(), talk, onTalk, onAsk, onTerminal, onOpen, onMove, onStart, onStartNow, onAddDraft, onEditColumns, onStopWaiting }: Props = $props();
+  let { project, tasks, plans, deals, onDeals, statuses, behind = {}, text = $bindable(), talk, onTalk, onAsk, onTerminal, onOpen, onMove, onStart, onStartNow, onAddDraft, onEditColumns, onStopWaiting }: Props = $props();
   /** How many cards wait for each task. */
   let waiters = $derived.by(() => {
     const n: Record<string, number> = {};
     for (const tk of tasks) if (tk.after) n[tk.after.task] = (n[tk.after.task] ?? 0) + 1;
     return n;
   });
+  let agreed = $derived(dealLine(deals, project.id));
   const titleOf = (id: string) => taskName(tasks.find((x) => x.id === id));
 
   onMount(useClock);
@@ -247,6 +251,13 @@
     </div>
   </form>
 
+  {#if agreed}
+    <button type="button" class="agreed" onclick={onDeals}>
+      <span>{agreed.n === 1 ? t("deals.count1") : t("deals.count", { n: agreed.n })}</span>
+      <span class="says {agreed.key}" role="status">{agreed.key === "broken" ? (agreed.k === 1 ? t("deals.broken1") : t("deals.broken", { n: agreed.k })) : agreed.key === "waits" ? t("deals.waits", { n: agreed.k }) : agreed.key === "checking" ? t("deals.checking") : ""}</span>
+    </button>
+  {/if}
+
   <div class="head">
     <h1>{t("board.tasks")}</h1>
     <button class="btn ghost" onclick={onEditColumns}>{t("raias.editColumns")}</button>
@@ -387,6 +398,37 @@
   /* The widest of its labels fits, so recording does not push the buttons beside it. */
   .go {
     margin-left: auto;
+  }
+  .agreed {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    max-width: 760px;
+    box-sizing: border-box;
+    min-height: 40px;
+    padding: 8px 12px;
+    border: 1px solid var(--line-2);
+    border-radius: 10px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .agreed:hover {
+    background: var(--raised);
+  }
+  .says {
+    color: var(--muted);
+  }
+  .says.broken {
+    color: var(--red);
+  }
+  .says.waits {
+    color: var(--amber);
   }
   .cols {
     /* The cards' edge lines up with the title and the box above. */

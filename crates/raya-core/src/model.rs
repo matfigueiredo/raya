@@ -328,6 +328,12 @@ pub struct AppState {
     /// Questions to ask again in a project's next plans.
     #[serde(default)]
     pub kept: Vec<crate::plan::Kept>,
+    /// What was agreed in the plans, kept true after the merge.
+    #[serde(default)]
+    pub deals: Vec<crate::deals::Deal>,
+    /// The test commands the user let Raya run, by project.
+    #[serde(default)]
+    pub allowed: Vec<crate::deals::Allowed>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

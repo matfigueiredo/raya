@@ -595,6 +595,16 @@ fn handle_request(
     paused: bool,
 ) -> bool {
     let reply = |ok: bool, text: &str| write_reply(&paths.win, &req.id, ok, text);
+    if req.op == "plan-prove" {
+        // The project's tests run aside: this pass goes on with the other agents.
+        let (handle, lead, text) = (handle.clone(), lead.to_string(), req.text.clone());
+        let (win, id) = (paths.win.clone(), req.id.clone());
+        std::thread::spawn(move || {
+            let (ok, text) = crate::deals::prove(&handle, &lead, &text);
+            write_reply(&win, &id, ok, &text);
+        });
+        return false;
+    }
     if req.op.starts_with("plan-") {
         let (ok, text) = crate::plans::handle_request(handle, app, lead, req);
         reply(ok, &text);
@@ -734,6 +744,45 @@ fn handle_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On a real terminal: what is said to an agent reaches it, and nothing reaches the shell
+    /// it leaves behind when it exits.
+    #[cfg(unix)]
+    #[test]
+    fn nothing_is_typed_into_a_terminal_without_its_agent() {
+        let dir = std::env::temp_dir().join(format!("raya-tell-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = raya_core::tasks::new_id();
+        let task: Task = serde_json::from_value(serde_json::json!({ "id": id, "project_id": "p", "title": "a", "branch": "", "worktree": "", "agent": "codex", "port": 0, "install_deps": false, "created_at": 0 })).unwrap();
+        let loc = Location::Local { path: dir.to_string_lossy().into() };
+        let app = App::new(raya_core::store::Store::new(&dir), String::new(), AppState::default(), None);
+        let (tx, typed) = std::sync::mpsc::channel();
+        let spec = raya_pty::SpawnSpec { program: "cat".into(), args: vec![], cwd: None, env: vec![], cols: 80, rows: 24 };
+        app.pty.spawn("term", spec, move |bytes| drop(tx.send(String::from_utf8_lossy(&bytes).to_string())), |_| {}).unwrap();
+        app.agent_terms.lock().unwrap().insert(id.clone(), "term".into());
+        let seen = |wait: u64| {
+            let (mut all, end) = (String::new(), Instant::now() + Duration::from_millis(wait));
+            while let Ok(text) = typed.recv_timeout(end.saturating_duration_since(Instant::now())) {
+                all.push_str(&text);
+            }
+            all
+        };
+
+        tell(&app, &task, &loc, "first message", true);
+        assert!(seen(1500).contains("first message"));
+
+        let ended = format!("{}.ended", raya_core::tasks::status_file(&loc, &id).unwrap());
+        std::fs::create_dir_all(std::path::Path::new(&ended).parent().unwrap()).unwrap();
+        std::fs::write(&ended, "").unwrap();
+        tell(&app, &task, &loc, "rm -rf everything", true);
+        let after = seen(1000);
+        let waits = app.bus.lock().unwrap().notices.get(&id).cloned();
+        std::fs::remove_file(&ended).unwrap();
+        app.pty.kill_all();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(after, "");
+        assert_eq!(waits.as_deref(), Some("rm -rf everything"), "kept for when the agent is back");
+    }
 
     #[test]
     fn deleted_tasks_and_links_are_let_go() {

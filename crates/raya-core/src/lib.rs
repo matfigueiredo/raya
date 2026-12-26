@@ -3,6 +3,7 @@
 pub mod azure;
 pub mod bell;
 pub mod board;
+pub mod deals;
 pub mod exec;
 pub mod git;
 pub mod helper;

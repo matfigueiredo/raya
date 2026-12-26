@@ -142,6 +142,106 @@ pub fn run_limited(loc: &Location, program: &str, args: &[&str], env: &[(&str, &
     finish(Output { status, stdout, stderr }, program)
 }
 
+/// What a command of the project printed, and how it ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ran {
+    pub ok: bool,
+    pub text: String,
+    pub timed_out: bool,
+}
+
+/// The commands `run_shell` has under way.
+static RUNNING: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
+
+/// Stops a process with everything it started.
+fn stop(pid: u32) {
+    #[cfg(windows)]
+    let _ = hidden(Command::new("taskkill.exe")).args(["/T", "/F", "/PID", &pid.to_string()]).output();
+    #[cfg(unix)]
+    let _ = Command::new("kill").args(["-KILL", "--", &format!("-{pid}")]).output();
+}
+
+/// Raya is closing: the project's tests do not go on without it.
+pub fn stop_all() {
+    let all = std::mem::take(&mut *RUNNING.lock().unwrap_or_else(|e| e.into_inner()));
+    all.into_iter().for_each(stop);
+}
+
+/// Runs a command line of the project (its tests, its install) in the folder of `loc`, with the
+/// PATH the user's own terminal has, at a low priority. `args` are added to it as they are, never
+/// read by the shell. Stopped, with everything it started, after `limit`.
+pub fn run_shell(loc: &Location, command: &str, args: &[String], limit: std::time::Duration) -> Result<Ran> {
+    use std::io::Read;
+    use std::process::Stdio;
+    // No watch mode, no colours, no questions.
+    const ENV: [(&str, &str); 3] = [("CI", "1"), ("NO_COLOR", "1"), ("FORCE_COLOR", "0")];
+    let posix = || format!("renice -n 10 $$ >/dev/null 2>&1; {command} \"$@\"");
+    let mut cmd = match loc {
+        Location::Local { path } => {
+            // In a session of its own: the shell cannot take over the terminal Raya was opened
+            // from, and it can be stopped with everything it started.
+            let mut cmd = Command::new("setsid");
+            cmd.args([&local_shell(), "-lic", &posix(), "raya"]).args(args).current_dir(path).envs(ENV);
+            cmd
+        }
+        Location::Wsl { distro, path } => {
+            // Stopping `wsl.exe` leaves what runs inside: `timeout` ends it there.
+            let mut cmd = hidden(Command::new("wsl.exe"));
+            cmd.args(["-d", distro, "--cd", path, "--exec", "timeout", "-k", "5", &limit.as_secs().to_string(), "env"]);
+            cmd.args(ENV.map(|(k, v)| format!("{k}={v}")));
+            cmd.args([&wsl_shell(distro), "-lic", &posix(), "raya"]).args(args);
+            cmd
+        }
+        Location::Windows { path } => {
+            // cmd.exe reads these inside quotes too: there is no safe way to pass them.
+            if let Some(bad) = args.iter().find(|a| a.contains(['"', '%', '!', '^', '&', '|', '<', '>', '\n'])) {
+                return Err(anyhow!("On Windows, \"args\" cannot have \" % ! ^ & | < > in them: {bad}. Pick the test in another way."));
+            }
+            let mut cmd = hidden(Command::new("cmd.exe"));
+            let line = args.iter().fold(command.to_string(), |line, a| format!("{line} \"{a}\""));
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                const BELOW_NORMAL: u32 = 0x0000_4000;
+                cmd.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL).raw_arg(format!("/D /S /C \"{line}\""));
+            }
+            #[cfg(not(windows))]
+            cmd.args(["/D", "/S", "/C", &line]);
+            cmd.current_dir(path).env("PATH", windows_path()).envs(ENV);
+            cmd
+        }
+    };
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (mut stdout, mut stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    std::thread::spawn(move || {
+        let errors = std::thread::spawn(move || {
+            let mut text = Vec::new();
+            let _ = stderr.read_to_end(&mut text);
+            text
+        });
+        let mut out = Vec::new();
+        let _ = stdout.read_to_end(&mut out);
+        let _ = tx.send((out, errors.join().unwrap_or_default()));
+    });
+    // In WSL the `timeout` above goes first.
+    let grace = if matches!(loc, Location::Wsl { .. }) { 20 } else { 0 };
+    let running = || RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+    running().insert(child.id());
+    let read = rx.recv_timeout(limit + std::time::Duration::from_secs(grace));
+    running().remove(&child.id());
+    let Ok((out, errors)) = read else {
+        stop(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        return Ok(Ran { ok: false, text: String::new(), timed_out: true });
+    };
+    let status = child.wait()?;
+    let timed_out = matches!(loc, Location::Wsl { .. }) && matches!(status.code(), Some(124 | 137));
+    let text = format!("{}\n{}", String::from_utf8_lossy(&errors), decode_wsl_text(&out));
+    Ok(Ran { ok: status.success(), text, timed_out })
+}
+
 /// Runs a small `sh -c` script on a POSIX side (a WSL distro, or this Linux machine).
 /// Extra values arrive as "$1", "$2"...
 pub fn sh(loc: &Location, script: &str, args: &[&str]) -> Result<String> {
@@ -478,6 +578,21 @@ pub fn which_windows(program: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_of_the_project_runs_with_its_arguments() {
+        let path = std::env::temp_dir().to_string_lossy().trim_end_matches(['/', '\\']).to_string();
+        let loc = if cfg!(windows) { Location::Windows { path } } else { Location::Local { path } };
+        let limit = std::time::Duration::from_secs(60);
+        let ran = run_shell(&loc, "echo raya", &["um dois".into()], limit).unwrap();
+        assert!(ran.ok && ran.text.contains("raya") && ran.text.contains("um dois"), "{ran:?}");
+        assert!(!run_shell(&loc, "exit 3 &&", &["echo".into()], limit).unwrap().ok);
+        // Stopped in time, with what it started.
+        let slow = if cfg!(windows) { "ping -n 30 127.0.0.1 >NUL & echo" } else { "sleep 30; echo" };
+        let from = std::time::Instant::now();
+        assert!(run_shell(&loc, slow, &[], std::time::Duration::from_secs(2)).unwrap().timed_out);
+        assert!(from.elapsed() < std::time::Duration::from_secs(15));
+    }
 
     #[test]
     #[cfg(windows)]

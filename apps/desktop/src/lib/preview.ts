@@ -3,7 +3,7 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 
 import { isPreview } from "./env";
-import { samplePlan } from "./previewPlans";
+import { sampleDeals, samplePlan } from "./previewPlans";
 export { isPreview };
 
 const board = {
@@ -121,6 +121,7 @@ const notes = new Map<string, string>([
 ]);
 
 const view = typeof location !== "undefined" ? (new URLSearchParams(location.search).get("view") ?? "") : "";
+let deals = sampleDeals(view, L);
 const plan = samplePlan(view, L);
 const plans = plan ? [plan] : [];
 if (plan)
@@ -142,6 +143,7 @@ if (isPreview) {
           projects,
           tasks,
           plans,
+          deals,
           statuses: { lead: view === "plan-answer" || view === "plan-delivered" ? "done" : view === "plan" ? "working" : plan?.phase === "running" && !plan.finding && !plan.proposal ? "idle" : "waiting", pt1: "idle", pt2: "working", pt4: "working", t1: "working", t2: "waiting", t3: "done", t4: "idle", t5: "done", t6: "idle", t7: "working", t10: "working", t11: "waiting" },
           distros: ["Ubuntu-22.04"],
           links: new URLSearchParams(location.search).get("links") ? [{ id: "l1", from: "t1", to: "t2", msgs: 2, tokens: 75 }] : [],
@@ -242,6 +244,20 @@ if (isPreview) {
         if (a.apply) p.tasks = p.proposal!;
         p.proposal = p.finding = null;
         return { plans, tasks: [], gone, start: [] };
+      }
+      case "deal_send":
+      case "deal_retire":
+      case "deal_judge": {
+        const a = args as { id: string; retired: boolean; ok: boolean };
+        const next = (d: (typeof deals.list)[0]) => (cmd === "deal_send" ? { state: "sent" as const, sent: d.helper } : cmd === "deal_judge" ? { state: a.ok ? ("seen" as const) : ("broken" as const) } : { state: a.retired ? ("retired" as const) : ("holds" as const) });
+        return (deals = { ...deals, list: deals.list.map((d) => (d.id === a.id ? { ...d, ...next(d) } : d)) });
+      }
+      case "deal_image": {
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="120"><rect width="320" height="120" fill="#fff"/><rect x="20" y="26" width="280" height="36" rx="6" fill="none" stroke="#cfd4dc"/><text x="32" y="49" font-family="sans-serif" font-size="14">NATAL10</text><text x="20" y="84" font-family="sans-serif" font-size="13" fill="#a3261c">${L("Cupom vencido", "Expired coupon")}</text></svg>`;
+        const canvas = new OffscreenCanvas(320, 120);
+        const img = new Image();
+        img.src = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+        return img.decode().then(async () => (canvas.getContext("2d")!.drawImage(img, 0, 0), (await canvas.convertToBlob()).arrayBuffer()));
       }
       case "method_get":
         return { text: L("# Rasante\n\nLeia o código antes de perguntar.\n", "# Rasante\n\nRead the code before asking.\n"), mine: false };

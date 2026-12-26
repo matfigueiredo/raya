@@ -177,6 +177,8 @@ export interface Plan {
   /** Rasante: what will change, how it is proved, what is left out. */
   change: string;
   proofs: string[];
+  /** The project's test commands: starting the plan lets Raya run them. */
+  tests: string[];
   out: Fact[];
   tasks: PlanTask[];
   /** An agent found something that may change the plan. */
@@ -195,6 +197,32 @@ export interface PlanStep {
   tasks: Task[];
   gone: string[];
   start: string[];
+}
+/** One agreed sentence, tied to a test Raya runs again when the base branch moves. */
+export interface Deal {
+  id: string;
+  project_id: string;
+  plan_id: string;
+  plan: string;
+  text: string;
+  state: "open" | "holds" | "broken" | "sent" | "unproven" | "changed" | "unsure" | "look" | "seen" | "retired";
+  proof: { file: string; test: string; red_said: string } | null;
+  /** A picture for the user to judge. */
+  look: { ok: boolean | null } | null;
+  /** What the last run on the base branch printed, when it did not hold. */
+  said: string;
+  broke: { task: string; subject: string } | null;
+  /** The task whose agent was asked to put it right. */
+  sent: string | null;
+  /** The task whose agent can: null when it was deleted. */
+  helper: string | null;
+}
+export interface Deals {
+  list: Deal[];
+  /** Test commands an agent wants Raya to run, waiting for the user. */
+  asks: { project_id: string; run: string }[];
+  /** Projects being checked now. */
+  checking: string[];
 }
 export interface UserSkill {
   name: string;
@@ -237,6 +265,7 @@ export interface StateView {
   packaged: boolean;
   /** The system Raya runs on. */
   platform?: "windows" | "linux" | "macos";
+  deals?: Deals;
 }
 
 export interface FileChange {
@@ -412,6 +441,12 @@ export const api = {
   planNoteAdd: (planId: string, text: string, files: string[], send: boolean) => invoke<PlanStep>("plan_note_add", { planId, text, files, send }),
   planNoteSend: (planId: string, id: string) => invoke<PlanStep>("plan_note_send", { planId, id }),
   planNoteRemove: (planId: string, id: string) => invoke<PlanStep>("plan_note_remove", { planId, id }),
+  dealSend: (id: string) => invoke<Deals>("deal_send", { id }),
+  dealRetire: (id: string, retired: boolean) => invoke<Deals>("deal_retire", { id, retired }),
+  dealJudge: (id: string, ok: boolean) => invoke<Deals>("deal_judge", { id, ok }),
+  dealAgain: (id: string) => invoke<Deals>("deal_again", { id }),
+  dealImage: (id: string) => invoke<ArrayBuffer>("deal_image", { id }),
+  testAllow: (projectId: string, run: string, yes: boolean) => invoke<Deals>("test_allow", { projectId, run, yes }),
   methodGet: (skill: Skill, lang: string) => invoke<{ text: string; mine: boolean }>("method_get", { skill, lang }),
   /** Empty text: back to Raya's own. */
   methodSet: (skill: Skill, text: string) => invoke<void>("method_set", { skill, text }),

@@ -15,13 +15,14 @@
   import DiffModal from "./lib/DiffModal.svelte";
   import SettingsDialog from "./lib/SettingsDialog.svelte";
   import CommandPalette, { type PaletteItem } from "./lib/CommandPalette.svelte";
-  import { api, agentLabel, baseName, errorText, hasGit, insidePath, isMulti, locationLabel, shellPath, type ClaudeUsage, type Column, type FileChange, type LinkView, type MdFile, type Plan, type PlanStep, type Project, type Status, type Task } from "./lib/api";
+  import { api, agentLabel, baseName, errorText, hasGit, insidePath, isMulti, locationLabel, shellPath, type ClaudeUsage, type Column, type Deals, type FileChange, type LinkView, type MdFile, type Plan, type PlanStep, type Project, type Status, type Task } from "./lib/api";
   import { settings } from "./lib/settings.svelte";
   import { isPreview } from "./lib/env";
   import { i18n, t, listOf, taskName } from "./lib/i18n.svelte";
   import { loadSettings } from "./lib/settings.svelte";
   import { tip } from "./lib/tip";
   import { brief } from "./lib/plan/brief";
+  import { who } from "./lib/plan/deals";
   import { delivered, sideNeeded, waitsUser } from "./lib/plan/map";
   import { platform } from "./lib/platform.svelte";
   import { updater, initUpdater, installUpdate, checkForUpdate, releaseNotes } from "./lib/updater.svelte";
@@ -677,6 +678,7 @@
     projects = s.projects;
     tasks = s.tasks;
     plans = s.plans ?? [];
+    deals = s.deals ?? deals;
     statuses = s.statuses;
     distros = s.distros;
     links = s.links ?? [];
@@ -720,7 +722,11 @@
   // ---------- Plans: a request becomes questions, then tasks, each with its agent ----------
   let plans = $state<Plan[]>([]);
   /** In the board's place: choosing the skill for what was written, or one plan. */
-  let planScreen = $state<{ start: string | null; from?: string } | { plan: string; from?: string } | null>(null);
+  let planScreen = $state<{ start: string | null; from?: string } | { plan: string; from?: string } | { deals: true; from?: string } | null>(null);
+  /** What was agreed in the plans, and whether it still holds. */
+  let deals = $state<Deals>({ list: [], asks: [], checking: [] });
+  let onDeals = $derived(!!planScreen && "deals" in planScreen);
+  const showDeals = () => (planScreen = { deals: true });
   let openPlan = $derived(planScreen && "plan" in planScreen ? (plans.find((p) => p.id === (planScreen as { plan: string }).plan) ?? null) : null);
   let starting = $derived(!!planScreen && "start" in planScreen);
   /** The task whose terminal gets the plan being written; none: the plan opens a terminal. */
@@ -804,6 +810,18 @@
       return false;
     }
   }
+  /** A decision about something agreed: whoever has to hear it has its terminal open. */
+  async function settle(run: () => Promise<Deals>, wake?: string | null): Promise<boolean> {
+    const tk = wake && tasks.find((x) => x.id === wake);
+    if (tk) openTask(tk, true);
+    try {
+      deals = await run();
+      return true;
+    } catch (e) {
+      say(errorText(e), true);
+      return false;
+    }
+  }
   async function follow(s: PlanStep) {
     plans = s.plans;
     s.tasks.forEach(replaceTask);
@@ -863,7 +881,7 @@
       if (force) baseAgain.add(p.id);
       return;
     }
-    if (!tasks.some((tk) => tk.project_id === p.id && (!tk.draft || tk.after))) return;
+    if (!tasks.some((tk) => tk.project_id === p.id && (!tk.draft || tk.after)) && !deals.list.some((x) => x.project_id === p.id)) return;
     if (!force && Date.now() - (baseCheckedAt.get(p.id) ?? 0) < 5000) return;
     baseCheckedAt.set(p.id, Date.now());
     checkingBase.add(p.id);
@@ -1422,6 +1440,11 @@
     if (mode === "tabs") act("note", t("pal.newNote"), () => openNote(), "Ctrl+Shift+M");
     act("add-project", t("side.addProject"), () => (addingProject = true));
     act("where", mode === "tabs" ? t("pal.toBoard") : t("pal.toTerminals"), switchMode, "Ctrl+Shift+L");
+    if (hereProject && deals.list.some((x) => x.project_id === hereProject.id))
+      act("deals", t("deals.title"), () => {
+        showBoard(hereProject);
+        showDeals();
+      });
     if (mode === "board") {
       act("draft", t("raias.addDraft"), () => newTask(boardProject, "draft"));
       if (boardProject) act("columns", t("raias.editColumns"), () => (editColumnsFor = boardProject));
@@ -1517,6 +1540,10 @@
           setMode("board");
           return (planScreen = { start: null });
         }
+        if (view === "deals") {
+          setMode("board");
+          return showDeals();
+        }
         if (view?.startsWith("plan") && plans[0]) return showPlan(plans[0]);
         if (view === "multi-new") return newTask(projects[0]);
         openTask(tasks[0]);
@@ -1567,6 +1594,14 @@
         if (tk && p.title !== leads.get(p.lead)?.title) tk.title = p.title;
       }
       plans = ev.payload;
+    }).then((u) => un.push(u));
+    listen<Deals>("deals-changed", (ev) => {
+      deals = ev.payload;
+    }).then((u) => un.push(u));
+    listen<string[]>("deals-broke", (ev) => {
+      const list = deals.list.filter((x) => ev.payload.includes(x.id));
+      if (list.length > 1) return say(t("deals.toastN", { n: list.length }), true);
+      if (list[0]) say(t(who(list[0]) ? "deals.toast" : "deals.toastAlone", { who: who(list[0]), text: list[0].text }), true);
     }).then((u) => un.push(u));
     listen<{ links: LinkView[]; handles: Record<string, string> }>("links-changed", (ev) => {
       links = ev.payload.links;
@@ -1749,14 +1784,14 @@
       <button class="brand" onclick={() => showBoard(hereProject)}>{@render logo(20)}Raya</button>
       {#if hereProject}
         <button class="crumb" aria-current={mode === "board" && !planScreen ? "page" : undefined} use:tip={mode === "tabs" ? `${t("where.toBoard")} · Ctrl+Shift+L` : ""} onclick={() => showBoard(hereProject)}>{hereProject.name}</button>
-        {#if mode === "tabs" || starting || openPlan}
+        {#if mode === "tabs" || starting || openPlan || onDeals}
           {#if mode === "tabs" && taskPlan && taskPlan.lead !== selectedTask?.id}
             <span class="crumb-sep" aria-hidden="true">/</span>
             <button class="crumb" onclick={() => showPlan(taskPlan!, selectedTask?.id)}>{taskPlan.title}</button>
           {/if}
           <span class="crumb-sep" aria-hidden="true">/</span>
-          <span class="crumb" aria-current="page">{mode === "tabs" ? (selectedTask ? taskName(selectedTask) : t("where.terminals")) : (openPlan?.title ?? (startTask ? taskName(startTask) : t("plan.new")))}</span>
-          {#if hereTask ? !hereTask.draft : mode === "tabs" && selectedProject}
+          <span class="crumb" aria-current="page">{mode === "tabs" ? (selectedTask ? taskName(selectedTask) : t("where.terminals")) : onDeals ? t("deals.title") : (openPlan?.title ?? (startTask ? taskName(startTask) : t("plan.new")))}</span>
+          {#if onDeals ? false : hereTask ? !hereTask.draft : mode === "tabs" && selectedProject}
             <span class="ways" role="group" aria-label={t("where.ways")}>
               <button aria-pressed={mode === "tabs"} onclick={toTerminal}>{t("ask.terminal")}</button>
               <button aria-pressed={mode !== "tabs"} class:waits={!!herePlan && waitsUser(herePlan)} onclick={toPlan}>{t("plan.crumb")}</button>
@@ -2002,6 +2037,26 @@
                 />
               {/key}
             {/await}
+          {:else if onDeals}
+            {@const project = boardProject}
+            {#await import("./lib/plan/Deals.svelte") then { default: DealsView }}
+              {#key project.id}
+                <DealsView
+                  {project}
+                  {deals}
+                  base={baseName(project, t("base.word"))}
+                  onDo={settle}
+                  onOpen={(id) => {
+                    const tk = tasks.find((x) => x.id === id);
+                    if (tk) openTask(tk);
+                  }}
+                  onAsk={(text) => {
+                    boardText = joined(boardText, text);
+                    planScreen = { start: null };
+                  }}
+                />
+              {/key}
+            {/await}
           {:else if openPlan}
             {@const p = openPlan}
             {@const wake = [p.lead, ...(p.finding ? [p.finding.by] : [])]}
@@ -2051,6 +2106,8 @@
               project={boardProject}
               {tasks}
               {plans}
+              {deals}
+              onDeals={showDeals}
               {statuses}
               {behind}
               bind:text={boardText}

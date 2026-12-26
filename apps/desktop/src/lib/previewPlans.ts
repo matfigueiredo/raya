@@ -1,6 +1,6 @@
 // Sample plans for the browser preview: `?view=plan`, `plan-questions`, `plan-rasante`,
 // `plan-answer`, `plan-delivered`, `plan-tasks`, `plan-running`, `plan-found` and `plan-change`. `raias` has one running.
-import type { Plan, PlanTask } from "./api";
+import type { Deal, Deals, Plan, PlanTask } from "./api";
 
 export function samplePlan(view: string, L: (pt: string, en: string) => string): Plan | null {
   if (!view.startsWith("plan") && view !== "raias") return null;
@@ -25,6 +25,7 @@ export function samplePlan(view: string, L: (pt: string, en: string) => string):
     questions: [],
     change: "",
     proofs: [],
+    tests: ["npx vitest run"],
     out: [],
     tasks: [],
     finding: null,
@@ -138,4 +139,34 @@ export function samplePlan(view: string, L: (pt: string, en: string) => string):
       ],
     };
   return live;
+}
+
+/** `?view=deals`: one of each kind. `raias` shows their line on the board. */
+export function sampleDeals(view: string, L: (pt: string, en: string) => string): Deals {
+  const none: Deals = { list: [], asks: [], checking: [] };
+  if (view !== "deals" && view !== "raias") return none;
+  const proof = {
+    file: "tests/coupon.test.ts",
+    test: `it("${L("recusa cupom vencido", "refuses an expired coupon")}", () => {\n  const order = apply("NATAL10", { on: "2027-01-02" });\n  expect(order.total).toBe(100);\n});`,
+    red_said: "AssertionError: expected 90 to be 100",
+  };
+  const deal = (id: string, plan: string, text: string, state: Deal["state"], more: Partial<Deal> = {}): Deal => ({
+    id, project_id: "p1", plan_id: plan, plan, text, state, proof, look: null, said: "", broke: null, sent: null, helper: "t5", ...more,
+  });
+  const [coupon, pix, login] = [L("Cupom de desconto", "Discount coupons"), L("Pagamento via Pix", "Pix payment"), L("Corrigir loop no login", "Fix the login loop")];
+  return {
+    ...none,
+    list: [
+      deal("d1", login, L("Sessão vencida volta para o login uma vez só", "An expired session goes back to login only once"), "holds"),
+      deal("d2", pix, L("Pix pago libera o pedido sozinho", "A paid Pix releases the order by itself"), "sent", { sent: "t1" }),
+      deal("d3", pix, L("Pagamento avisado duas vezes conta uma vez só", "A payment announced twice counts once"), "unproven", { proof: null }),
+      deal("d4", pix, L("Recibo sai em PDF", "The receipt comes as a PDF"), "retired"),
+      deal("d5", coupon, L("Cupom vencido avisa e não desconta", "An expired coupon warns and gives no discount"), "broken", {
+        said: "AssertionError: expected 90 to be 100\n  at tests/coupon.test.ts:14:23",
+        broke: { task: L("Frete grátis acima de R$ 200", "Free shipping over $50"), subject: "" },
+      }),
+      deal("d6", coupon, L("Cupom válido desconta do total dos produtos", "A valid coupon is taken off the products' total"), "holds"),
+      deal("d7", coupon, L("O aviso aparece logo abaixo do campo", "The warning shows right below the field"), "look", { proof: null, look: { ok: null } }),
+    ],
+  };
 }
