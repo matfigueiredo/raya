@@ -34,14 +34,12 @@ var STRINGS = {
     "hero.sub": "Say what you need. Raya splits it into tasks, gives each one to an agent and calls you when one has a question.",
     "light.title": "Built in Rust, with no Electron.",
     "light.p": "<b>Under 5 MB</b> to download on Windows, and <b>under 1%</b> of one processor core when idle.",
-    "s0.t": "Say what you need",
-    "s0.p": "Type it or talk. Raya puts it on the project’s board, next to everything already in progress.",
-    "s1.t": "Answer what matters",
-    "s1.p": "Raya reads the code first and asks only what changes the result. Pick an answer or write your own.",
-    "s2.t": "Watch the plan move",
-    "s2.p": "Each task goes to one agent. If one of them finds something new, the plan changes only after your yes.",
-    "s3.t": "Step into any terminal",
-    "s3.p": "Every agent runs in a real terminal. The sidebar takes you from one project to another.",
+    "s0.t": "Lanes: every agent at a glance",
+    "s0.p": "Cards move by themselves when an agent starts, asks you something or finishes. Click one and its terminal opens beside the board.",
+    "s1.t": "Tabs: one terminal per task",
+    "s1.p": "Every agent has a real terminal, with its changes beside it. Split the view to follow two at once.",
+    "s2.t": "Canvas: everything where you want it",
+    "s2.p": "Put terminals, notes and previews of your app side by side. Drag a line between two agents and one can ask the other for work.",
     "d1.t": "Just a terminal",
     "d1.p": "One click opens it in the project’s folder. No task, no agent, no questions.",
     "d2.t": "A small change",
@@ -100,14 +98,12 @@ var STRINGS = {
     "hero.sub": "Diga o que precisa. A Raya divide em tarefas, dá cada uma para um agente e te chama quando algum tem uma pergunta.",
     "light.title": "Feita em Rust, sem Electron.",
     "light.p": "<b>Menos de 5 MB</b> para baixar no Windows e <b>menos de 1%</b> de um núcleo do processador com o app parado.",
-    "s0.t": "Diga o que precisa",
-    "s0.p": "Escreva ou fale. A Raya põe no quadro do projeto, ao lado do que já está em andamento.",
-    "s1.t": "Responda o que importa",
-    "s1.p": "A Raya lê o código antes e só pergunta o que muda o resultado. Escolha uma resposta ou escreva a sua.",
-    "s2.t": "Veja o plano andar",
-    "s2.p": "Cada tarefa vai para um agente. Se algum descobrir algo novo, o plano só muda depois do seu sim.",
-    "s3.t": "Entre em qualquer terminal",
-    "s3.p": "Todo agente roda em um terminal de verdade. A barra lateral te leva de um projeto a outro.",
+    "s0.t": "Raias: todos os agentes de uma vez",
+    "s0.p": "Os cards andam sozinhos quando um agente começa, te pergunta algo ou termina. Clique em um e o terminal dele abre ao lado do quadro.",
+    "s1.t": "Abas: um terminal por tarefa",
+    "s1.p": "Todo agente tem um terminal de verdade, com as mudanças dele ao lado. Divida a tela para acompanhar dois.",
+    "s2.t": "Tela livre: tudo onde você quiser",
+    "s2.p": "Ponha terminais, notas e prévias do seu app lado a lado. Puxe uma linha entre dois agentes e um pode pedir trabalho ao outro.",
     "d1.t": "Só um terminal",
     "d1.p": "Um clique abre na pasta do projeto. Sem tarefa, sem agente, sem perguntas.",
     "d2.t": "Uma mudança pequena",
@@ -137,44 +133,21 @@ var STRINGS = {
 
 /* true: the main Windows button goes to the Microsoft Store and the direct installer comes second.
    false: the other way around, for when the version in the Store is behind. */
-var STORE_FIRST = true;
+var STORE_FIRST = false;
 
-/* The app's four screens, drawn in HTML so that they are sharp at any size, follow the language and
+/* The app's three views, drawn in HTML so that they are sharp at any size, follow the language and
    cost no image download. d(en, pt) picks the text. */
-var MIC = '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
 var SCREENS = [
   function board(d) {
     function card(title, sub, cls) { return '<div class="a-card ' + (cls || '') + '"><b>' + title + '</b><span>' + sub + '</span></div>'; }
     function lane(name, cards) { return '<div class="a-lane"><h4>' + name + ' <span>' + cards.length + '</span></h4>' + cards.join('') + '</div>'; }
-    return '<div class="a-ask"><p data-type="' + d('Customers should be able to use a coupon at checkout and see the total drop', 'O cliente precisa usar um cupom no checkout e ver o total cair') + '"></p>' +
-      '<i class="a-btn a-btn--2">' + MIC + d('Talk', 'Falar') + '</i><i class="a-btn a-btn--2">Terminal</i><i class="a-btn">' + d('Continue', 'Continuar') + '</i></div>' +
+    return '<div class="a-deck"><div class="a-head"><b>shop-web</b><i class="a-btn a-btn--2">' + d('Plan', 'Planejar') + '</i><i class="a-btn">+ ' + d('New task', 'Nova tarefa') + '</i></div>' +
       '<div class="a-lanes">' +
       lane('Backlog', [card(d('Export orders to CSV', 'Exportar pedidos em CSV'), 'Codex'), card(d('Pricing page', 'Página de preços'), 'Claude Code')]) +
-      lane(d('In progress', 'Em progresso'), [card(d('Gateway webhook', 'Webhook do gateway'), 'Codex'), card(d('API types', 'Tipos da API'), 'OpenCode')]) +
+      lane(d('In progress', 'Em progresso'), [card(d('Coupons at checkout', 'Cupons no checkout'), 'Claude Code', 'now'), card(d('Gateway webhook', 'Webhook do gateway'), 'Codex'), card(d('API types', 'Tipos da API'), 'OpenCode')]) +
       lane(d('Waiting for you', 'Esperando você'), [card(d('Fix the login loop', 'Corrigir o loop do login'), d('Does the token last 1h or 24h?', 'O token expira em 1h ou 24h?'), 'wait')]) +
-      lane('Review', [card(d('Free shipping over $50', 'Frete grátis acima de R$ 50'), 'Claude Code')]) + '</div>';
-  },
-  function questions(d) {
-    function q(ask, opts) {
-      return '<div class="a-q"><h4>' + ask + '</h4>' + opts.map(function (o, i) {
-        return '<p class="' + (i ? '' : 'on') + '"><i></i>' + o + (i ? '' : '<span>' + d('Recommended', 'Recomendado') + '</span>') + '</p>';
-      }).join('') + '<p><i></i><u>' + d('Write another answer', 'Escrever outra resposta') + '</u></p></div>';
-    }
-    return '<h3>' + d('2 questions', '2 perguntas') + '</h3>' +
-      q(d('Shipping is only calculated at the end. Does the discount cover it?', 'O frete só é calculado no fim. O desconto pega o frete?'), [d('Products only', 'Só os produtos'), d('Products and shipping', 'Produtos e frete')]) +
-      q(d('Ana applies a coupon and pays five minutes after it expires. How much does she pay?', 'A Ana aplica um cupom e paga cinco minutos depois de ele vencer. Quanto ela paga?'), [d('Full price, with a notice', 'Preço cheio, com aviso'), d('The discounted price', 'Com desconto')]) +
-      '<div class="a-acts"><i class="a-btn">' + d('Answer', 'Responder') + '</i><i class="a-btn a-btn--2">' + MIC + d('Talk', 'Falar') + '</i></div>';
-  },
-  function plan(d) {
-    function node(n, title, sub, cls) { return '<div class="a-card a-node n' + n + ' ' + (cls || '') + '"><b>' + title + '</b><span>' + sub + '</span></div>'; }
-    return '<div class="a-map">' +
-      node(1, d('Apply a coupon', 'Aplicar o cupom'), d('In main', 'Na main')) +
-      node(2, d('Refuse invalid coupons', 'Recusar cupom inválido'), d('Waiting for you', 'Esperando você'), 'wait now') +
-      node(3, d('Show the discount', 'Mostrar o desconto'), d('Queued', 'Na fila')) +
-      node(4, d('Import coupons', 'Cadastrar cupons'), d('Working', 'Trabalhando')) +
-      node(5, d('Email the discount', 'Avisar por e-mail'), d('Working', 'Trabalhando')) + '</div>' +
-      '<div class="a-reply"><h4>' + d('Can I create the charge only when the customer confirms?', 'Posso criar a cobrança só quando o cliente confirmar?') + '</h4>' +
-      '<i class="a-btn">' + d('Answer', 'Responder') + '</i><i class="a-btn a-btn--2">' + MIC + d('Talk', 'Falar') + '</i></div>';
+      lane('Review', [card(d('Free shipping over $50', 'Frete grátis acima de R$ 50'), 'Claude Code')]) + '</div></div>' +
+      '<div class="a-drawer"><h4>' + d('Coupons at checkout', 'Cupons no checkout') + '</h4><pre>' + d('Reading ', 'Lendo ') + 'PaymentStep.tsx\n' + d('Editing ', 'Editando ') + 'PaymentStep.tsx\n  <em>+41</em> <q>-6</q>\n' + d('Running ', 'Rodando ') + 'npm test\n<span>' + d('9 tests passed', '9 testes passaram') + '</span>\n<s></s></pre></div>';
   },
   function terminals(d) {
     function pane(title, agent, lines, cls) { return '<div class="a-pane ' + (cls || '') + '"><h4>' + title + '<span>' + agent + '</span></h4><pre>' + lines.join('\n') + '\n<s></s></pre></div>'; }
@@ -183,29 +156,37 @@ var SCREENS = [
     return '<div class="a-panes">' +
       pane(d('Refuse coupon', 'Recusar cupom'), 'Claude Code', [read + 'PaymentStep.tsx', edit + 'PaymentStep.tsx' + ed(41, 6), run + 'npm test -- coupons', '<span>' + d('9 tests passed', '9 testes passaram') + '</span>', read + 'src/api/gateway.ts', '', d('The gateway locks the amount when the charge is created. Can I create it only when the customer confirms?', 'O gateway trava o valor quando a cobrança é criada. Posso criar só quando o cliente confirmar?')], 'now') +
       pane(d('Order email', 'E-mail do pedido'), 'OpenCode', [read + 'emails/order.tsx', edit + 'emails/order.tsx' + ed(18, 2), run + 'npm test -- emails']) + '</div>';
+  },
+  function canvas(d) {
+    function box(cls, title, body) { return '<div class="a-box ' + cls + '"><h4>' + title + '</h4>' + body + '</div>'; }
+    return '<svg class="a-link" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M46 24C50 24 50 34 54 34"/></svg>' +
+      box('b1', d('Coupons at checkout', 'Cupons no checkout') + '<span>Claude Code</span>', '<pre>raya ask @api\n<span>' + d('Which field has the total?', 'Qual campo tem o total?') + '</span>\n<s></s></pre>') +
+      box('b2', d('API types', 'Tipos da API') + '<span>Codex</span>', '<pre>' + d('Reading ', 'Lendo ') + 'order.ts\n<em>' + d('It is order.total', 'É order.total') + '</em></pre>') +
+      box('b3', d('Note', 'Nota'), '<p>' + d('Coupons apply to products only', 'Cupom vale só para os produtos') + '</p>') +
+      box('b4', 'localhost:3101', '<p>Total <b>' + d('$45.00', 'R$ 45,00') + '</b></p><p class="off">' + d('Coupon', 'Cupom') + ' <b>' + d('-$5.00', '-R$ 5,00') + '</b></p>');
   }
 ];
+var VIEWS = ['lanes', 'tabs', 'canvas'];
 
-/* The window around a screen: the same top bar and sidebar on all four. */
+/* The window around a screen: the same top bar on all of them, and the sidebar except in Lanes. */
 function appWindow(i, lang) {
   function d(en, pt) { return lang === 'pt' ? pt : en; }
   function item(t, cls) { return '<p class="' + (cls || '') + '">' + t + '</p>'; }
-  var where = i ? d('Coupons at checkout', 'Cupons no checkout') : '';
-  return '<div class="a-bar"><svg class="ray" viewBox="0 0 64 64"><use href="#ray"/></svg><b>shop-web</b>' + (where ? '<span>/</span><b>' + where + '</b>' : '') + '</div>' +
-    '<div class="a-side"><h4>shop-web</h4>' + (i ? item(d('Coupons at checkout', 'Cupons no checkout'), 'on') : '') + item(d('Fix the login loop', 'Corrigir o loop do login'), 'wait') + item(d('Gateway webhook', 'Webhook do gateway')) +
-    '<h4>docs-site</h4>' + item(d('Install guide', 'Guia de instalação')) + item('Terminal') + '<h4>mobile-api</h4>' + item(d('Rate limit', 'Limite de requisições')) + '</div>' +
-    '<div class="a-main a-' + SCREENS[i].name + '">' + SCREENS[i](d) + '</div>';
+  function mode(id, name) { return '<i class="' + (VIEWS[i] === id ? 'on ' + id : '') + '">' + name + '</i>'; }
+  return '<div class="a-bar"><svg class="ray" viewBox="0 0 64 64"><use href="#ray"/></svg><div class="a-modes">' + mode('tabs', d('Tabs', 'Abas')) + mode('lanes', d('Lanes', 'Raias')) + mode('canvas', d('Canvas', 'Tela livre')) + '</div>' +
+    (i ? '<p>shop-web <span>/</span> <b>' + d('Coupons at checkout', 'Cupons no checkout') + '</b></p>' : '') + '</div>' +
+    (VIEWS[i] === 'lanes' ? '' : '<div class="a-side"><h4>shop-web</h4>' + item(d('Coupons at checkout', 'Cupons no checkout'), 'on') + item(d('Fix the login loop', 'Corrigir o loop do login'), 'wait') + item(d('Gateway webhook', 'Webhook do gateway')) +
+    '<h4>docs-site</h4>' + item(d('Install guide', 'Guia de instalação')) + item('Terminal') + '<h4>mobile-api</h4>' + item(d('Rate limit', 'Limite de requisições')) + '</div>') +
+    '<div class="a-main a-' + SCREENS[i].name + (VIEWS[i] === 'lanes' ? ' a-wide' : '') + '">' + SCREENS[i](d) + '</div>';
 }
 
 (function () {
   var KEY = 'raya-lang';
   var root = document.documentElement;
   var all = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
-  var reduce = matchMedia('(prefers-reduced-motion: reduce)');
   var lang = 'en';
   var os = 'windows';
   var view = 0;
-  var typing = 0;
 
   function param(name, allowed) {
     var v = new URLSearchParams(location.search).get(name);
@@ -250,23 +231,12 @@ function appWindow(i, lang) {
     screen(0);
   }
 
-  /* Draws the current screen. Going forward moves closer (board, plan, terminal); going back moves away. */
+  /* Draws the current screen. Going forward moves closer; going back moves away. */
   function screen(dir) {
     var win = document.querySelector('.win');
     win.innerHTML = appWindow(view, lang);
     win.setAttribute('aria-label', text('s' + view + '.t'));
     if (dir) win.querySelector('.a-main').classList.add(dir > 0 ? 'closer' : 'away');
-    var ask = win.querySelector('[data-type]');
-    clearInterval(typing);
-    if (!ask) return;
-    var words = ask.getAttribute('data-type');
-    var n = 0;
-    ask.textContent = words;
-    if (!dir || reduce.matches) return;
-    typing = setInterval(function () {
-      ask.textContent = words.slice(0, n += 2);
-      if (n >= words.length) clearInterval(typing);
-    }, 40);
   }
 
   /* The step in the middle of the reading area decides the screen, and the ray swims to it. */

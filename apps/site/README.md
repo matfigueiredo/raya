@@ -26,7 +26,7 @@ O idioma segue esta ordem: `?lang=`, escolha salva no `localStorage` (botão EN 
 
 ## Telas do app
 
-As quatro telas (quadro, perguntas, plano e terminais) são desenhadas em HTML por `SCREENS`, em `assets/site.js`, nos dois idiomas. Não são capturas: quando o app mudar, mude o desenho também. `assets/app/plan-en.webp` só aparece para quem está sem JavaScript. `assets/og.jpg` é a imagem que aparece ao compartilhar o link e no topo do README do repositório.
+As três telas (raias, abas e tela livre) são desenhadas em HTML por `SCREENS`, em `assets/site.js`, nos dois idiomas. Não são capturas: quando o app mudar, mude o desenho também. `assets/app/lanes-en.webp` só aparece para quem está sem JavaScript. `assets/og.jpg` é a imagem que aparece ao compartilhar o link e no topo do README do repositório.
 
 ## Publicar
 
