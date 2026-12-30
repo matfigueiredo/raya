@@ -53,12 +53,21 @@ Raya updates itself. You can turn that off in Settings.
 
 ## How it works
 
+### Three ways to see your agents
+
+- **Lanes**: a board per project. Cards move by themselves when an agent starts, asks you something or finishes, and
+  a click opens the terminal beside the board.
+- **Tabs**: one terminal per task, with its changes beside it. Split the view to watch two at once.
+- **Canvas**: terminals, notes and live previews of your app on a free board. Drag a line between two agents to link them.
+
+**Ctrl+Shift+L** goes from one to the next. The terminals keep running.
+
+<img src="docs/img/lanes.png" alt="Lanes: a board with the columns Backlog, In progress, Waiting for you, Review and Done, and the selected agent's terminal on the right" width="960" />
+<img src="docs/img/canvas.png" alt="Canvas: two linked agents, a plain terminal, a note and a preview of the app on a free board" width="960" />
+
 ### 1. Say what you need
 
-Type it or talk, on the project's board. Speech becomes text on your computer: the audio never leaves it.
-Cards move by themselves when an agent starts, asks you something or finishes.
-
-<img src="docs/img/board.webp" alt="The board of a project: a field to type or talk, a Terminal button and the columns Backlog, In progress, Waiting for you, Review and Done" width="960" />
+Press **Plan** in Lanes, or on a task, and type it or talk. Speech becomes text on your computer: the audio never leaves it.
 
 ### 2. Answer what matters
 
